@@ -171,8 +171,11 @@ func decodeYAML(data []byte) (any, error) {
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
 		return nil, nil
 	}
-	c := &converter{anchors: map[*yaml.Node]*anchorData{}, active: map[*yaml.Node]bool{}}
-	return c.value(doc.Content[0])
+	return newConverter().value(doc.Content[0])
+}
+
+func newConverter() *converter {
+	return &converter{anchors: map[*yaml.Node]*anchorData{}, active: map[*yaml.Node]bool{}}
 }
 
 type anchorData struct {
@@ -184,6 +187,10 @@ type anchorData struct {
 type converter struct {
 	anchors map[*yaml.Node]*anchorData
 	active  map[*yaml.Node]bool
+	// keyComparisons counts the work of building mappings: one per
+	// duplicate check of a key and one per comparison while ordering the
+	// index keys. A test holds it to n log n, so a per-key scan would show.
+	keyComparisons int
 }
 
 func (c *converter) value(n *yaml.Node) (any, error) {
@@ -292,6 +299,7 @@ func (c *converter) mapping(n *yaml.Node) (any, error) {
 		if !ok {
 			return nil, errors.New("a mapping key must be a scalar")
 		}
+		c.keyComparisons++
 		if _, dup := seen[k]; dup {
 			return nil, errors.New("map keys must be unique")
 		}
@@ -310,6 +318,7 @@ func (c *converter) mapping(n *yaml.Node) (any, error) {
 		out.vals[key] = v
 	}
 	slices.SortFunc(indices, func(a, b string) int {
+		c.keyComparisons++
 		m, _ := arrayIndex(a)
 		n, _ := arrayIndex(b)
 		return cmp.Compare(m, n)
