@@ -46,7 +46,7 @@ func graphFindings(l *format.Loaded) []diag.Finding {
 			links = append(links, link{e.From, e.To})
 		}
 	}
-	if failed, ok := failedEnd(d); ok {
+	if failed, ok := format.FailedEnd(d); ok {
 		for id, stage := range d.Stages.All() {
 			if canFail(stage) && onExhausted(stage) == nil {
 				links = append(links, link{id, failed})

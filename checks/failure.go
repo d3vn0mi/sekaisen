@@ -35,17 +35,6 @@ func onExhausted(stage format.Stage) *string {
 	return nil
 }
 
-// failedEnd is the id of the definition's first end stage with status
-// failed, and whether there is one.
-func failedEnd(d *format.Definition) (string, bool) {
-	for id, stage := range d.Stages.All() {
-		if e, ok := stage.(*format.EndStage); ok && e.Status == "failed" {
-			return id, true
-		}
-	}
-	return "", false
-}
-
 // stageEndings are the endings an agent or action attempt can have that a
 // retry may name, in the order messages list them.
 var stageEndings = map[string][]format.RetryEnding{
@@ -72,7 +61,7 @@ func failureFindings(l *format.Loaded) []diag.Finding {
 	report := func(sev diag.Severity, stage, message string) {
 		out = append(out, diag.Finding{Check: "failure", Severity: sev, Stage: stage, Message: message})
 	}
-	_, hasFailedEnd := failedEnd(d)
+	_, hasFailedEnd := format.FailedEnd(d)
 	for id, stage := range d.Stages.All() {
 		var retry *format.RetryPolicy
 		switch s := stage.(type) {

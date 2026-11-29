@@ -1,7 +1,6 @@
 package checks
 
 import (
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -10,22 +9,6 @@ import (
 	"github.com/d3vn0mi/sekaisen/guard"
 	"github.com/d3vn0mi/sekaisen/host"
 )
-
-// placeholder finds a `{{ name }}` placeholder in a brief or a gate prompt.
-// The braces hold no brace; the name is what they hold, trimmed of
-// whitespace as JavaScript's trim does (see isJSSpace).
-var placeholder = regexp.MustCompile(`\{\{([^{}]*)\}\}`)
-
-// isJSSpace reports whether r is whitespace to JavaScript's \s and trim:
-// the WhiteSpace and LineTerminator code points. Go's \s and unicode.IsSpace
-// each differ from that set.
-func isJSSpace(r rune) bool {
-	switch r {
-	case '\t', '\n', '\v', '\f', '\r', ' ', 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF:
-		return true
-	}
-	return r >= 0x2000 && r <= 0x200A
-}
 
 // dominators maps each stage reachable from start to the stages that lie on
 // every path from start to it, itself excluded. A stage that cannot be
@@ -229,8 +212,8 @@ func (r *references) registered(known bool, kind, name, id string) {
 // of an existing stage, which should lie on every path to id.
 func (r *references) scan(text, label, id string, doms map[string]map[string]bool) {
 	seen := map[string]bool{}
-	for _, m := range placeholder.FindAllStringSubmatch(text, -1) {
-		name := strings.TrimFunc(m[1], isJSSpace)
+	for _, p := range format.Placeholders(text) {
+		name := p.Name
 		if seen[name] {
 			continue
 		}
