@@ -420,6 +420,8 @@ var patternRefused = []struct{ pattern, input, node, err string }{
 	{"^(?:(a)|b?)+\\1$", "a", "false", "backreference to a group inside a repeated group that can match empty text"},
 	{"^(?:|(a))+\\1$", "a", "false", "backreference to a group inside a repeated group that can match empty text"},
 	{"^(?:(a)|\\1)+\\1$", "a", "false", "backreference to a group inside a repeated group that can match empty text"},
+	// regexp2 refuses a repeat count past its integer range; V8 takes it.
+	{"^a{99999999999}$", "a", "false", "error parsing regexp: "},
 }
 
 func TestPatternRefusedWhereJavaScriptAccepts(t *testing.T) {
