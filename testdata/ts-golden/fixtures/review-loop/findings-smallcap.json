@@ -1,0 +1,13 @@
+[
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  },
+  {
+    "check": "timing",
+    "severity": "error",
+    "stage": "check",
+    "message": "stage check turn cap 600s is above the harness cap 60s"
+  }
+]

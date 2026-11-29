@@ -1,0 +1,7 @@
+[
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": ": must be object"
+  }
+]

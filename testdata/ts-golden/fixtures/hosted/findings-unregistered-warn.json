@@ -1,0 +1,13 @@
+[
+  {
+    "check": "references",
+    "severity": "warning",
+    "stage": "c",
+    "message": "check demo.ready is not registered by the host"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  }
+]

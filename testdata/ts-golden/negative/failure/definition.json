@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "id": "failure",
+  "version": 1,
+  "providers": "fleet",
+  "start": "notify",
+  "stages": {
+    "notify": {
+      "type": "action",
+      "action": "demo.notify",
+      "next": "ping",
+      "retry": {
+        "max": 2,
+        "on": [
+          "no_result",
+          "lost"
+        ]
+      }
+    },
+    "ping": {
+      "type": "action",
+      "action": "demo.ping",
+      "next": "hold",
+      "retry": {
+        "max": 1,
+        "on": []
+      }
+    },
+    "hold": {
+      "type": "wait",
+      "next": "ready",
+      "until": "2026-01-01T00:00:00Z"
+    },
+    "ready": {
+      "type": "check",
+      "check": "demo.ready",
+      "outcomes": {
+        "yes": "done"
+      }
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    }
+  },
+  "extensions": {},
+  "defaults": {
+    "retry": {
+      "max": 2,
+      "on": [
+        "no_result",
+        "lost"
+      ]
+    }
+  }
+}

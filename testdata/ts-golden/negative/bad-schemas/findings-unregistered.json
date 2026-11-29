@@ -1,0 +1,129 @@
+[
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/inputs: /$ref: unsupported $ref: https://example.invalid/schema.json (only #/$defs/<name>)"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/shorthand/fields: unsupported field type \"date\" for field when"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "outcome not_object: fields schema must be an object schema"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/unresolved/fields: /properties/a/$ref: unresolved $ref: #/$defs/none"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/too_deep/fields: /items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items/items: schema nesting deeper than 64"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/not_schema/fields: /properties/a: must be a schema object"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/keyword/fields: : unsupported JSON Schema keyword: format"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/props_map/fields: /properties: must be an object of schemas"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/one_of_list/fields: /oneOf: must be an array of schemas"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/type_empty/fields: /properties/a/type: must be a type name or a non-empty array"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/type_names/fields: /properties/a/type: must be a type name or an array of them"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/type_unknown/fields: /properties/a/type: unsupported JSON Schema type: date"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/required/fields: /required: must be an array of strings"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/enum/fields: /enum: must be an array"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/minimum/fields: /minimum: must be a number"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/min_length/fields: /minLength: must be a non-negative integer"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/pattern_type/fields: /pattern: must be a string"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/pattern_nested/fields: /properties/a/pattern: pattern has nested quantifiers"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/pattern_invalid/fields: /properties/a/pattern: invalid pattern: Invalid regular expression: /(/: Unterminated group"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/ref_type/fields: /$ref: must be a string"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/items/fields: /items: must be a schema"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/s/outcomes/property_names/fields: /propertyNames: must be a schema"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "action demo.notify is not registered by the host",
+    "stage": "a"
+  },
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "s",
+    "message": "stage s is not reachable from start"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  }
+]

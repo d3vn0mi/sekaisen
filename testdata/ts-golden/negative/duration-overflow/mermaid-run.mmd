@@ -1,0 +1,12 @@
+stateDiagram-v2
+  state "long (agent: drafter)" as s_long
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_long
+  s_long --> s_done : ✓ ok
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857
+  class s_done taken
+  class s_long current

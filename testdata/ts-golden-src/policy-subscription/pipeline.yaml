@@ -1,0 +1,15 @@
+format: 1
+id: policy-subscription
+version: 1
+providers: subscription
+start: ship
+stages:
+  ship:
+    type: agent
+    agent: publisher
+    brief: briefs/a.md
+    deploys: true
+    outcomes:
+      shipped: { next: done }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }

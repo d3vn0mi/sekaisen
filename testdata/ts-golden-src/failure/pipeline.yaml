@@ -1,0 +1,23 @@
+format: 1
+id: failure
+version: 1
+defaults:
+  retry: { max: 2, on: [no_result, lost] }
+start: notify
+stages:
+  notify:
+    type: action
+    action: demo.notify
+    next: ping
+  ping:
+    type: action
+    action: demo.ping
+    retry: { max: 1, on: [] }
+    next: hold
+  hold: { type: wait, until: "2026-01-01T00:00:00Z", next: ready }
+  ready:
+    type: check
+    check: demo.ready
+    outcomes:
+      yes: done
+  done: { type: end, status: completed }

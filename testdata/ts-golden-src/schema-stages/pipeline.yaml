@@ -1,0 +1,47 @@
+format: 1
+id: schema-stages
+version: 1
+start: draft
+stages:
+  inputs: { type: end, status: completed }
+  Bad: { type: end, status: completed }
+  scalar: 5
+  later: { type: subpipeline }
+  odd: { type: foo }
+  untyped: { status: completed }
+  draft:
+    type: agent
+    agent: drafter
+    session: forever
+    turns: { max: 0 }
+    deadline: 5x
+    retry: { max: 1, on: [never] }
+    colour: blue
+    outcomes:
+      next: { next: done }
+  both:
+    type: gate
+    who: operator
+    poll: { fact: demo.ready, every: 1m }
+    timeout: 1h
+    outcomes:
+      ok: { next: done }
+  neither:
+    type: gate
+    timeout: 1h
+    outcomes:
+      ok: { next: done }
+  polled:
+    type: gate
+    poll: { fact: demo.ready, every: 1m }
+    timeout: 1h
+    outcomes:
+      yes: { next: done }
+      no: { next: done }
+  idle: { type: wait, next: done }
+  busy: { type: wait, for: 1m, until: "2026-01-01T00:00:00Z", next: done }
+  check:
+    type: check
+    outcomes:
+      ok: ""
+  done: { type: end, status: finished }

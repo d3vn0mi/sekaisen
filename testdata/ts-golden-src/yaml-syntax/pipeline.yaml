@@ -1,0 +1,6 @@
+format: 1
+id: yaml-syntax
+version: 1
+start: a
+start: b
+stages: {}

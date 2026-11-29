@@ -1,0 +1,13 @@
+[
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "action demo.notify is not registered by the host",
+    "stage": "a_b"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  }
+]

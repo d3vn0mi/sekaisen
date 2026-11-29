@@ -1,0 +1,16 @@
+stateDiagram-v2
+  state "draft (agent: drafter)" as s_draft
+  state "silent (gate)" as s_silent
+  state "stuck (gate)" as s_stuck
+  state "orphan (agent: checker)" as s_orphan
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_draft
+  s_draft --> s_stuck : drafted [inputs.mode == #quot;fast#quot;]
+  s_draft --> s_silent : quiet
+  s_stuck --> s_stuck : again
+  s_orphan --> s_done : ok
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857

@@ -1,0 +1,107 @@
+[
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/Bad: property name must match pattern ^[a-z][a-z0-9_-]{0,63}$"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "stage id inputs is reserved"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/scalar: must be object"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "stage later: type subpipeline is reserved for a later format"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "stage odd: unknown type \"foo\""
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "stage untyped: unknown type undefined"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/draft/brief: is required"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/draft/session: must be one of [\"run\",\"project\"]"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/draft/turns/max: must be >= 1"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/draft/deadline: must match pattern ^[0-9]+[smhd]$"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/draft/retry/on/0: must be one of [\"no_result\",\"lost\",\"timeout\",\"turn_error\"]"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/draft/colour: unexpected property"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "stage draft: outcome name next is reserved"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "stage both: a gate has either who: operator or poll, not both"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "stage neither: a gate needs who: operator or poll"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "stage polled: a poll gate declares exactly one outcome"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "stage idle: a wait has either for or until"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "stage busy: a wait has either for or until"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/check/check: is required"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/check/outcomes/ok: must have at least 1 characters"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages/done/status: must be one of [\"completed\",\"failed\",\"canceled\"]"
+  }
+]

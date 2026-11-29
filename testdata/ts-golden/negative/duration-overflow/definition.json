@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "id": "duration-overflow",
+  "version": 1,
+  "providers": "fleet",
+  "start": "long",
+  "stages": {
+    "long": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/a.md",
+      "turns": {
+        "max": 1,
+        "capMs": null
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "ok": {
+          "next": "done"
+        }
+      }
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {}
+}

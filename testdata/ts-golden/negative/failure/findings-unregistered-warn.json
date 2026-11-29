@@ -1,0 +1,61 @@
+[
+  {
+    "check": "references",
+    "severity": "warning",
+    "stage": "notify",
+    "message": "action demo.notify is not registered by the host"
+  },
+  {
+    "check": "references",
+    "severity": "warning",
+    "stage": "ping",
+    "message": "action demo.ping is not registered by the host"
+  },
+  {
+    "check": "references",
+    "severity": "warning",
+    "stage": "ready",
+    "message": "check demo.ready is not registered by the host"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  },
+  {
+    "check": "failure",
+    "severity": "warning",
+    "stage": "notify",
+    "message": "stage notify: retry.on lists only no_result, lost, which an action stage never ends with; an action ends turn_error or timeout"
+  },
+  {
+    "check": "failure",
+    "severity": "error",
+    "stage": "notify",
+    "message": "stage notify can fail but the pipeline has no failed end"
+  },
+  {
+    "check": "failure",
+    "severity": "warning",
+    "stage": "ping",
+    "message": "stage ping: retry.max > 0 but retry.on is empty"
+  },
+  {
+    "check": "failure",
+    "severity": "error",
+    "stage": "ping",
+    "message": "stage ping can fail but the pipeline has no failed end"
+  },
+  {
+    "check": "failure",
+    "severity": "error",
+    "stage": "hold",
+    "message": "stage hold can fail but the pipeline has no failed end"
+  },
+  {
+    "check": "failure",
+    "severity": "error",
+    "stage": "ready",
+    "message": "stage ready can fail but the pipeline has no failed end"
+  }
+]

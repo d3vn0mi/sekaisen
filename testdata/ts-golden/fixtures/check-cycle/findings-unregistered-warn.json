@@ -1,0 +1,25 @@
+[
+  {
+    "check": "references",
+    "severity": "warning",
+    "stage": "c1",
+    "message": "check demo.first is not registered by the host"
+  },
+  {
+    "check": "references",
+    "severity": "warning",
+    "stage": "c2",
+    "message": "check demo.second is not registered by the host"
+  },
+  {
+    "check": "termination",
+    "severity": "error",
+    "stage": "c1",
+    "message": "cycle c1 → c2 → c1 is unbounded"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  }
+]

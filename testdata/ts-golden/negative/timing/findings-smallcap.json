@@ -1,0 +1,37 @@
+[
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  },
+  {
+    "check": "timing",
+    "severity": "error",
+    "stage": "long",
+    "message": "stage long turn cap 600s is above the harness cap 60s"
+  },
+  {
+    "check": "timing",
+    "severity": "error",
+    "stage": "rushed",
+    "message": "stage rushed deadline 90s is below 2 turn(s) of 60s"
+  },
+  {
+    "check": "timing",
+    "severity": "error",
+    "stage": "nag",
+    "message": "stage nag reminder 30s is below 60s"
+  },
+  {
+    "check": "timing",
+    "severity": "error",
+    "stage": "late",
+    "message": "stage late reminder 7200s is later than its timeout 3600s"
+  },
+  {
+    "check": "timing",
+    "severity": "error",
+    "stage": "quick",
+    "message": "stage quick reminder 30s is below 60s"
+  }
+]

@@ -1,0 +1,103 @@
+{
+  "format": 1,
+  "id": "bad-schemas",
+  "version": 1,
+  "providers": "fleet",
+  "start": "a",
+  "stages": {
+    "a": {
+      "type": "action",
+      "action": "demo.notify",
+      "next": "done",
+      "retry": {
+        "max": 0,
+        "on": []
+      }
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    },
+    "s": {
+      "type": "gate",
+      "timeout": 3600000,
+      "onTimeout": {
+        "remind": 3600000
+      },
+      "outcomes": {
+        "shorthand": {
+          "next": "done"
+        },
+        "not_object": {
+          "next": "done"
+        },
+        "unresolved": {
+          "next": "done"
+        },
+        "too_deep": {
+          "next": "done"
+        },
+        "not_schema": {
+          "next": "done"
+        },
+        "keyword": {
+          "next": "done"
+        },
+        "props_map": {
+          "next": "done"
+        },
+        "one_of_list": {
+          "next": "done"
+        },
+        "type_empty": {
+          "next": "done"
+        },
+        "type_names": {
+          "next": "done"
+        },
+        "type_unknown": {
+          "next": "done"
+        },
+        "required": {
+          "next": "done"
+        },
+        "enum": {
+          "next": "done"
+        },
+        "minimum": {
+          "next": "done"
+        },
+        "min_length": {
+          "next": "done"
+        },
+        "pattern_type": {
+          "next": "done"
+        },
+        "pattern_nested": {
+          "next": "done"
+        },
+        "pattern_invalid": {
+          "next": "done"
+        },
+        "ref_type": {
+          "next": "done"
+        },
+        "items": {
+          "next": "done"
+        },
+        "property_names": {
+          "next": "done"
+        }
+      },
+      "who": "operator"
+    }
+  },
+  "extensions": {},
+  "inputs": {
+    "$ref": "https://example.invalid/schema.json"
+  }
+}

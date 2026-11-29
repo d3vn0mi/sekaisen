@@ -1,0 +1,13 @@
+[
+  {
+    "check": "references",
+    "severity": "warning",
+    "stage": "cleanup",
+    "message": "action demo.cleanup is not registered by the host"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  }
+]

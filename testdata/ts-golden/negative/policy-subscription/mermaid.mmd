@@ -1,0 +1,10 @@
+stateDiagram-v2
+  state "ship (agent: publisher)" as s_ship
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_ship
+  s_ship --> s_done : shipped
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857

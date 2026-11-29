@@ -1,0 +1,25 @@
+[
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "failed",
+    "message": "stage failed is not reachable from start"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: allow [demo-one, demo-two]"
+  },
+  {
+    "check": "policy",
+    "severity": "error",
+    "stage": "ship",
+    "message": "stage ship deploys but can be reached without an operator gate: review → ship"
+  },
+  {
+    "check": "failure",
+    "severity": "error",
+    "stage": "ship",
+    "message": "stage ship can fail but the pipeline has no failed end"
+  }
+]

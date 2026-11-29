@@ -1,0 +1,99 @@
+{
+  "format": 1,
+  "id": "timing",
+  "version": 1,
+  "providers": "fleet",
+  "start": "long",
+  "stages": {
+    "long": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/a.md",
+      "turns": {
+        "max": 1,
+        "capMs": 600000
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "ok": {
+          "next": "rushed"
+        }
+      }
+    },
+    "rushed": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/a.md",
+      "turns": {
+        "max": 2
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "ok": {
+          "next": "nag"
+        }
+      },
+      "deadline": 90000
+    },
+    "nag": {
+      "type": "gate",
+      "timeout": 3600000,
+      "onTimeout": {
+        "remind": 30000
+      },
+      "outcomes": {
+        "ok": {
+          "next": "late"
+        }
+      },
+      "who": "operator"
+    },
+    "late": {
+      "type": "gate",
+      "timeout": 3600000,
+      "onTimeout": {
+        "remind": 7200000
+      },
+      "outcomes": {
+        "ok": {
+          "next": "quick"
+        }
+      },
+      "who": "operator"
+    },
+    "quick": {
+      "type": "gate",
+      "timeout": 30000,
+      "onTimeout": {
+        "remind": 30000
+      },
+      "outcomes": {
+        "ok": {
+          "next": "done"
+        }
+      },
+      "who": "operator"
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {}
+}

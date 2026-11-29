@@ -1,0 +1,27 @@
+format: 1
+id: render-guards
+version: 1
+start: a-b
+on_cancel: stop
+stages:
+  a-b:
+    type: agent
+    agent: drafter
+    brief: briefs/a.md
+    outcomes:
+      drafted:
+        next:
+          - { if: 'inputs.note == "semi;colon" and inputs.quote != "say \"hi\""', to: a_b }
+          - { if: 'inputs.topic == "012345678901234567890123456789012345678901🚀🚀"', to: a_b }
+          - { if: 'inputs.topic == "01234567890123456789012345678901234567890🚀🚀"', to: a_b }
+          - { if: "count(a-b.drafted) < 3", to: a_b }
+          - { to: stop }
+  a_b:
+    type: action
+    action: demo.notify
+    retry: { max: 2 }
+    on_exhausted: stop
+    next: done
+  stop: { type: end, status: canceled }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }

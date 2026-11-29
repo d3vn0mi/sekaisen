@@ -1,0 +1,42 @@
+format: 1
+id: timing
+version: 1
+start: long
+stages:
+  long:
+    type: agent
+    agent: drafter
+    brief: briefs/a.md
+    turns: { max: 1, cap: 10m }
+    outcomes:
+      ok: { next: rushed }
+  rushed:
+    type: agent
+    agent: drafter
+    brief: briefs/a.md
+    deadline: 90s
+    turns: { max: 2 }
+    outcomes:
+      ok: { next: nag }
+  nag:
+    type: gate
+    who: operator
+    timeout: 1h
+    on_timeout: { remind: 30s }
+    outcomes:
+      ok: { next: late }
+  late:
+    type: gate
+    who: operator
+    timeout: 1h
+    on_timeout: { remind: 2h }
+    outcomes:
+      ok: { next: quick }
+  quick:
+    type: gate
+    who: operator
+    timeout: 30s
+    outcomes:
+      ok: { next: done }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }

@@ -1,0 +1,33 @@
+format: 1
+id: graph
+version: 1
+start: draft
+stages:
+  draft:
+    type: agent
+    agent: drafter
+    brief: briefs/a.md
+    outcomes:
+      drafted:
+        next:
+          - { if: 'inputs.mode == "fast"', to: stuck }
+      quiet: { next: silent }
+  silent:
+    type: gate
+    who: operator
+    timeout: 1h
+    outcomes: {}
+  stuck:
+    type: gate
+    who: operator
+    timeout: 1h
+    outcomes:
+      again: { next: stuck }
+  orphan:
+    type: agent
+    agent: checker
+    brief: briefs/a.md
+    outcomes:
+      ok: { next: done }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }

@@ -1,0 +1,138 @@
+{
+  "format": 1,
+  "id": "briefs-escape",
+  "version": 1,
+  "providers": "fleet",
+  "start": "ok",
+  "stages": {
+    "ok": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/ok.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "done": {
+          "next": "up"
+        }
+      }
+    },
+    "up": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "../shared/outside.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "done": {
+          "next": "rooted"
+        }
+      }
+    },
+    "rooted": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "/demo/brief.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "done": {
+          "next": "missing"
+        }
+      }
+    },
+    "missing": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/missing.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "done": {
+          "next": "linked"
+        }
+      }
+    },
+    "linked": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/link.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "done": {
+          "next": "folder"
+        }
+      }
+    },
+    "folder": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/folder",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "done": {
+          "next": "end"
+        }
+      }
+    },
+    "end": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {}
+}

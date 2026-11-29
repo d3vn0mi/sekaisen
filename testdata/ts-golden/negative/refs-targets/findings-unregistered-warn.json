@@ -1,0 +1,95 @@
+[
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "start: stage nowhere does not exist"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "onCancel: target gone does not exist"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome drafted: next target absent does not exist",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome split branch 0: next target missing does not exist",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft onExhausted: next target lost does not exist",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage review onTimeout: next target vanished does not exist",
+    "stage": "review"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage notify outcome next: next target elsewhere does not exist",
+    "stage": "notify"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage pause outcome next: next target later does not exist",
+    "stage": "pause"
+  },
+  {
+    "check": "references",
+    "severity": "warning",
+    "stage": "notify",
+    "message": "action demo.notify is not registered by the host"
+  },
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "draft",
+    "message": "stage draft is not reachable from start"
+  },
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "review",
+    "message": "stage review is not reachable from start"
+  },
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "notify",
+    "message": "stage notify is not reachable from start"
+  },
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "pause",
+    "message": "stage pause is not reachable from start"
+  },
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "done",
+    "message": "stage done is not reachable from start"
+  },
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "failed",
+    "message": "stage failed is not reachable from start"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  }
+]

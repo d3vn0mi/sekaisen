@@ -1,0 +1,106 @@
+{
+  "format": 1,
+  "id": "refs-guards",
+  "version": 1,
+  "providers": "fleet",
+  "start": "draft",
+  "stages": {
+    "draft": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/a.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "drafted": {
+          "next": [
+            {
+              "if": "count(draft.missing) < 2",
+              "to": "draft"
+            },
+            {
+              "if": "attempts(gate) < 2",
+              "to": "draft"
+            },
+            {
+              "if": "count(ghost.ok) < 2",
+              "to": "draft"
+            },
+            {
+              "if": "ghost.ready",
+              "to": "draft"
+            },
+            {
+              "if": "attempts(draft) < 99999999999999999",
+              "to": "draft"
+            },
+            {
+              "if": "draft.note == \"\\n\"",
+              "to": "draft"
+            },
+            {
+              "if": "count draft.drafted) < 2",
+              "to": "draft"
+            },
+            {
+              "if": "count(draft.drafted < 2",
+              "to": "draft"
+            },
+            {
+              "if": "count(1.drafted) < 2",
+              "to": "draft"
+            },
+            {
+              "if": "count(draft.2) < 2",
+              "to": "draft"
+            },
+            {
+              "if": "inputs.3 == 1",
+              "to": "draft"
+            },
+            {
+              "if": "draft.x ==",
+              "to": "draft"
+            },
+            {
+              "to": "gate"
+            }
+          ]
+        }
+      }
+    },
+    "gate": {
+      "type": "gate",
+      "timeout": 3600000,
+      "onTimeout": {
+        "remind": 3600000
+      },
+      "outcomes": {
+        "approve": {
+          "next": "done"
+        },
+        "reject": {
+          "next": "failed"
+        }
+      },
+      "who": "operator"
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {}
+}

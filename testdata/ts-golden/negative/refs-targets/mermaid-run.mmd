@@ -1,0 +1,22 @@
+stateDiagram-v2
+  state "draft (agent: drafter)" as s_draft
+  state "review (gate)" as s_review
+  state "notify (action)" as s_notify
+  state "pause (wait)" as s_pause
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  state "cancel" as cancel
+  [*] --> s_nowhere
+  s_draft --> s_absent : drafted
+  s_draft --> s_missing : split [attempts(draft) < 2]
+  s_draft --> s_review : split
+  s_draft --> s_lost : on_exhausted
+  s_review --> s_notify : approve
+  s_review --> s_vanished : on_timeout
+  s_notify --> s_elsewhere
+  s_pause --> s_later
+  cancel --> s_gone : on_cancel
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857

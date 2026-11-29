@@ -1,0 +1,88 @@
+{
+  "format": 1,
+  "id": "graph",
+  "version": 1,
+  "providers": "fleet",
+  "start": "draft",
+  "stages": {
+    "draft": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/a.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "drafted": {
+          "next": [
+            {
+              "if": "inputs.mode == \"fast\"",
+              "to": "stuck"
+            }
+          ]
+        },
+        "quiet": {
+          "next": "silent"
+        }
+      }
+    },
+    "silent": {
+      "type": "gate",
+      "timeout": 3600000,
+      "onTimeout": {
+        "remind": 3600000
+      },
+      "outcomes": {},
+      "who": "operator"
+    },
+    "stuck": {
+      "type": "gate",
+      "timeout": 3600000,
+      "onTimeout": {
+        "remind": 3600000
+      },
+      "outcomes": {
+        "again": {
+          "next": "stuck"
+        }
+      },
+      "who": "operator"
+    },
+    "orphan": {
+      "type": "agent",
+      "agent": "checker",
+      "session": "run",
+      "brief": "briefs/a.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "ok": {
+          "next": "done"
+        }
+      }
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {}
+}

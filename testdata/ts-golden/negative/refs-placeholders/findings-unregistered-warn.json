@@ -1,0 +1,37 @@
+[
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "brief briefs/first.md: placeholder {{nobody}} names neither inputs nor a stage",
+    "stage": "first"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "brief briefs/first.md: placeholder {{ghost.summary}} names neither inputs nor a stage",
+    "stage": "first"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "brief briefs/first.md: placeholder {{inputs}} names neither inputs nor a stage",
+    "stage": "first"
+  },
+  {
+    "check": "references",
+    "severity": "warning",
+    "stage": "second",
+    "message": "brief briefs/second.md: placeholder {{side.summary}} names stage side, which is not on every path to second"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "gate prompt: placeholder {{nope}} names neither inputs nor a stage",
+    "stage": "approve"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  }
+]

@@ -1,0 +1,13 @@
+[
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: subscription"
+  },
+  {
+    "check": "policy",
+    "severity": "error",
+    "stage": "ship",
+    "message": "stage ship deploys but can be reached without an operator gate: ship"
+  }
+]

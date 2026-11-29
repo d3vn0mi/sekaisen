@@ -1,0 +1,7 @@
+[
+  "brief ../shared/outside.md: must be inside the pipeline's folder",
+  "brief /demo/brief.md: must be inside the pipeline's folder",
+  "brief briefs/folder: cannot be read",
+  "brief briefs/link.md: resolves outside the pipeline's folder",
+  "brief briefs/missing.md: cannot be read"
+]

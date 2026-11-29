@@ -1,0 +1,78 @@
+{
+  "format": 1,
+  "id": "refs-targets",
+  "version": 1,
+  "providers": "fleet",
+  "start": "nowhere",
+  "stages": {
+    "draft": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/a.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "drafted": {
+          "next": "absent"
+        },
+        "split": {
+          "next": [
+            {
+              "if": "attempts(draft) < 2",
+              "to": "missing"
+            },
+            {
+              "to": "review"
+            }
+          ]
+        }
+      },
+      "onExhausted": "lost"
+    },
+    "review": {
+      "type": "gate",
+      "timeout": 3600000,
+      "onTimeout": {
+        "next": "vanished"
+      },
+      "outcomes": {
+        "approve": {
+          "next": "notify"
+        }
+      },
+      "who": "operator"
+    },
+    "notify": {
+      "type": "action",
+      "action": "demo.notify",
+      "next": "elsewhere",
+      "retry": {
+        "max": 0,
+        "on": []
+      }
+    },
+    "pause": {
+      "type": "wait",
+      "next": "later",
+      "for": 60000
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {},
+  "onCancel": "gone"
+}
