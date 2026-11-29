@@ -185,8 +185,8 @@ func TestValidateSchemaPropertyNames(t *testing.T) {
 		"/Bad: property name must match pattern ^[a-z]+$",
 		"/toolong: property name must have at most 5 characters")
 	wantProblems(t, validate(t, s, "not an object"), ": must be object")
-	wantError(t, CheckSchema(sch(t, `{propertyNames: {pattern: "(a+)+"}}`)), `^/propertyNames/pattern: pattern has nested quantifiers`)
-	wantError(t, CheckSchema(sch(t, `{propertyNames: 3}`)), `^/propertyNames: must be a schema`)
+	wantError(t, checkSchema(sch(t, `{propertyNames: {pattern: "(a+)+"}}`)), `^/propertyNames/pattern: pattern has nested quantifiers`)
+	wantError(t, checkSchema(sch(t, `{propertyNames: 3}`)), `^/propertyNames: must be a schema`)
 }
 
 func TestValidateSchemaAnnotations(t *testing.T) {
@@ -199,13 +199,8 @@ func TestSupportedKeywords(t *testing.T) {
 		"enum", "const", "oneOf", "anyOf", "minimum", "maximum", "minLength", "maxLength",
 		"pattern", "minItems", "maxItems", "$ref", "$defs", "description", "title", "default",
 	}
-	got := SupportedKeywords()
-	if !slices.Equal(got, want) {
-		t.Errorf("SupportedKeywords() = %q", got)
-	}
-	got[0] = "changed"
-	if SupportedKeywords()[0] != "type" {
-		t.Error("SupportedKeywords shares its list")
+	if !slices.Equal(supportedKeywords, want) {
+		t.Errorf("supportedKeywords = %q", supportedKeywords)
 	}
 }
 
@@ -282,7 +277,7 @@ func TestCheckSchemaWholeSchema(t *testing.T) {
 }
 
 func TestCheckSchemaMalformed(t *testing.T) {
-	wantError(t, CheckSchema(nil), `^: must be a schema object`)
+	wantError(t, checkSchema(nil), `^: must be a schema object`)
 	cases := []struct{ schema, re string }{
 		{`{properties: {a: null}}`, `^/properties/a: must be a schema object`},
 		{`{required: 3}`, `^/required: must be an array of strings`},
@@ -323,9 +318,9 @@ func TestCheckSchemaMalformed(t *testing.T) {
 		{`{$ref: "#/$defs/x", $defs: null}`, `^/\$ref: unresolved \$ref: #/\$defs/x`},
 	}
 	for _, c := range cases {
-		wantError(t, CheckSchema(sch(t, c.schema)), c.re)
+		wantError(t, checkSchema(sch(t, c.schema)), c.re)
 	}
-	if err := CheckSchema(sch(t, `{minLength: 0, maxItems: 1e300, minimum: -1.5, additionalProperties: true}`)); err != nil {
+	if err := checkSchema(sch(t, `{minLength: 0, maxItems: 1e300, minimum: -1.5, additionalProperties: true}`)); err != nil {
 		t.Errorf("valid schema refused: %v", err)
 	}
 }
@@ -333,7 +328,7 @@ func TestCheckSchemaMalformed(t *testing.T) {
 func TestPatternECMASemantics(t *testing.T) {
 	wantProblems(t, validate(t, `{pattern: "a{"}`, "a{"))
 	wantProblems(t, validate(t, `{pattern: '\_'}`, "_"))
-	wantError(t, CheckSchema(sch(t, `{pattern: "("}`)), `^/pattern: invalid pattern: `)
+	wantError(t, checkSchema(sch(t, `{pattern: "("}`)), `^/pattern: invalid pattern: `)
 	// `$` is the end of the text only, `.` excludes line terminators.
 	wantProblems(t, validate(t, `{pattern: "^[a-z]+$"}`, "abc\n"), ": must match pattern ^[a-z]+$")
 	wantProblems(t, validate(t, `{pattern: "^.$"}`, "\r"), ": must match pattern ^.$")
@@ -341,15 +336,15 @@ func TestPatternECMASemantics(t *testing.T) {
 	wantProblems(t, validate(t, `{pattern: "^..$"}`, "😀"))
 	wantProblems(t, validate(t, `{pattern: "^.$"}`, "😀"), ": must match pattern ^.$")
 	// The engine's text is the schema's pattern, not the rewritten one.
-	err := CheckSchema(sch(t, `{pattern: "(é"}`))
+	err := checkSchema(sch(t, `{pattern: "(é"}`))
 	wantError(t, err, "^/pattern: invalid pattern: .*`\\(é`$")
-	err = CheckSchema(sch(t, `{pattern: "(?i)a"}`))
+	err = checkSchema(sch(t, `{pattern: "(?i)a"}`))
 	wantError(t, err, "^/pattern: invalid pattern: invalid group in `\\(\\?i\\)a`$")
 }
 
 func TestPatternBackreference(t *testing.T) {
 	s := `{pattern: '^(a|b)\1$'}`
-	if err := CheckSchema(sch(t, s)); err != nil {
+	if err := checkSchema(sch(t, s)); err != nil {
 		t.Fatal(err)
 	}
 	wantProblems(t, validate(t, s, "aa"))
@@ -363,10 +358,10 @@ func TestPatternBackreference(t *testing.T) {
 
 func TestPatternNestedQuantifiers(t *testing.T) {
 	for _, p := range []string{"^(a+)+$", "(a*)*", "(a|b+)*", "(?:x+){2,}", "(a|b*){2,}", "((a+))+"} {
-		wantError(t, CheckSchema(sch(t, fmt.Sprintf("{pattern: %q}", p))), `^/pattern: pattern has nested quantifiers$`)
+		wantError(t, checkSchema(sch(t, fmt.Sprintf("{pattern: %q}", p))), `^/pattern: pattern has nested quantifiers$`)
 	}
 	for _, p := range []string{"^(ab)+$", "^[a+]+$", "a+b*", "^(a|b)*c+$", `\(a+\)+`, "(a+)", "(a+)?", "(a{2})", "(a+){", `[\]+]+`} {
-		if err := CheckSchema(sch(t, fmt.Sprintf("{pattern: %q}", p))); err != nil {
+		if err := checkSchema(sch(t, fmt.Sprintf("{pattern: %q}", p))); err != nil {
 			t.Errorf("%s refused: %v", p, err)
 		}
 	}
@@ -475,7 +470,7 @@ func TestValidateSchemaDepth(t *testing.T) {
 		outer.Set("items", deep)
 		deep = outer
 	}
-	wantError(t, CheckSchema(deep), `^(/items){65}: schema nesting deeper than 64$`)
+	wantError(t, checkSchema(deep), `^(/items){65}: schema nesting deeper than 64$`)
 	// 64 levels are fine.
 	deep = sch(t, `{type: string}`)
 	for range 64 {
@@ -483,7 +478,7 @@ func TestValidateSchemaDepth(t *testing.T) {
 		outer.Set("items", deep)
 		deep = outer
 	}
-	if err := CheckSchema(deep); err != nil {
+	if err := checkSchema(deep); err != nil {
 		t.Error(err)
 	}
 }
@@ -569,7 +564,7 @@ func TestValidateSchemaStepsGolden(t *testing.T) {
 }
 
 func TestFormatSchemaIsSupported(t *testing.T) {
-	if err := CheckSchema(formatSchema(t)); err != nil {
+	if err := checkSchema(formatSchema(t)); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -43,11 +43,6 @@ var supportedKeywords = []string{
 	"default",
 }
 
-// SupportedKeywords returns the JSON Schema keywords the validator honours.
-func SupportedKeywords() []string {
-	return slices.Clone(supportedKeywords)
-}
-
 // MaxValidationSteps bounds the schema visits of one validation. A schema
 // that needs more, such as a chain of oneOf that doubles at every level,
 // fails the validation instead of running for ever.
@@ -63,9 +58,9 @@ var typeNames = []string{"string", "integer", "number", "boolean", "null", "obje
 
 var nonNegativeIntegerKeywords = []string{"minLength", "maxLength", "minItems", "maxItems"}
 
-// CompiledSchema is a JSON Schema that passed CheckSchema, with its patterns
-// compiled. It is safe for concurrent use. The schema it was compiled from
-// must not change afterwards.
+// CompiledSchema is a JSON Schema that passed CompileSchema's checks, with
+// its patterns compiled. It is safe for concurrent use. The schema it was
+// compiled from must not change afterwards.
 type CompiledSchema struct {
 	root     *Schema
 	patterns map[*Object]*pattern
@@ -87,9 +82,9 @@ func CompileSchema(s *Schema) (*CompiledSchema, error) {
 	return c, nil
 }
 
-// CheckSchema reports why the validator cannot use schema s, or returns
+// checkSchema reports why the validator cannot use schema s, or returns
 // nil. See CompileSchema.
-func CheckSchema(s *Schema) error {
+func checkSchema(s *Schema) error {
 	_, err := CompileSchema(s)
 	return err
 }
