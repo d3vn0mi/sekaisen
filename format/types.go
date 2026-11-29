@@ -1,4 +1,8 @@
 // Package format loads pipeline definitions.
+//
+// The integer fields of a definition are Go ints, so a number in an
+// integer position must fit an int, or the load reports it out of range.
+// The module assumes a 64-bit platform, where that range is int64's.
 package format
 
 import (

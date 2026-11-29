@@ -23,8 +23,8 @@ type Options struct {
 	// Capabilities are the harness's; nil when the harness is unknown.
 	Capabilities *adapter.Capabilities
 	// UnregisteredAs is how to report a check, action or fact the registry
-	// lacks: diag.Warning reports a warning, any other value, the zero
-	// value included, an error.
+	// lacks: diag.Warning reports a warning, and any other value reports an
+	// error, diag.Info and the zero value included.
 	UnregisteredAs diag.Severity
 }
 
