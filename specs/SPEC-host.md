@@ -31,9 +31,11 @@ func (r *Registry) RegisterCheck(name string, fn CheckFunc) error   // also Regi
 func (r *Registry) AddHostCheck(fn HostCheck)
 func (r *Registry) Check(name string) (CheckFunc, bool)             // also Action, Fact
 func (r *Registry) HostChecks() []HostCheck
+var ErrDuplicate error // wrapped by the error a second registration of a name returns
 ```
 
-Registering a name twice, or a nil function, is an error. Names are the host's own, such as
+Registering a name twice, or a nil function, is an error. `AddHostCheck(nil)` does nothing. The
+zero `Registry` is ready to use. Names are the host's own, such as
 `demo.notify`; they are not identifiers. The registry is safe for concurrent reads once filled.
 
 The calling rules in the TypeScript comment hold, and the engine (step 2) enforces them: each call

@@ -17,7 +17,7 @@ const MaxLength = 1000 // in UTF-16 code units, as TypeScript measures `src.leng
 const MaxDepth  = 64
 
 func Parse(src string) (Node, error)  // error text identical to TypeScript's
-func References(n Node) Refs          // stages, counts (stage.outcome), attempts, inputs, fields
+func References(n Node) Refs          // Stages and Inputs once each in first-seen order; Terms: every count, attempts and field term in source order
 func Bounds(n Node) []Bound           // count/attempts terms bounded in the top-level `and`
 func Eval(n Node, c Context) (bool, error)
 ```
