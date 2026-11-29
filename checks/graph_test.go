@@ -89,6 +89,19 @@ func TestFailingLeadsToTheFailedEnd(t *testing.T) {
 	wantEqual(t, only(run(t, l), "graph"),
 		graphErr("z", "stage z is not reachable from start"),
 	)
+
+	// A stage with its own on_exhausted has no edge to the failed end, so
+	// a failed end nothing else leads to is not reachable.
+	b = agent("briefs/a.md", "ok", to("z"))
+	b.OnExhausted = ptr("z")
+	l = loaded(stages(
+		"b", b,
+		"z", end("completed"),
+		"f", end("failed"),
+	), withStart("b"))
+	wantEqual(t, only(run(t, l), "graph"),
+		graphErr("f", "stage f is not reachable from start"),
+	)
 }
 
 func TestOutcomeWithoutNext(t *testing.T) {
