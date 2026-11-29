@@ -14,7 +14,7 @@ import (
 )
 
 // goldenSource is the pipeline file a golden folder records.
-func goldenSource(t *testing.T, source, name string) string {
+func goldenSource(t testing.TB, source, name string) string {
 	t.Helper()
 	switch source {
 	case "conformance":
@@ -30,12 +30,14 @@ func goldenSource(t *testing.T, source, name string) string {
 
 type golden struct {
 	source, name string
+	file         string // the pipeline file the golden records
 	problems     []string
+	hash         string
 	definition   []byte
 	pipeline     []byte
 }
 
-func readGoldens(t *testing.T) []golden {
+func readGoldens(t testing.TB) []golden {
 	t.Helper()
 	var out []golden
 	for _, source := range []string{"conformance", "fixtures", "negative"} {
@@ -56,7 +58,13 @@ func readGoldens(t *testing.T) []golden {
 			if g.definition, err = os.ReadFile(filepath.Join(dir, "definition.json")); err != nil { //nolint:gosec // a golden folder of this repository
 				t.Fatal(err)
 			}
-			if g.pipeline, err = os.ReadFile(goldenSource(t, source, d.Name())); err != nil {
+			h, err := os.ReadFile(filepath.Join(dir, "hash.txt")) //nolint:gosec // a golden folder of this repository
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.hash = strings.TrimSuffix(string(h), "\n")
+			g.file = goldenSource(t, source, d.Name())
+			if g.pipeline, err = os.ReadFile(g.file); err != nil {
 				t.Fatal(err)
 			}
 			out = append(out, g)
@@ -130,11 +138,15 @@ func TestNormalizeGoldens(t *testing.T) {
 	}
 }
 
-// sameProblems compares problems with golden ones. The text after
-// "invalid pattern: " comes from the regular expression engine, so only what
-// comes before it is compared.
+// sameProblems compares problems with golden ones. The text after "yaml: "
+// comes from the YAML parser and the text after "invalid pattern: " from the
+// regular expression engine, so only what comes before it is compared.
 func sameProblems(got, want []string) bool {
 	return slices.EqualFunc(got, want, func(g, w string) bool {
+		const parser = "yaml: "
+		if strings.HasPrefix(w, parser) {
+			return strings.HasPrefix(g, parser)
+		}
 		const engine = "invalid pattern: "
 		if i := strings.Index(w, engine); i >= 0 {
 			return strings.HasPrefix(g, w[:i+len(engine)])
