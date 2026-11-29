@@ -24,7 +24,7 @@ It ports `src/adapter/types.ts`, and stays as provisional as the TypeScript says
   `Capabilities`, `OpenSession` (may do nothing), `StartTurn` (returns the harness's run id),
   `ReadRunOutcome`, and `Deliver(sessionKey, message)` for reminders that dispatch no turn.
 - The TypeScript optional methods become optional interfaces a harness implements only when it
-  can: `Aborter` (`AbortTurn`), `Scheduler` (`Schedule(spec, fn)` returning a stop function, for a
+  can: `Aborter` (`AbortTurn`), `Scheduler` (`Schedule(schedule, fn)` returning a stop function, for a
   host loop when the engine is not ticking itself) and `ToolGuard` (`GuardToolCall(fn)`, where `fn`
   returns allow or a deny reason). The engine finds them with a type assertion.
 

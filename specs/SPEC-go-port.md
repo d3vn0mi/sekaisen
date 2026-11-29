@@ -34,7 +34,8 @@ pipeline files, and hosts that drive agent harnesses through an adapter.
 | Module id | Responsibility | Depends on |
 |---|---|---|
 | `diag` | `Finding`: the one diagnostic type every check and host check returns | — |
-| `format` | Load a pipeline file: YAML, the format-1 schema, normalisation, briefs, the definition hash; Go types generated from the schema | `diag` |
+| `schema` | The format-1 JSON Schema, embedded | — |
+| `format` | Load a pipeline file: YAML, the format-1 schema, normalisation, briefs, the definition hash; Go types generated from the schema | `schema` |
 | `guard` | The guard language: parse, references, bounds, evaluation | — |
 | `adapter` | The adapter contract as types only: `Capabilities`, the harness interface | — |
 | `host` | The registry a host fills: checks, actions, facts, host checks, `StageCtx` | `format`, `diag` |
@@ -116,6 +117,7 @@ The Go packages sit at the repository root, next to the frozen `src/`, until ste
 go.mod, go.sum            module github.com/d3vn0mi/sekaisen
 schema/                   format-1.json (the schema) and its embed package
 diag/  format/  guard/  adapter/  host/  checks/  render/
+format/internal/raw/     the generated raw document types; only the loader imports them
 store/                    the interface and row types; store/memstore (in memory)
 store/pgstore/            PostgreSQL (step 3)
 engine/  scheduler/  simulate/  completion/
@@ -162,8 +164,10 @@ Comments and docs follow the repository's existing voice: plain sentences, no ma
 - **Parity with the reference.** A script run against `ts-reference` writes
   `testdata/ts-golden/`: for every pipeline under `conformance/cases/` and the TypeScript test
   fixtures, the load problems, the definition hash, the findings and the Mermaid text. The Go
-  packages must reproduce them exactly. The one exception is a message that quotes a third-party
-  parser (a YAML syntax error): its prefix must match, its tail may differ.
+  packages must reproduce them exactly. Two messages quote a third-party engine, and only their
+  prefix must match: the text after `yaml: ` (the YAML parser) and the text after
+  `invalid pattern: ` (the regular-expression engine). Every other difference from the reference
+  is listed, with its reason, in the PR that introduces it.
 - **Fuzzing.** The YAML loader and the guard parser have fuzz targets with seed corpora from the
   conformance pipelines and the TypeScript fixtures. CI runs each for 30 s, and a crash is a test
   failure.
@@ -213,6 +217,9 @@ Each needs its own design note and delta spec after parity:
   that releases it, and a check proves every path to an end, `on_cancel` included, releases it.
 - Typed primitives: host actions, checks and facts carry input and output JSON Schemas and a
   description that a host can list, so users compose pipelines without code.
+- Bounding the checks' cost on very large definitions (dominators and cycle bounds grow
+  quadratically and cubically, as in the reference); needed once definitions come from users, as
+  they do with typed primitives.
 - An event-stream API on top of `NOTIFY`, and nullable `owner` / `workspace` columns on runs.
 - Cost budgets per stage and per pipeline (already on the roadmap).
 - Public store reads on the engine (today a host reaches into a private field).
@@ -223,6 +230,12 @@ Each needs its own design note and delta spec after parity:
 1. **Regular expressions.** Format 1 defines `pattern` as ECMA-262 without the `u` flag, and Go's
    `regexp` is RE2 (no backreferences, no lookaround, different `\s` and `\b`). Patterns compile
    with `github.com/dlclark/regexp2` in ECMAScript mode, with a match timeout, so the format does
-   not change. The nested-quantifier refusal stays, since it is part of the format.
+   not change. Patterns are rewritten to JavaScript semantics before regexp2 compiles them (group
+   numbering, ASCII `\b`, captures cleared on each iteration). A pattern that regexp2 cannot match
+   as JavaScript does, or one past the size bounds, is refused as an invalid pattern. The
+   nested-quantifier refusal stays, since it is part of the format.
 2. **Messages.** Findings and load problems match the reference word for word, because hosts
-   already show them to people. The only exception is the YAML syntax message above.
+   already show them to people. The exceptions are the two third-party message tails above, and
+   new messages for limits the reference does not have (a pattern match past 100 ms, a validation
+   past 1 s of matching, a pattern past its size bounds, an integer out of range), each listed in
+   the PR that adds it.

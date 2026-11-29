@@ -29,7 +29,7 @@ a change pass; a change to this file is reviewed like any other change.
 | Conformance | n/n cases (from build step 2) | `go test -race ./conformance/...` | task end, CI |
 | Fuzz | No crash in 30 s per target | `go test ./format -fuzz=FuzzLoad -fuzztime=30s`, `go test ./guard -fuzz=FuzzParse -fuzztime=30s` | CI |
 | Generated code | Up to date | `go generate ./... && git diff --exit-code` | CI |
-| Coverage | Changed lines at least 80% covered | `go test -coverprofile` + the diff | CI |
+| Coverage | Changed lines at least 80% covered | `go test -coverprofile=cover.out ./...` + `git diff -U0 <base>...HEAD -- '*.go' \| go run ./internal/covergate -profile cover.out -min 80` | CI |
 | Dependencies | No known vulnerability reachable from the code | `govulncheck ./...` | CI |
 
 A check that fails while work is in progress blocks: the change is not handed back until it passes.

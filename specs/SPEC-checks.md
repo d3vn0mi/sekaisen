@@ -23,6 +23,9 @@ func Run(ctx context.Context, l *format.Loaded, o Options) ([]diag.Finding, erro
 func Edges(d *format.Definition) []Edge // shared with render: every declared edge, in definition order
 ```
 
+`Edge.From` is `*` for the definition's `on_cancel`; `Edge.Branch` is `NoBranch` (-1) for a plain
+target; `Edge.ID()` gives the id.
+
 `Run` keeps the TypeScript order: schema findings first, and nothing else when the definition has
 no stages; then references, graph, termination, policy, timing, failure, then each host check in
 registration order. An error comes only from a host check or `ctx`: as in TypeScript, where a
