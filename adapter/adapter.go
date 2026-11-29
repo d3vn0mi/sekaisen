@@ -1,0 +1,118 @@
+// Package adapter defines the seam between the engine and the system that
+// runs agent turns. It holds types only and imports nothing from the module.
+// The shape is provisional until real harnesses have exercised it.
+package adapter
+
+import (
+	"context"
+	"time"
+)
+
+// Capabilities is what a harness can do, read once at start-up and by the
+// checks.
+type Capabilities struct {
+	// TurnCap is the longest a single turn may run.
+	TurnCap time.Duration
+	// MaxConcurrent is how many turns can run at the same time.
+	MaxConcurrent int
+	CanAbort      bool
+	// SubscriptionProvider is the provider that counts as the subscription
+	// for the subscription policy; empty when there is none.
+	SubscriptionProvider string
+	// AgentTools returns the tools an agent holds. It is nil when the
+	// harness cannot tell.
+	AgentTools func(ctx context.Context, agent string) ([]string, error)
+}
+
+// StartTurn asks the harness to run one turn.
+type StartTurn struct {
+	Agent string
+	// SessionKey is chosen by the engine and stable for the stage's session
+	// policy: run:<runId>:<agent> for a run session, project:<project>:<agent>
+	// for a project session. The adapter maps it to a session of its harness;
+	// the same key must reach the same session.
+	SessionKey string
+	Message    string
+	Cap        time.Duration
+	// IdempotencyKey is repeated only for a turn the harness may already have
+	// accepted; it must not start twice.
+	IdempotencyKey string
+	// Tools are the completion tools; a harness that grants tools per turn
+	// grants these.
+	Tools []string
+}
+
+// RunState is where a turn stands.
+type RunState string
+
+// The states a turn can be in.
+const (
+	StateRunning RunState = "running"
+	StateEnded   RunState = "ended"
+	StateUnknown RunState = "unknown"
+)
+
+// Ending is how an ended turn finished.
+type Ending string
+
+// The ways a turn can end.
+const (
+	EndingOK      Ending = "ok"
+	EndingError   Ending = "error"
+	EndingTimeout Ending = "timeout"
+	EndingKilled  Ending = "killed"
+)
+
+// Runtime names the provider and model a turn ran on.
+type Runtime struct {
+	Provider string
+	Model    string
+}
+
+// RunOutcome is what a harness reports about a run. Ending, Error and
+// Runtime are meaningful only when State is StateEnded.
+type RunOutcome struct {
+	State   RunState
+	Ending  Ending
+	Error   string
+	Runtime *Runtime // nil when unknown
+}
+
+// ToolCall is one tool call a harness is about to make.
+type ToolCall struct {
+	Agent string
+	Tool  string
+}
+
+// Harness is the interface the engine drives.
+type Harness interface {
+	Capabilities(ctx context.Context) (Capabilities, error)
+	// OpenSession may do nothing.
+	OpenSession(ctx context.Context, agent, key string) error
+	// StartTurn returns the harness's run id.
+	StartTurn(ctx context.Context, p StartTurn) (string, error)
+	ReadRunOutcome(ctx context.Context, runID string) (RunOutcome, error)
+	// Deliver tells a session something without dispatching a turn
+	// (reminders).
+	Deliver(ctx context.Context, sessionKey, message string) error
+}
+
+// Aborter is implemented by a harness that can abort a turn.
+type Aborter interface {
+	// AbortTurn reports whether the turn was aborted.
+	AbortTurn(ctx context.Context, runID string) (bool, error)
+}
+
+// Scheduler is implemented by a harness that offers a host loop, for when
+// the engine is not ticking itself.
+type Scheduler interface {
+	// Schedule runs fn on spec and returns a function that stops it.
+	Schedule(spec string, fn func()) (stop func(), err error)
+}
+
+// ToolGuard is implemented by a harness that can decide each tool call.
+type ToolGuard interface {
+	// GuardToolCall installs fn, which returns allow, or a deny reason when
+	// allow is false.
+	GuardToolCall(fn func(call ToolCall) (allow bool, denyReason string))
+}
