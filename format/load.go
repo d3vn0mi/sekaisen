@@ -61,7 +61,8 @@ func Load(path string) (*Loaded, error) {
 // lies outside dir's own resolved path, and reads through an os.Root at
 // that path, so a link swapped in after the test cannot lead the read out
 // either. Joining dir and the path and reading the result would follow
-// such a link out of the folder. Call done once the load is over.
+// such a link out of the folder. A brief that is not a regular file, such
+// as a named pipe, is an error. Call done once the load is over.
 func FolderReader(dir string) (read func(rel string) ([]byte, error), done func()) {
 	f := &folder{dir: dir}
 	return f.read, f.close
@@ -181,8 +182,20 @@ func (f *folder) read(rel string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Opening a named pipe or a device could wait for ever or never end.
+	info, err := f.root.Stat(inner)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("brief %s: %w", rel, errNotRegular)
+	}
 	return f.root.ReadFile(inner)
 }
+
+// errNotRegular is what the folder reader returns for a brief that is not a
+// regular file.
+var errNotRegular = errors.New("not a regular file")
 
 func (f *folder) close() {
 	if f.root != nil {
