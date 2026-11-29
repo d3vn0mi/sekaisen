@@ -234,6 +234,24 @@ var patternCorpus = []struct{ pattern, input, want string }{
 	{"(?<!\\b)x", "ax", "true"},
 	{"x\\B", "xé", "false"},
 	{"\\B{2}", "a", "error"},
+	// A quantifier cannot follow the opening of a group, named or not.
+	{"^(?<n>?i)a$", "A", "error"},
+	{"^(?<n>?:a)$", "a", "error"},
+	{"(?<n>?=a)", "a", "error"},
+	{"(?<n>?!b)", "a", "error"},
+	{"(?<n>?<x>a)", "a", "error"},
+	{"(?<n>?>a)", "a", "error"},
+	{"(?<n>?(a)a|b)", "a", "error"},
+	{"(?<n>*a)", "a", "error"},
+	{"(?<n>+a)", "a", "error"},
+	{"(?<n>{1}a)", "a", "error"},
+	{"(?<n>{a)", "{a", "true"},
+	{"(?<n>{1)", "{1", "true"},
+	{"(?:?a)", "a", "error"},
+	{"(?=?a)", "a", "error"},
+	{"(?<=?a)", "a", "error"},
+	{"(?<!?a)", "a", "error"},
+	{"(?!?a)", "b", "error"},
 }
 
 func TestPatternMatchesJavaScript(t *testing.T) {
