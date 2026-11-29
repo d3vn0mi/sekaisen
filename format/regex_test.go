@@ -330,3 +330,49 @@ func TestPatternGroupDepth(t *testing.T) {
 		t.Errorf("compiling took %v", d)
 	}
 }
+
+// wantPatternRefused requires compilePattern to refuse source with an error
+// that starts with prefix.
+func wantPatternRefused(t *testing.T, source, prefix string) {
+	t.Helper()
+	_, err := compilePattern(source)
+	if err == nil || !strings.HasPrefix(err.Error(), prefix) {
+		t.Errorf("%.40q (%d bytes): got %.100v, want %q", source, len(source), err, prefix)
+	}
+}
+
+func wantPatternCompiles(t *testing.T, source string) {
+	t.Helper()
+	if _, err := compilePattern(source); err != nil {
+		t.Errorf("%.40q (%d bytes): %.100v", source, len(source), err)
+	}
+}
+
+// A pattern is bounded in length, in the groups its named references stand
+// for and in the size of its translation, so a hostile one cannot make
+// compiling it slow.
+func TestPatternBounds(t *testing.T) {
+	wantPatternCompiles(t, strings.Repeat("a", 32_768))
+	wantPatternRefused(t, strings.Repeat("a", 32_769), "pattern too long (over 32768 UTF-16 code units) in `")
+	// Length counts UTF-16 code units, as JavaScript's length does.
+	wantPatternCompiles(t, strings.Repeat("😀", 16_384))
+	wantPatternRefused(t, strings.Repeat("😀", 16_384)+"a", "pattern too long")
+
+	// \k<a> stands for every group named a.
+	wantPatternCompiles(t, "(?<a>x)"+strings.Repeat(`\k<a>`, 1000))
+	wantPatternRefused(t, "(?<a>x)"+strings.Repeat(`\k<a>`, 1001), "too many backreferences (over 1000) in `")
+	alternatives := func(groups, refs int) string {
+		return "(?:" + strings.Repeat("(?<a>x)|", groups-1) + "(?<a>x))" + strings.Repeat(`\k<a>`, refs)
+	}
+	wantPatternCompiles(t, alternatives(100, 10))
+	wantPatternRefused(t, alternatives(100, 11), "too many backreferences")
+	start := time.Now()
+	wantPatternRefused(t, alternatives(1000, 1000), "too many backreferences")
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("refusing took %v", d)
+	}
+
+	// \b is written as lookarounds of about 70 bytes.
+	wantPatternCompiles(t, strings.Repeat(`\b`, 14_000))
+	wantPatternRefused(t, strings.Repeat(`\b`, 16_000), "pattern too large (over 1048576 bytes once translated) in `")
+}
