@@ -113,3 +113,11 @@ func TestPolicyEdgeCases(t *testing.T) {
 	l = loaded(stages("p", deployer("z"), "z", end("completed")), withStart("nowhere"))
 	wantEqual(t, only(run(t, l), "policy"), fleetInfo)
 }
+
+// A start that is not a declared stage ends the policy walk, even when the
+// name is one a JavaScript object inherits, such as constructor: the
+// deploying cancel target is not reported.
+func TestPolicyStartNamedLikeAPrototypeMember(t *testing.T) {
+	l := loaded(stages("c", deployer("z"), "z", end("completed")), withStart("constructor"), withOnCancel("c"))
+	wantEqual(t, only(run(t, l), "policy"), fleetInfo)
+}
