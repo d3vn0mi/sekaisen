@@ -106,8 +106,8 @@ type Aborter interface {
 // Scheduler is implemented by a harness that offers a host loop, for when
 // the engine is not ticking itself.
 type Scheduler interface {
-	// Schedule runs fn on spec and returns a function that stops it.
-	Schedule(spec string, fn func()) (stop func(), err error)
+	// Schedule runs fn on schedule and returns a function that stops it.
+	Schedule(schedule string, fn func()) (stop func(), err error)
 }
 
 // ToolGuard is implemented by a harness that can decide each tool call.
