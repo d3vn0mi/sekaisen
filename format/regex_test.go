@@ -5,7 +5,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 // patternCorpus holds patterns and inputs with what Node 25 says for
@@ -348,12 +347,12 @@ func TestPatternGroupDepth(t *testing.T) {
 		fmt.Fprintf(&b, "(?<a%d>x)", i)
 	}
 	b.WriteString(strings.Repeat(")", depth-1))
-	start := time.Now()
-	if _, err := compilePattern(b.String()); err != nil {
-		t.Fatalf("%.80v", err)
+	// About 31 MB today, for the name sets of 255 open groups.
+	if n := allocated(func() { _, err = compilePattern(b.String()) }); n > 128<<20 {
+		t.Errorf("compiling allocated %d bytes", n)
 	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("compiling took %v", d)
+	if err != nil {
+		t.Fatalf("%.80v", err)
 	}
 }
 
@@ -392,10 +391,9 @@ func TestPatternBounds(t *testing.T) {
 	}
 	wantPatternCompiles(t, alternatives(100, 10))
 	wantPatternRefused(t, alternatives(100, 11), "too many backreferences")
-	start := time.Now()
-	wantPatternRefused(t, alternatives(1000, 1000), "too many backreferences")
-	if d := time.Since(start); d > 2*time.Second {
-		t.Errorf("refusing took %v", d)
+	// Before the bound this one compiled, allocating about 4 GB.
+	if n := allocated(func() { wantPatternRefused(t, alternatives(1000, 1000), "too many backreferences") }); n > 64<<20 {
+		t.Errorf("refusing allocated %d bytes", n)
 	}
 
 	// \b is written as lookarounds of about 70 bytes.

@@ -370,13 +370,10 @@ func TestPatternNestedQuantifiers(t *testing.T) {
 			t.Errorf("%s refused: %v", p, err)
 		}
 	}
-	start := time.Now()
+	// Refused when the schema is compiled, before anything is matched.
 	_, err := ValidateJSON(sch(t, `{pattern: "^(a+)+$"}`), strings.Repeat("a", 40)+"!", "")
 	if err == nil {
 		t.Error("nested quantifier validated")
-	}
-	if time.Since(start) > time.Second {
-		t.Error("refusal took over a second")
 	}
 }
 
@@ -387,7 +384,8 @@ func TestPatternTimeout(t *testing.T) {
 	value := NewObject()
 	value.Set("a", strings.Repeat("a", 60)+"!")
 	value.Set("b", 1.0)
-	start := time.Now()
+	// About 2^40 steps: the match cannot finish, however fast the machine,
+	// so the timeout always fires.
 	got, err := ValidateJSON(s, value, "")
 	if err != nil {
 		t.Fatal(err)
@@ -395,40 +393,54 @@ func TestPatternTimeout(t *testing.T) {
 	wantProblems(t, got,
 		"/a: could not be matched against pattern ^(a|aa)*$ within 100ms",
 		"/b: must be string")
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Errorf("took %v", elapsed)
-	}
 }
 
-// Many slow strings stop at the budget for the whole validation, with one
-// problem, instead of taking one match timeout each.
+// The matches of one validation share a budget: once they have taken
+// ValidationBudget in all, the validation stops with one problem instead of
+// running a match per string. The clock is a fake that advances 150ms at
+// every read, so each match costs 150ms; the test depends on no real time.
 func TestPatternBudget(t *testing.T) {
-	c, err := CompileSchema(sch(t, `{type: array, items: {pattern: "^(a|aa)*$"}}`))
+	c, err := CompileSchema(sch(t, `{type: array, items: {pattern: "^a$"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	slow := make([]any, 50)
-	for i := range slow {
-		slow[i] = strings.Repeat("a", 60) + "!"
+	reads := 0
+	base := time.Unix(0, 0)
+	c.now = func() time.Time {
+		reads++
+		return base.Add(time.Duration(reads) * 150 * time.Millisecond)
 	}
-	start := time.Now()
-	got, err := c.Validate(slow, "/fields")
-	elapsed := time.Since(start)
+	many := make([]any, 50)
+	for i := range many {
+		many[i] = "a"
+	}
+	got, err := c.Validate(many, "/fields")
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantProblems(t, got, "/fields: could not be validated within 1s: pattern matching took too long")
-	// One match may run its own timeout past the budget; 50 timeouts
-	// would take 5 s or more.
-	if elapsed < ValidationBudget || elapsed > ValidationBudget+time.Second {
-		t.Errorf("took %v, want about %v", elapsed, ValidationBudget)
+	// Seven matches take 1050ms; the eighth is not run. The clock is read
+	// around each match only, so walking the value costs nothing.
+	if reads != 14 {
+		t.Errorf("the clock was read %d times, want 14 (7 matches)", reads)
 	}
 	// The budget belongs to one validation: the next one starts afresh.
-	got, err = c.Validate([]any{"aaaa"}, "")
+	reads = 0
+	got, err = c.Validate(many[:7], "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantProblems(t, got)
+	if reads != 14 {
+		t.Errorf("the clock was read %d times, want 14", reads)
+	}
+	// Without a fake clock the budget reads the real one.
+	c.now = nil
+	got, err = c.Validate([]any{"a", "b"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantProblems(t, got, "/1: must match pattern ^a$")
 }
 
 func TestValidateSchemaRefCycle(t *testing.T) {
@@ -492,12 +504,8 @@ func TestValidateSchemaStepBudget(t *testing.T) {
 	s := NewObject()
 	s.Set("$defs", defs)
 	s.Set("$ref", "#/$defs/d0")
-	start := time.Now()
 	_, err := ValidateJSON(s, "x", "")
 	wantError(t, err, `^: schema evaluation too large \(over 100000 steps\)$`)
-	if time.Since(start) > time.Second {
-		t.Error("the step budget took over a second")
-	}
 
 	items := sch(t, `{type: array, items: {type: object, properties: {id: {type: integer}, name: {type: string}}, required: [id]}}`)
 	value := make([]any, 1000)

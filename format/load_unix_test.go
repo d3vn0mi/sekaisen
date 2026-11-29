@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
-	"time"
 )
 
 // A brief that is not a regular file, such as a named pipe, cannot be read:
@@ -17,18 +16,7 @@ func TestLoadBriefNotARegularFile(t *testing.T) {
 	if err := syscall.Mkfifo(filepath.Join(filepath.Dir(file), "briefs", "pipe.md"), 0o600); err != nil {
 		t.Skipf("no named pipes here: %v", err)
 	}
-	loaded := make(chan *Loaded, 1)
-	go func() {
-		l, err := Load(file)
-		if err != nil {
-			l = &Loaded{Problems: []string{err.Error()}}
-		}
-		loaded <- l
-	}()
-	select {
-	case l := <-loaded:
-		wantLoadProblems(t, l, "brief briefs/pipe.md: cannot be read")
-	case <-time.After(5 * time.Second):
-		t.Fatal("loading a pipe as a brief did not return")
-	}
+	// Before the check, Load waited here for a writer for ever, so a
+	// regression ends at the test binary's timeout.
+	wantLoadProblems(t, mustLoadFile(t, file), "brief briefs/pipe.md: cannot be read")
 }
