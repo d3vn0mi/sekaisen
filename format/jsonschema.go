@@ -95,8 +95,8 @@ func CheckSchema(s *Schema) error {
 }
 
 // ValidateJSON compiles schema s and validates value v against it; see
-// CompiledSchema.Validate. It returns the CompileSchema error when the
-// schema is unusable.
+// CompiledSchema.Validate for the values it accepts. It returns the
+// CompileSchema error when the schema is unusable.
 func ValidateJSON(s *Schema, v any, path string) ([]string, error) {
 	c, err := CompileSchema(s)
 	if err != nil {
@@ -105,12 +105,23 @@ func ValidateJSON(s *Schema, v any, path string) ([]string, error) {
 	return c.Validate(v, path)
 }
 
-// Validate checks value v, a decoded value (nil, bool, float64, string,
-// []any or *Object), and returns one problem per violation, each
+// Validate checks value v and returns one problem per violation, each
 // "<path><pointer>: <message>"; none when v is valid. Path prefixes every
 // pointer. The error is set, and the problems are nil, when the evaluation
 // cannot finish: it nests deeper than 64 levels, takes more than
 // MaxValidationSteps steps, or follows a $ref cycle that consumes nothing.
+//
+// V is a decoded value (nil, bool, float64, string, []any or *Object), or
+// an ordinary Go value that stands for JSON, which is read as that JSON:
+// every integer and float kind and a json.Number as a number, a bool or
+// string kind as itself, a slice or array as an array (a nil slice is an
+// empty one), and a map with string keys as an object (a nil map is an
+// empty one). A map has no order, so its keys are read in sorted order and
+// then arranged as a JavaScript object arranges them, array indices first;
+// decode into *Object where the order of the source matters. Any other
+// value, a []byte among them, or a value that holds itself, is an error
+// "<path><pointer>: unsupported value of Go type <type>" or "... value
+// holds itself".
 //
 // Pattern matching has a budget for the whole validation as well as for
 // each match: once the matches of one validation have taken
@@ -123,6 +134,10 @@ func (c *CompiledSchema) Validate(v any, path string) ([]string, error) {
 	e := &evaluation{c: c, now: c.now}
 	if e.now == nil {
 		e.now = time.Now
+	}
+	v, err := plainValue(v, path)
+	if err != nil {
+		return nil, err
 	}
 	problems := []string{}
 	if err := e.check(c.root, v, path, &problems, 0, nil); err != nil {
