@@ -39,8 +39,9 @@ type FactFunc func(ctx context.Context, sc StageCtx) (bool, error)
 // findings.
 type HostCheck func(ctx context.Context, def *format.Definition, loaded *format.Loaded) ([]diag.Finding, error) //nolint:revive // the name is part of the host API
 
-// Registry holds the registered functions. It is safe for concurrent reads
-// once filled; registration is not synchronised.
+// Registry holds the registered functions. The zero Registry is empty and
+// ready to use. It is safe for concurrent reads once filled; registration
+// is not synchronised.
 type Registry struct {
 	checks     map[string]CheckFunc
 	actions    map[string]ActionFunc
@@ -50,21 +51,22 @@ type Registry struct {
 
 // NewRegistry returns an empty registry.
 func NewRegistry() *Registry {
-	return &Registry{
-		checks:  map[string]CheckFunc{},
-		actions: map[string]ActionFunc{},
-		facts:   map[string]FactFunc{},
-	}
+	return &Registry{}
 }
 
-func register[F any](m map[string]F, kind, name string, fn F, isNil bool) error {
+// register adds fn to *m, creating the map on first use so that the zero
+// Registry works.
+func register[F any](m *map[string]F, kind, name string, fn F, isNil bool) error {
 	if isNil {
 		return fmt.Errorf("register %s %q: function is nil", kind, name)
 	}
-	if _, dup := m[name]; dup {
+	if _, dup := (*m)[name]; dup {
 		return fmt.Errorf("register %s %q: %w", kind, name, ErrDuplicate)
 	}
-	m[name] = fn
+	if *m == nil {
+		*m = map[string]F{}
+	}
+	(*m)[name] = fn
 	return nil
 }
 
@@ -74,19 +76,19 @@ var ErrDuplicate = errors.New("already registered")
 // RegisterCheck registers a check under name. A duplicate name or a nil
 // function is an error.
 func (r *Registry) RegisterCheck(name string, fn CheckFunc) error {
-	return register(r.checks, "check", name, fn, fn == nil)
+	return register(&r.checks, "check", name, fn, fn == nil)
 }
 
 // RegisterAction registers an action under name. A duplicate name or a nil
 // function is an error.
 func (r *Registry) RegisterAction(name string, fn ActionFunc) error {
-	return register(r.actions, "action", name, fn, fn == nil)
+	return register(&r.actions, "action", name, fn, fn == nil)
 }
 
 // RegisterFact registers a fact under name. A duplicate name or a nil
 // function is an error.
 func (r *Registry) RegisterFact(name string, fn FactFunc) error {
-	return register(r.facts, "fact", name, fn, fn == nil)
+	return register(&r.facts, "fact", name, fn, fn == nil)
 }
 
 // AddHostCheck appends a host check; host checks run in registration order.

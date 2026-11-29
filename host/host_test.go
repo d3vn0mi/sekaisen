@@ -119,3 +119,28 @@ func TestHostChecksKeepOrder(t *testing.T) {
 		t.Fatal("HostChecks leaked its backing slice")
 	}
 }
+
+func TestZeroRegistryIsReady(t *testing.T) {
+	var r Registry
+	if _, ok := r.Check("demo.c"); ok {
+		t.Fatal("empty registry found a check")
+	}
+	if err := r.RegisterCheck("demo.c", func(context.Context, StageCtx) (string, error) { return "pass", nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RegisterAction("demo.a", func(context.Context, StageCtx, string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RegisterFact("demo.f", func(context.Context, StageCtx) (bool, error) { return true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	_, c := r.Check("demo.c")
+	_, a := r.Action("demo.a")
+	_, f := r.Fact("demo.f")
+	if !c || !a || !f {
+		t.Fatalf("lookups after registering: check %v, action %v, fact %v", c, a, f)
+	}
+	if err := r.RegisterCheck("demo.c", func(context.Context, StageCtx) (string, error) { return "", nil }); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("duplicate: %v", err)
+	}
+}
