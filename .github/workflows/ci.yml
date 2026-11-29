@@ -42,6 +42,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The coverage gate diffs against the base, so it needs the history.
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go }}
@@ -51,11 +53,20 @@ jobs:
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
-      - run: go test -race ./...
+      - run: go test -race -coverprofile=cover.out ./...
+      - name: changed lines are covered
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -o pipefail
+          base="${PR_BASE:-$BEFORE}"
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then base=origin/main; fi
+          git diff -U0 --no-color "$base"...HEAD -- '*.go' | go run ./internal/covergate -profile cover.out -min 80
       - name: generated code is up to date
         run: go generate ./... && git diff --exit-code
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       # A -fuzz pattern that matches no target passes, so each step first
       # fails unless its target exists.
       - name: fuzz the loader
