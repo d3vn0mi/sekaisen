@@ -200,6 +200,9 @@ type translator struct {
 	u   []uint16
 	i   int
 	out strings.Builder
+	// backreferences counts the groups the named references so far
+	// stand for.
+	backreferences int
 	// The open groups: the kind of each and the group names each
 	// alternative declared. frames[0] is the whole pattern.
 	frames []groupFrame
@@ -217,6 +220,20 @@ type groupFrame struct {
 	current    map[string]bool // names in the alternative being read
 	earlier    map[string]bool // names in the group's earlier alternatives
 }
+
+// Bounds on a pattern, so that a hostile one cannot make translating or
+// compiling it slow. Each is far above what a schema pattern needs.
+const (
+	// maxPatternLength bounds the pattern, in UTF-16 code units.
+	maxPatternLength = 32_768
+	// maxBackreferences bounds the groups that named references stand
+	// for: \k<name> is written as a reference to every group of that name,
+	// so references times groups of one name would otherwise grow the
+	// translation without bound.
+	maxBackreferences = 1_000
+	// maxTranslatedLength bounds the regexp2 source the translator writes.
+	maxTranslatedLength = 1 << 20
+)
 
 // maxGroupDepth bounds how deeply a pattern nests groups. The translator
 // keeps the group names of every open group, so its work grows with depth
@@ -306,6 +323,9 @@ func translatePattern(source string) (string, error) {
 		u:      utf16.Encode([]rune(source)),
 		frames: []groupFrame{{current: map[string]bool{}, earlier: map[string]bool{}}},
 	}
+	if len(t.u) > maxPatternLength {
+		return "", fmt.Errorf("pattern too long (over %d UTF-16 code units)", maxPatternLength)
+	}
 	groups, err := groupNumbers(t.u)
 	if err != nil {
 		return "", err
@@ -314,6 +334,9 @@ func translatePattern(source string) (string, error) {
 	for t.i < len(t.u) {
 		if err := t.step(); err != nil {
 			return "", err
+		}
+		if t.out.Len() > maxTranslatedLength {
+			return "", fmt.Errorf("pattern too large (over %d bytes once translated)", maxTranslatedLength)
 		}
 	}
 	return t.out.String(), nil
@@ -449,6 +472,9 @@ func (t *translator) escape(inClass bool) (classEscape bool, err error) {
 		numbers := t.groups[name]
 		if !ok || len(numbers) == 0 {
 			return false, errors.New("invalid named capture referenced")
+		}
+		if t.backreferences += len(numbers); t.backreferences > maxBackreferences {
+			return false, fmt.Errorf("too many backreferences (over %d)", maxBackreferences)
 		}
 		// A group that did not take part matches the empty text, so the
 		// groups of one name can all be referenced in a row.

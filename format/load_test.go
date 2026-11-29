@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const reviewLoopDir = "../test/fixtures/defs/review-loop"
@@ -636,5 +637,39 @@ func TestLoadConcurrent(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Error(err)
+	}
+}
+
+// A hostile pattern in the file is refused quickly, and loading it allocates
+// little: the pattern is bounded before anything grows with it.
+func TestLoadHostilePattern(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(reviewLoopDir, "pipeline.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for hostile, problem := range map[string]string{
+		strings.Repeat("(?<", 1<<20/3): "pattern too long",
+		"(?:" + strings.Repeat("(?<a>x)|", 2999) + "(?<a>x))" + strings.Repeat(`\k<a>`, 3000): "pattern too long",
+		"(?:" + strings.Repeat("(?<a>x)|", 999) + "(?<a>x))" + strings.Repeat(`\k<a>`, 1000):  "too many backreferences",
+	} {
+		file := strings.Replace(string(data), "    topic: { type: string }", "    topic: { type: string, pattern: '"+hostile+"' }", 1)
+		var l *Loaded
+		start := time.Now()
+		n := allocated(func() {
+			l, err = LoadBytes("/demo/pipeline.yaml", []byte(file), nil)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(start); d > 5*time.Second {
+			t.Errorf("loading took %v", d)
+		}
+		if n > 256<<20 {
+			t.Errorf("loading allocated %d bytes", n)
+		}
+		want := "/inputs: /properties/topic/pattern: invalid pattern: " + problem
+		if !slices.ContainsFunc(l.Problems, func(p string) bool { return strings.HasPrefix(p, want) }) {
+			t.Errorf("problems %.200q, want one starting %q", l.Problems, want)
+		}
 	}
 }
