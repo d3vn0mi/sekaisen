@@ -1,0 +1,50 @@
+# Constraints
+
+Last reviewed: 2026-11-29 by @d3vn0mi
+
+The quality bar for sekaisen's Go code. Read it before writing code, and do not weaken it to make
+a change pass; a change to this file is reviewed like any other change.
+
+## Floor (always enforced)
+
+- No new suppression without a reason on the same line: `//nolint` must name the linter and say
+  why (`//nolint:gosec // the path is the pipeline's own folder`).
+- No unimplemented stubs: `panic("not implemented")`, `// TODO` standing in for behaviour, an
+  ignored error (`_ = f()` on a call that returns one, outside tests and with no comment).
+- No skipped or deleted test without a reason in the commit message; `t.Skip` only for a missing
+  external dependency (no Docker for the Postgres tests), never to get to green.
+- No edited expected log in `conformance/cases/`; a case changes only after `docs/format.md` does.
+- No secrets in source, test data or fixtures.
+- No AI or tool attribution in commits, pull requests, docs or comments.
+
+## Enforced with numbers
+
+| Dimension | Rule | Checked by | Runs at |
+|-----------|------|-----------|---------|
+| Format | No file needs formatting | `test -z "$(gofmt -l .)"` | every edit |
+| Vet | Zero findings | `go vet ./...` | every edit |
+| Lint | Zero findings from `.golangci.yml` | `golangci-lint run` | task end, CI |
+| Tests | All pass under the race detector | `go test -race ./...` | task end, CI |
+| Parity | Every golden in `testdata/ts-golden/` reproduces | `go test ./...` (the golden tests) | task end, CI |
+| Conformance | n/n cases (from build step 2) | `go test -race ./conformance/...` | task end, CI |
+| Fuzz | No crash in 30 s per target | `go test ./format -fuzz=FuzzLoad -fuzztime=30s`, `go test ./guard -fuzz=FuzzParse -fuzztime=30s` | CI |
+| Generated code | Up to date | `go generate ./... && git diff --exit-code` | CI |
+| Coverage | Changed lines at least 80% covered | `go test -coverprofile` + the diff | CI |
+| Dependencies | No known vulnerability reachable from the code | `govulncheck ./...` | CI |
+
+A check that fails while work is in progress blocks: the change is not handed back until it passes.
+Task-end checks should finish within about 90 seconds; the Postgres and fuzz checks may run longer
+in CI.
+
+## Measured, not yet enforced
+
+| Metric | Today | Direction |
+|--------|-------|-----------|
+| Package coverage | measured at the end of build step 1 | must not fall |
+| TypeScript reference (`npm run ci:local`) | passes at `ts-reference` | must keep passing until build step 7 removes it |
+
+## Exceptions
+
+| ID | Rule | Path | Reason | Owner | Expires |
+|----|------|------|--------|-------|---------|
+| — | | | | | |
