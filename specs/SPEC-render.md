@@ -25,6 +25,10 @@ The output is byte-identical to TypeScript's: the same state ids (`s_<id>`, dedu
 `_2`, `_3`, …), the same escaping (`#59;`, `#quot;`), and guard text flattened and cut at 60
 characters with `…`. The 60 counts UTF-16 code units, as JavaScript's `length` and `slice` do.
 
+One difference is ruled stricter: a start or target that names no stage is drawn as `s_` and its id
+sanitised like a stage id, where TypeScript writes the id raw, so no text in a definition can add
+Mermaid lines of its own. Only diagrams of definitions with a references error change.
+
 ## Success Criteria
 
 - Every golden diagram reproduces byte for byte, with and without `Current` and `Taken`.
