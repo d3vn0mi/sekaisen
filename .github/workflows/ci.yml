@@ -56,18 +56,13 @@ jobs:
         run: go generate ./... && git diff --exit-code
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-      # The fuzz targets land with their packages; each step runs once its target exists.
+      # A -fuzz pattern that matches no target passes, so each step first
+      # fails unless its target exists.
       - name: fuzz the loader
         run: |
-          if go test -list '^FuzzLoad$' ./format 2>/dev/null | grep -qx 'FuzzLoad'; then
-            go test ./format -run '^$' -fuzz '^FuzzLoad$' -fuzztime 30s
-          else
-            echo "FuzzLoad not present yet; skipping"
-          fi
+          go test -list '^FuzzLoad$' ./format | grep -qx 'FuzzLoad'
+          go test ./format -run '^$' -fuzz '^FuzzLoad$' -fuzztime 30s
       - name: fuzz the guard parser
         run: |
-          if go test -list '^FuzzParse$' ./guard 2>/dev/null | grep -qx 'FuzzParse'; then
-            go test ./guard -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
-          else
-            echo "FuzzParse not present yet; skipping"
-          fi
+          go test -list '^FuzzParse$' ./guard | grep -qx 'FuzzParse'
+          go test ./guard -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
