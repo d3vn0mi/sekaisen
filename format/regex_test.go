@@ -260,6 +260,32 @@ var patternCorpus = []struct{ pattern, input, want string }{
 	{"(?!?a)", "b", "error"},
 	// A name from an earlier alternative of a closed group is still in use.
 	{"((?<a>x)|y)(?<a>z)", "xz", "error"},
+	// A repeated group clears its captures at the start of every iteration.
+	{"^(?:(a)|b)+\\1$", "ab", "true"},
+	{"^(?:(a)|b)+\\1$", "aba", "false"},
+	{"^(?:(a)|b)+\\1$", "aa", "true"},
+	{"^(?:(?<a>x)|(?<a>y))+\\k<a>$", "xyy", "true"},
+	{"^(?:(?<a>x)|(?<a>y))+\\k<a>$", "xyx", "false"},
+	{"^((a)|b)+\\2$", "ab", "true"},
+	{"^(?:\\1(a)|b)+$", "aa", "true"},
+	{"^(?:\\1(a)|b)+$", "ab", "true"},
+	{"^(?<m>\\k<m>[ab]){2,}$", "ab", "true"},
+	{"^(?<m>\\k<m>[ab]){2,}$", "aab", "true"},
+	{"^(?:(a)|b){2}\\1$", "ab", "true"},
+	{"^(?:(a)|b){1,2}\\1$", "ab", "true"},
+	{"^(?:(a)|b)?\\1$", "b", "true"},
+	{"^(?:(a)|b){0,1}\\1$", "a", "false"},
+	{"(?<=^(?:(a)|b)+)\\1$", "ab", "false"},
+	{"(?<=^(?:(a)|b)+)\\1$", "ba", "true"},
+	{"(?<=^(?:(a)|b)+)\\1$", "aba", "true"},
+	{"(?<=(?:(a)|b)+)c\\1", "abca", "true"},
+	{"(?<=(?:(a)|b)+)c\\1", "bac", "true"},
+	{"^(?:(a)|b)+?\\1$", "aba", "false"},
+	{"^(?:(a)|b)*\\1$", "ab", "true"},
+	{"^(?:(a)?b)+\\1$", "abb", "true"},
+	{"^(?:(a)\\1)+$", "aa", "true"},
+	{"^(?:(a)|b)+\\1(?:(c)|d)+$", "aad", "true"},
+	{"^(?:x(a)*)+\\1$", "xa", "false"},
 }
 
 func TestPatternMatchesJavaScript(t *testing.T) {
@@ -375,4 +401,35 @@ func TestPatternBounds(t *testing.T) {
 	// \b is written as lookarounds of about 70 bytes.
 	wantPatternCompiles(t, strings.Repeat(`\b`, 14_000))
 	wantPatternRefused(t, strings.Repeat(`\b`, 16_000), "pattern too large (over 1048576 bytes once translated) in `")
+}
+
+// patternRefused holds patterns JavaScript accepts and the translator
+// refuses, with what Node 25 says for new RegExp(pattern).test(input) and
+// the start of the translator's error.
+var patternRefused = []struct{ pattern, input, node, err string }{
+	// regexp2 keeps an iteration that matches nothing, with the captures it
+	// cleared; JavaScript refuses that iteration.
+	{"^(?:(a)|)+\\1$", "a", "false", "backreference to a group inside a repeated group that can match empty text"},
+	{"^(?:(a)|\\b)+\\1", "a", "true", "backreference to a group inside a repeated group that can match empty text"},
+	{"^(?:(a)|(?=b))+\\1", "ab", "false", "backreference to a group inside a repeated group that can match empty text"},
+}
+
+func TestPatternRefusedWhereJavaScriptAccepts(t *testing.T) {
+	for _, c := range patternRefused {
+		wantPatternRefused(t, c.pattern, c.err)
+	}
+	// Without a backreference into it, a repeated group that can match
+	// nothing compiles.
+	wantPatternCompiles(t, "^(?:(a)|)+$")
+
+	// Clearing captures writes a few bytes per referenced group and
+	// repeated group around it; the translation bound holds that too.
+	var b strings.Builder
+	b.WriteString(strings.Repeat("(?:x", 200))
+	b.WriteString(strings.Repeat("(a)", 3000))
+	b.WriteString(strings.Repeat(")+", 200))
+	for i := 1; i <= 3000; i++ {
+		fmt.Fprintf(&b, `\%d`, i)
+	}
+	wantPatternRefused(t, b.String(), "pattern too large")
 }
