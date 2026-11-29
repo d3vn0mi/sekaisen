@@ -116,13 +116,20 @@ func stateIDs(ids []string) map[string]string {
 // cannot style a transition by class, so a followed transition gets a "✓ "
 // label prefix and the states it touches get the taken class. The links of
 // end stages have no edge id and are never marked.
+//
+// A start or target that names no stage is drawn as a state named like a
+// stage's, "s_" and the id with every character outside [A-Za-z0-9_]
+// replaced, so no text in the definition can add lines of its own to the
+// diagram. Labels are escaped too. A host that shows diagrams of files it
+// did not write in a browser should still render them with Mermaid's
+// securityLevel "strict".
 func Mermaid(d *format.Definition, o Options) string {
 	ids := stateIDs(d.Stages.Keys())
 	sid := func(id string) string {
 		if n, ok := ids[id]; ok {
 			return n
 		}
-		return "s_" + id
+		return "s_" + sanitize(id)
 	}
 	lines := []string{"stateDiagram-v2"}
 	for id, stage := range d.Stages.All() {

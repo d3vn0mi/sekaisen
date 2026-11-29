@@ -2,6 +2,7 @@ package render
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -97,5 +98,29 @@ func TestEmptyOnCancelDrawsNoCancelState(t *testing.T) {
 		"  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px\n  classDef taken fill:#d1fae5,stroke:#047857\n"
 	if got := Mermaid(d, Options{}); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestMissingTargetIDIsSanitised(t *testing.T) {
+	// The reference writes s_gone-1; the fallback id is sanitised like a
+	// stage's, so a missing target cannot write Mermaid of its own.
+	d := loadText(t, "format: 1\nid: p\nversion: 1\nstart: a\nstages:\n  a: {type: wait, for: 1m, next: gone-1}\n  z: {type: end, status: completed}\n")
+	want := "stateDiagram-v2\n  state \"a (wait)\" as s_a\n  state \"z (end)\" as s_z\n  [*] --> s_a\n  s_a --> s_gone_1\n  s_z --> [*] : completed\n" +
+		"  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px\n  classDef taken fill:#d1fae5,stroke:#047857\n"
+	if got := Mermaid(d, Options{}); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+
+	inject := "zz\n%%{init: {'securityLevel': 'loose'}}%%\n  click s_a href \"javascript:alert(1)\""
+	d = loadText(t, "format: 1\nid: p\nversion: 1\nstart: "+strconv.Quote("x\ny")+"\nstages:\n  a: {type: wait, for: 1m, next: "+strconv.Quote(inject)+"}\n")
+	got := Mermaid(d, Options{})
+	if !strings.Contains(got, "  [*] --> s_x_y\n") {
+		t.Errorf("missing start not sanitised:\n%s", got)
+	}
+	if strings.Contains(got, "%%") || strings.Contains(got, "\n  click") {
+		t.Errorf("a missing target wrote Mermaid of its own:\n%s", got)
+	}
+	if n := strings.Count(got, "\n"); n != 6 {
+		t.Errorf("%d lines, want 6:\n%s", n, got)
 	}
 }
