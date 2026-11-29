@@ -108,7 +108,9 @@ func ValidateJSON(s *Schema, v any, path string) ([]string, error) {
 //
 // V is a decoded value (nil, bool, float64, string, []any or *Object), or
 // an ordinary Go value that stands for JSON, which is read as that JSON:
-// every integer and float kind and a json.Number as a number, a bool or
+// every integer and float kind as a number (a float32 as the shortest
+// form encoding/json writes for it), a json.Number as the number its text
+// is (text that is not a JSON number is an error), a bool or
 // string kind as itself, a slice or array as an array (a nil slice is an
 // empty one), and a map with string keys as an object (a nil map is an
 // empty one). A map has no order, so its keys are read in sorted order and

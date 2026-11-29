@@ -30,6 +30,21 @@ func TestValidateAcceptsGoValues(t *testing.T) {
 	for _, v := range []any{3, int8(3), int16(3), int32(3), int64(3), uint(3), uint16(3), uint32(3), uint64(3), uintptr(3), float32(3), json.Number("3"), json.Number("3e0")} {
 		wantProblems(t, validate(t, `{type: integer, minimum: 3, maximum: 3}`, v))
 	}
+	// A float32 stands for the number encoding/json writes for it, its
+	// shortest form at 32-bit precision, not its widened bits.
+	for _, sch := range []string{`{const: 0.1}`, `{maximum: 0.1}`, `{enum: [0.1]}`, `{minimum: 0.1}`} {
+		wantProblems(t, validate(t, sch, float32(0.1)))
+	}
+	wantProblems(t, validate(t, `{const: 16777217}`, float32(16777217)), ": must equal 16777217")
+	wantProblems(t, validate(t, `{const: 16777216}`, float32(16777217)))
+	wantProblems(t, validate(t, `{const: 0.30000001192092896}`, float64(float32(0.3))))
+	type ratio float64
+	wantProblems(t, validate(t, `{const: 0.1}`, ratio(0.1)))
+	for _, n := range []string{"-0.5", "1e400", "0", "-0", "12.5E-3"} {
+		if _, err := ValidateJSON(sch(t, `{}`), json.Number(n), ""); err != nil {
+			t.Errorf("json.Number(%q): %v", n, err)
+		}
+	}
 	wantProblems(t, validate(t, `{type: string, enum: [x]}`, label("x")))
 	wantProblems(t, validate(t, `{type: array, items: {type: integer}}`, []int{1, 2}))
 	wantProblems(t, validate(t, `{type: array, items: {type: string}}`, [2]string{"a", "b"}))
@@ -87,6 +102,15 @@ func TestValidateRefusesOtherGoValues(t *testing.T) {
 		{[]byte("ab"), `^/x: unsupported value of Go type \[\]uint8$`},
 		{map[string]any{"a/b": []any{1, make(chan int)}}, `^/x/a~1b/1: unsupported value of Go type chan int$`},
 		{json.Number("x"), `^/x: json.Number "x" is not a number$`},
+		{json.Number("+1"), `^/x: json.Number "\+1" is not a number$`},
+		{json.Number("NaN"), `^/x: json.Number "NaN" is not a number$`},
+		{json.Number("Inf"), `^/x: json.Number "Inf" is not a number$`},
+		{json.Number("0x1p-2"), `^/x: json.Number "0x1p-2" is not a number$`},
+		{json.Number("01"), `^/x: json.Number "01" is not a number$`},
+		{json.Number("1."), `^/x: json.Number "1\." is not a number$`},
+		{json.Number(".5"), `^/x: json.Number "\.5" is not a number$`},
+		{json.Number("1_0"), `^/x: json.Number "1_0" is not a number$`},
+		{json.Number(""), `^/x: json.Number "" is not a number$`},
 		{json.RawMessage(`1`), `^/x: unsupported value of Go type (json\.RawMessage|jsontext\.Value)$`},
 		{bad, `^/x/b: unsupported value of Go type func\(\)$`},
 	} {

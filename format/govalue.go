@@ -6,14 +6,16 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 )
 
 // plainValue converts v, at pointer path, to the decoded set the validator
 // reads (nil, bool, float64, string, []any, *Object):
-//   - every integer and float kind becomes float64, and so does a
-//     json.Number;
+//   - every integer and float kind becomes float64, a float32 through its
+//     shortest 32-bit form, and so does a json.Number whose text is a JSON
+//     number;
 //   - a bool or string kind becomes bool or string;
 //   - a slice or array becomes []any, a nil slice an empty one;
 //   - a map with string keys becomes an *Object, a nil map an empty one. A
@@ -45,15 +47,22 @@ type container struct {
 
 var errHoldsItself = errors.New("value holds itself")
 
+// jsonNumber is the grammar of a JSON number.
+var jsonNumber = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
+
 func (p *plainer) value(v any, path string) (any, error) {
 	switch x := v.(type) {
 	case nil, bool, float64, string:
 		return v, nil
 	case json.Number:
-		f, err := strconv.ParseFloat(string(x), 64)
-		if err != nil && !errors.Is(err, strconv.ErrRange) {
+		// ParseFloat alone is looser than JSON: it takes "+1", "NaN",
+		// "Inf" and hex floats, which encoding/json refuses to write.
+		if !jsonNumber.MatchString(string(x)) {
 			return nil, fmt.Errorf("%s: json.Number %q is not a number", path, string(x))
 		}
+		// The grammar admits only finite text; past the float64 range it
+		// rounds to an infinity, as JavaScript's Number does.
+		f, _ := strconv.ParseFloat(string(x), 64)
 		return f, nil
 	case *Object:
 		if x == nil {
@@ -69,7 +78,13 @@ func (p *plainer) value(v any, path string) (any, error) {
 		return float64(rv.Int()), nil
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 		return float64(rv.Uint()), nil
-	case reflect.Float32, reflect.Float64:
+	case reflect.Float32:
+		// The number a float32 stands for is the one encoding/json writes:
+		// its shortest form at 32-bit precision. Widened bit for bit,
+		// float32(0.1) would be 0.10000000149011612.
+		f, _ := strconv.ParseFloat(strconv.FormatFloat(rv.Float(), 'g', -1, 32), 64)
+		return f, nil
+	case reflect.Float64:
 		return rv.Float(), nil
 	case reflect.Bool:
 		return rv.Bool(), nil
