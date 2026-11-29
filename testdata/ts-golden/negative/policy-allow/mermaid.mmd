@@ -1,0 +1,13 @@
+stateDiagram-v2
+  state "review (gate)" as s_review
+  state "ship (agent: publisher)" as s_ship
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_review
+  s_review --> s_ship : approve
+  s_review --> s_ship : on_timeout
+  s_ship --> s_done : shipped
+  s_done --> [*] : completed
+  s_failed --> [*] : canceled
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857

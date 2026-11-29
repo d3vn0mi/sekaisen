@@ -1,0 +1,31 @@
+format: 1
+id: refs-targets
+version: 1
+start: nowhere
+on_cancel: gone
+stages:
+  draft:
+    type: agent
+    agent: drafter
+    brief: briefs/a.md
+    on_exhausted: lost
+    outcomes:
+      drafted: { next: absent }
+      split:
+        next:
+          - { if: "attempts(draft) < 2", to: missing }
+          - { to: review }
+  review:
+    type: gate
+    who: operator
+    timeout: 1h
+    on_timeout: { next: vanished }
+    outcomes:
+      approve: { next: notify }
+  notify:
+    type: action
+    action: demo.notify
+    next: elsewhere
+  pause: { type: wait, for: 1m, next: later }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }

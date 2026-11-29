@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "schema-stages",
+  "version": 0,
+  "providers": "fleet",
+  "start": "",
+  "stages": {},
+  "extensions": {}
+}

@@ -1,0 +1,18 @@
+stateDiagram-v2
+  state "long (agent: drafter)" as s_long
+  state "rushed (agent: drafter)" as s_rushed
+  state "nag (gate)" as s_nag
+  state "late (gate)" as s_late
+  state "quick (gate)" as s_quick
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_long
+  s_long --> s_rushed : ok
+  s_rushed --> s_nag : ok
+  s_nag --> s_late : ok
+  s_late --> s_quick : ok
+  s_quick --> s_done : ok
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857

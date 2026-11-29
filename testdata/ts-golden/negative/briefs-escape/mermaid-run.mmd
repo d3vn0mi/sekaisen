@@ -1,0 +1,22 @@
+stateDiagram-v2
+  state "ok (agent: drafter)" as s_ok
+  state "up (agent: drafter)" as s_up
+  state "rooted (agent: drafter)" as s_rooted
+  state "missing (agent: drafter)" as s_missing
+  state "linked (agent: drafter)" as s_linked
+  state "folder (agent: drafter)" as s_folder
+  state "end (end)" as s_end
+  state "failed (end)" as s_failed
+  [*] --> s_ok
+  s_ok --> s_up : ✓ done
+  s_up --> s_rooted : done
+  s_rooted --> s_missing : done
+  s_missing --> s_linked : done
+  s_linked --> s_folder : done
+  s_folder --> s_end : done
+  s_end --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857
+  class s_up taken
+  class s_ok current

@@ -1,0 +1,22 @@
+format: 1
+id: policy-allow
+version: 1
+providers: { allow: [demo-one, demo-two] }
+start: review
+stages:
+  review:
+    type: gate
+    who: operator
+    timeout: 1h
+    on_timeout: { next: ship }
+    outcomes:
+      approve: { next: ship }
+  ship:
+    type: agent
+    agent: publisher
+    brief: briefs/a.md
+    deploys: true
+    outcomes:
+      shipped: { next: done }
+  done: { type: end, status: completed }
+  failed: { type: end, status: canceled }

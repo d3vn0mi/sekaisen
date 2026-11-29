@@ -1,0 +1,42 @@
+[
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/stages: is required"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/format: must equal 1"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/id: must match pattern ^[a-z][a-z0-9_-]{0,63}$"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/title: must be string"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/version: must be >= 0"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/providers: must match exactly one of oneOf (matched 0)"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/start: must have at least 1 characters"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "/owner: unexpected property"
+  }
+]

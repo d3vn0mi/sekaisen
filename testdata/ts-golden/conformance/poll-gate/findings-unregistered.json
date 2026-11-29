@@ -1,0 +1,19 @@
+[
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "action demo.open_request is not registered by the host",
+    "stage": "open_request"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "fact demo.merged is not registered by the host",
+    "stage": "merged"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  }
+]

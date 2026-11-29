@@ -1,0 +1,62 @@
+[
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "brief ../shared/outside.md: must be inside the pipeline's folder"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "brief /demo/brief.md: must be inside the pipeline's folder"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "brief briefs/folder: cannot be read"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "brief briefs/link.md: resolves outside the pipeline's folder"
+  },
+  {
+    "check": "schema",
+    "severity": "error",
+    "message": "brief briefs/missing.md: cannot be read"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "brief ../shared/outside.md does not exist",
+    "stage": "up"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "brief /demo/brief.md does not exist",
+    "stage": "rooted"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "brief briefs/missing.md does not exist",
+    "stage": "missing"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "brief briefs/link.md does not exist",
+    "stage": "linked"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "brief briefs/folder does not exist",
+    "stage": "folder"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  }
+]

@@ -1,0 +1,18 @@
+stateDiagram-v2
+  state "first (agent: drafter)" as s_first
+  state "side (agent: checker)" as s_side
+  state "second (agent: checker)" as s_second
+  state "approve (gate)" as s_approve
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_first
+  s_first --> s_second : direct
+  s_first --> s_side : detour
+  s_side --> s_second : ok
+  s_second --> s_approve : ok
+  s_approve --> s_done : yes
+  s_approve --> s_failed : no
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857

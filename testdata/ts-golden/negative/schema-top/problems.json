@@ -1,0 +1,10 @@
+[
+  "/stages: is required",
+  "/format: must equal 1",
+  "/id: must match pattern ^[a-z][a-z0-9_-]{0,63}$",
+  "/title: must be string",
+  "/version: must be >= 0",
+  "/providers: must match exactly one of oneOf (matched 0)",
+  "/start: must have at least 1 characters",
+  "/owner: unexpected property"
+]

@@ -1,0 +1,23 @@
+[
+  "/stages/Bad: property name must match pattern ^[a-z][a-z0-9_-]{0,63}$",
+  "stage id inputs is reserved",
+  "/stages/scalar: must be object",
+  "stage later: type subpipeline is reserved for a later format",
+  "stage odd: unknown type \"foo\"",
+  "stage untyped: unknown type undefined",
+  "/stages/draft/brief: is required",
+  "/stages/draft/session: must be one of [\"run\",\"project\"]",
+  "/stages/draft/turns/max: must be >= 1",
+  "/stages/draft/deadline: must match pattern ^[0-9]+[smhd]$",
+  "/stages/draft/retry/on/0: must be one of [\"no_result\",\"lost\",\"timeout\",\"turn_error\"]",
+  "/stages/draft/colour: unexpected property",
+  "stage draft: outcome name next is reserved",
+  "stage both: a gate has either who: operator or poll, not both",
+  "stage neither: a gate needs who: operator or poll",
+  "stage polled: a poll gate declares exactly one outcome",
+  "stage idle: a wait has either for or until",
+  "stage busy: a wait has either for or until",
+  "/stages/check/check: is required",
+  "/stages/check/outcomes/ok: must have at least 1 characters",
+  "/stages/done/status: must be one of [\"completed\",\"failed\",\"canceled\"]"
+]

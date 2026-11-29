@@ -1,0 +1,13 @@
+[
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  },
+  {
+    "check": "timing",
+    "severity": "error",
+    "stage": "long",
+    "message": "stage long turn cap Infinitys is above the harness cap 60s"
+  }
+]

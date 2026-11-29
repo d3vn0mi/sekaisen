@@ -1,0 +1,23 @@
+stateDiagram-v2
+  state "a-b (agent: drafter)" as s_a_b
+  state "a_b (action)" as s_a_b_2
+  state "stop (end)" as s_stop
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  state "cancel" as cancel
+  [*] --> s_a_b
+  s_a_b --> s_a_b_2 : ✓ drafted [inputs.note == #quot;semi#59;colon#quot; and inputs.quote != #quot;say \#quot;hi\#quot;#quot;]
+  s_a_b --> s_a_b_2 : drafted [inputs.topic == #quot;012345678901234567890123456789012345678901�…]
+  s_a_b --> s_a_b_2 : drafted [inputs.topic == #quot;01234567890123456789012345678901234567890🚀…]
+  s_a_b --> s_a_b_2 : drafted [count(a-b.drafted) < 3]
+  s_a_b --> s_stop : drafted
+  s_a_b_2 --> s_done
+  s_a_b_2 --> s_stop : on_exhausted
+  cancel --> s_stop : on_cancel
+  s_stop --> [*] : canceled
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857
+  class s_a_b_2 taken
+  class s_a_b current

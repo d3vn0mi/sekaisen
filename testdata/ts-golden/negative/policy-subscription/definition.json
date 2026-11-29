@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "id": "policy-subscription",
+  "version": 1,
+  "providers": "subscription",
+  "start": "ship",
+  "stages": {
+    "ship": {
+      "type": "agent",
+      "agent": "publisher",
+      "session": "run",
+      "brief": "briefs/a.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "shipped": {
+          "next": "done"
+        }
+      },
+      "deploys": true
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {}
+}

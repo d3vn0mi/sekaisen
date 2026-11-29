@@ -1,0 +1,38 @@
+format: 1
+id: bad-schemas
+version: 1
+inputs: { $ref: "https://example.invalid/schema.json" }
+start: a
+stages:
+  a:
+    type: action
+    action: demo.notify
+    next: done
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+  s:
+    type: gate
+    who: operator
+    timeout: 1h
+    outcomes:
+      shorthand: { next: done, fields: { when: date } }
+      not_object: { next: done, fields: { type: array, minItems: 1 } }
+      unresolved: { next: done, fields: { type: object, properties: { a: { $ref: "#/$defs/none" } } } }
+      too_deep: { next: done, fields: { type: object, items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: { items: {} } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } }
+      not_schema: { next: done, fields: { type: object, properties: { a: 5 } } }
+      keyword: { next: done, fields: { type: object, format: 5 } }
+      props_map: { next: done, fields: { type: object, properties: 5 } }
+      one_of_list: { next: done, fields: { type: object, oneOf: 5 } }
+      type_empty: { next: done, fields: { type: object, properties: { a: { type: [] } } } }
+      type_names: { next: done, fields: { type: object, properties: { a: { type: [5] } } } }
+      type_unknown: { next: done, fields: { type: object, properties: { a: { type: date } } } }
+      required: { next: done, fields: { type: object, required: [1] } }
+      enum: { next: done, fields: { type: object, enum: 5 } }
+      minimum: { next: done, fields: { type: object, minimum: [low] } }
+      min_length: { next: done, fields: { type: object, minLength: -1 } }
+      pattern_type: { next: done, fields: { type: object, pattern: 5 } }
+      pattern_nested: { next: done, fields: { type: object, properties: { a: { pattern: "(a+)+" } } } }
+      pattern_invalid: { next: done, fields: { type: object, properties: { a: { pattern: "(" } } } }
+      ref_type: { next: done, fields: { type: object, $ref: 5 } }
+      items: { next: done, fields: { type: object, items: 5 } }
+      property_names: { next: done, fields: { type: object, propertyNames: 5 } }

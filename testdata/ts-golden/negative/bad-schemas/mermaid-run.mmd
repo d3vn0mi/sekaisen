@@ -1,0 +1,34 @@
+stateDiagram-v2
+  state "a (action)" as s_a
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  state "s (gate)" as s_s
+  [*] --> s_a
+  s_a --> s_done : ✓
+  s_s --> s_done : shorthand
+  s_s --> s_done : not_object
+  s_s --> s_done : unresolved
+  s_s --> s_done : too_deep
+  s_s --> s_done : not_schema
+  s_s --> s_done : keyword
+  s_s --> s_done : props_map
+  s_s --> s_done : one_of_list
+  s_s --> s_done : type_empty
+  s_s --> s_done : type_names
+  s_s --> s_done : type_unknown
+  s_s --> s_done : required
+  s_s --> s_done : enum
+  s_s --> s_done : minimum
+  s_s --> s_done : min_length
+  s_s --> s_done : pattern_type
+  s_s --> s_done : pattern_nested
+  s_s --> s_done : pattern_invalid
+  s_s --> s_done : ref_type
+  s_s --> s_done : items
+  s_s --> s_done : property_names
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857
+  class s_done taken
+  class s_a current

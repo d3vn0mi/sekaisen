@@ -1,0 +1,43 @@
+format: 1
+id: briefs-escape
+version: 1
+start: ok
+stages:
+  ok:
+    type: agent
+    agent: drafter
+    brief: briefs/ok.md
+    outcomes:
+      done: { next: up }
+  up:
+    type: agent
+    agent: drafter
+    brief: ../shared/outside.md
+    outcomes:
+      done: { next: rooted }
+  rooted:
+    type: agent
+    agent: drafter
+    brief: /demo/brief.md
+    outcomes:
+      done: { next: missing }
+  missing:
+    type: agent
+    agent: drafter
+    brief: briefs/missing.md
+    outcomes:
+      done: { next: linked }
+  linked:
+    type: agent
+    agent: drafter
+    brief: briefs/link.md
+    outcomes:
+      done: { next: folder }
+  folder:
+    type: agent
+    agent: drafter
+    brief: briefs/folder
+    outcomes:
+      done: { next: end }
+  end: { type: end, status: completed }
+  failed: { type: end, status: failed }

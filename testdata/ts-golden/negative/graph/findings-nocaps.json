@@ -1,0 +1,43 @@
+[
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "draft",
+    "message": "stage draft outcome drafted: the last branch must be unconditional"
+  },
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "silent",
+    "message": "stage silent has no exit"
+  },
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "orphan",
+    "message": "stage orphan is not reachable from start"
+  },
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "done",
+    "message": "stage done is not reachable from start"
+  },
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "silent",
+    "message": "no end is reachable from stage silent"
+  },
+  {
+    "check": "graph",
+    "severity": "error",
+    "stage": "stuck",
+    "message": "no end is reachable from stage stuck"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  }
+]

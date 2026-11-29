@@ -1,0 +1,25 @@
+stateDiagram-v2
+  state "draft (agent: drafter)" as s_draft
+  state "gate (gate)" as s_gate
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_draft
+  s_draft --> s_draft : drafted [count(draft.missing) < 2]
+  s_draft --> s_draft : drafted [attempts(gate) < 2]
+  s_draft --> s_draft : drafted [count(ghost.ok) < 2]
+  s_draft --> s_draft : drafted [ghost.ready]
+  s_draft --> s_draft : drafted [attempts(draft) < 99999999999999999]
+  s_draft --> s_draft : drafted [draft.note == #quot;\n#quot;]
+  s_draft --> s_draft : drafted [count draft.drafted) < 2]
+  s_draft --> s_draft : drafted [count(draft.drafted < 2]
+  s_draft --> s_draft : drafted [count(1.drafted) < 2]
+  s_draft --> s_draft : drafted [count(draft.2) < 2]
+  s_draft --> s_draft : drafted [inputs.3 == 1]
+  s_draft --> s_draft : drafted [draft.x ==]
+  s_draft --> s_gate : drafted
+  s_gate --> s_done : approve
+  s_gate --> s_failed : reject
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857

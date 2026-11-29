@@ -1,0 +1,85 @@
+[
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome drafted branch 0: guard counts undeclared outcome draft.missing",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome drafted branch 1: guard attempts names stage gate, which is not an agent or action stage",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome drafted branch 2: guard names unknown stage ghost",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome drafted branch 3: guard names unknown stage ghost",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome drafted branch 4: integer too large (column 19)",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome drafted branch 5: unknown escape (column 16)",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome drafted branch 6: expected \"(\" (column 7)",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome drafted branch 7: expected \")\" (column 21)",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome drafted branch 8: expected a stage name (column 7)",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome drafted branch 9: expected an outcome name (column 13)",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome drafted branch 10: expected a field name (column 8)",
+    "stage": "draft"
+  },
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "stage draft outcome drafted branch 11: expected a value (column 11)",
+    "stage": "draft"
+  },
+  {
+    "check": "termination",
+    "severity": "error",
+    "stage": "draft",
+    "message": "cycle draft → draft is unbounded"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  }
+]

@@ -1,0 +1,57 @@
+{
+  "format": 1,
+  "id": "policy-allow",
+  "version": 1,
+  "providers": {
+    "allow": [
+      "demo-one",
+      "demo-two"
+    ]
+  },
+  "start": "review",
+  "stages": {
+    "review": {
+      "type": "gate",
+      "timeout": 3600000,
+      "onTimeout": {
+        "next": "ship"
+      },
+      "outcomes": {
+        "approve": {
+          "next": "ship"
+        }
+      },
+      "who": "operator"
+    },
+    "ship": {
+      "type": "agent",
+      "agent": "publisher",
+      "session": "run",
+      "brief": "briefs/a.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "shipped": {
+          "next": "done"
+        }
+      },
+      "deploys": true
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "canceled"
+    }
+  },
+  "extensions": {}
+}

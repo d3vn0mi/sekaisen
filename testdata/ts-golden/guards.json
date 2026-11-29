@@ -547,6 +547,41 @@
     "bounds": null
   },
   {
+    "source": "attempts(draft) < 2",
+    "from": [
+      "negative/refs-targets: draft.split[0]"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "<",
+      "left": {
+        "kind": "attempts",
+        "stage": "draft",
+        "text": "attempts(draft)"
+      },
+      "right": {
+        "kind": "int",
+        "value": 2,
+        "text": "2"
+      },
+      "text": "attempts(draft) < 2"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "draft"
+      ],
+      "inputs": []
+    },
+    "bounds": [
+      {
+        "stage": "draft",
+        "max": 1
+      }
+    ]
+  },
+  {
     "source": "attempts(draft) < 4",
     "from": [
       "test/unit/guard/guard.test.ts:155"
@@ -580,6 +615,17 @@
         "max": 3
       }
     ]
+  },
+  {
+    "source": "attempts(draft) < 99999999999999999",
+    "from": [
+      "negative/refs-guards: draft.drafted[4]"
+    ],
+    "ast": null,
+    "error": "integer too large (column 19)",
+    "column": 19,
+    "references": null,
+    "bounds": null
   },
   {
     "source": "attempts(draft) <= 2 and inputs.mode == \"fast\"",
@@ -635,6 +681,100 @@
     "bounds": [
       {
         "stage": "draft",
+        "max": 2
+      }
+    ]
+  },
+  {
+    "source": "attempts(gate) < 2",
+    "from": [
+      "negative/refs-guards: draft.drafted[1]"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "<",
+      "left": {
+        "kind": "attempts",
+        "stage": "gate",
+        "text": "attempts(gate)"
+      },
+      "right": {
+        "kind": "int",
+        "value": 2,
+        "text": "2"
+      },
+      "text": "attempts(gate) < 2"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "gate"
+      ],
+      "inputs": []
+    },
+    "bounds": [
+      {
+        "stage": "gate",
+        "max": 1
+      }
+    ]
+  },
+  {
+    "source": "count draft.drafted) < 2",
+    "from": [
+      "negative/refs-guards: draft.drafted[6]"
+    ],
+    "ast": null,
+    "error": "expected \"(\" (column 7)",
+    "column": 7,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "count(1.drafted) < 2",
+    "from": [
+      "negative/refs-guards: draft.drafted[8]"
+    ],
+    "ast": null,
+    "error": "expected a stage name (column 7)",
+    "column": 7,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "count(a-b.drafted) < 3",
+    "from": [
+      "negative/render-guards: a-b.drafted[3]"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "<",
+      "left": {
+        "kind": "count",
+        "stage": "a-b",
+        "outcome": "drafted",
+        "text": "count(a-b.drafted)"
+      },
+      "right": {
+        "kind": "int",
+        "value": 3,
+        "text": "3"
+      },
+      "text": "count(a-b.drafted) < 3"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a-b"
+      ],
+      "inputs": []
+    },
+    "bounds": [
+      {
+        "stage": "a-b",
+        "outcome": "drafted",
         "max": 2
       }
     ]
@@ -1162,6 +1302,102 @@
     ]
   },
   {
+    "source": "count(draft.2) < 2",
+    "from": [
+      "negative/refs-guards: draft.drafted[9]"
+    ],
+    "ast": null,
+    "error": "expected an outcome name (column 13)",
+    "column": 13,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "count(draft.drafted < 2",
+    "from": [
+      "negative/refs-guards: draft.drafted[7]"
+    ],
+    "ast": null,
+    "error": "expected \")\" (column 21)",
+    "column": 21,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "count(draft.missing) < 2",
+    "from": [
+      "negative/refs-guards: draft.drafted[0]"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "<",
+      "left": {
+        "kind": "count",
+        "stage": "draft",
+        "outcome": "missing",
+        "text": "count(draft.missing)"
+      },
+      "right": {
+        "kind": "int",
+        "value": 2,
+        "text": "2"
+      },
+      "text": "count(draft.missing) < 2"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "draft"
+      ],
+      "inputs": []
+    },
+    "bounds": [
+      {
+        "stage": "draft",
+        "outcome": "missing",
+        "max": 1
+      }
+    ]
+  },
+  {
+    "source": "count(ghost.ok) < 2",
+    "from": [
+      "negative/refs-guards: draft.drafted[2]"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "<",
+      "left": {
+        "kind": "count",
+        "stage": "ghost",
+        "outcome": "ok",
+        "text": "count(ghost.ok)"
+      },
+      "right": {
+        "kind": "int",
+        "value": 2,
+        "text": "2"
+      },
+      "text": "count(ghost.ok) < 2"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "ghost"
+      ],
+      "inputs": []
+    },
+    "bounds": [
+      {
+        "stage": "ghost",
+        "outcome": "ok",
+        "max": 1
+      }
+    ]
+  },
+  {
     "source": "draft == 1",
     "from": [
       "test/unit/guard/guard.test.ts:117"
@@ -1169,6 +1405,28 @@
     "ast": null,
     "error": "expected \".\" (column 7)",
     "column": 7,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "draft.note == \"\\n\"",
+    "from": [
+      "negative/refs-guards: draft.drafted[5]"
+    ],
+    "ast": null,
+    "error": "unknown escape (column 16)",
+    "column": 16,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "draft.x ==",
+    "from": [
+      "negative/refs-guards: draft.drafted[11]"
+    ],
+    "ast": null,
+    "error": "expected a value (column 11)",
+    "column": 11,
     "references": null,
     "bounds": null
   },
@@ -1205,6 +1463,27 @@
     "bounds": []
   },
   {
+    "source": "ghost.ready",
+    "from": [
+      "negative/refs-guards: draft.drafted[3]"
+    ],
+    "ast": {
+      "kind": "field",
+      "stage": "ghost",
+      "name": "ready",
+      "text": "ghost.ready"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "ghost"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
     "source": "inputs == 1",
     "from": [
       "test/unit/guard/guard.test.ts:118"
@@ -1214,6 +1493,99 @@
     "column": 8,
     "references": null,
     "bounds": null
+  },
+  {
+    "source": "inputs.3 == 1",
+    "from": [
+      "negative/refs-guards: draft.drafted[10]"
+    ],
+    "ast": null,
+    "error": "expected a field name (column 8)",
+    "column": 8,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "inputs.mode == \"fast\"",
+    "from": [
+      "negative/graph: draft.drafted[0]"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "==",
+      "left": {
+        "kind": "input",
+        "path": "mode",
+        "text": "inputs.mode"
+      },
+      "right": {
+        "kind": "str",
+        "value": "fast",
+        "text": "\"fast\""
+      },
+      "text": "inputs.mode == \"fast\""
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": [
+        "mode"
+      ]
+    },
+    "bounds": []
+  },
+  {
+    "source": "inputs.note == \"semi;colon\" and inputs.quote != \"say \\\"hi\\\"\"",
+    "from": [
+      "negative/render-guards: a-b.drafted[0]"
+    ],
+    "ast": {
+      "kind": "and",
+      "terms": [
+        {
+          "kind": "cmp",
+          "op": "==",
+          "left": {
+            "kind": "input",
+            "path": "note",
+            "text": "inputs.note"
+          },
+          "right": {
+            "kind": "str",
+            "value": "semi;colon",
+            "text": "\"semi;colon\""
+          },
+          "text": "inputs.note == \"semi;colon\""
+        },
+        {
+          "kind": "cmp",
+          "op": "!=",
+          "left": {
+            "kind": "input",
+            "path": "quote",
+            "text": "inputs.quote"
+          },
+          "right": {
+            "kind": "str",
+            "value": "say \"hi\"",
+            "text": "\"say \\\"hi\\\"\""
+          },
+          "text": "inputs.quote != \"say \\\"hi\\\"\""
+        }
+      ],
+      "text": "inputs.note == \"semi;colon\" and inputs.quote != \"say \\\"hi\\\"\""
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": [
+        "note",
+        "quote"
+      ]
+    },
+    "bounds": []
   },
   {
     "source": "inputs.repo.owner == \"x\"",
@@ -1241,6 +1613,66 @@
       "stages": [],
       "inputs": [
         "repo.owner"
+      ]
+    },
+    "bounds": []
+  },
+  {
+    "source": "inputs.topic == \"012345678901234567890123456789012345678901🚀🚀\"",
+    "from": [
+      "negative/render-guards: a-b.drafted[1]"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "==",
+      "left": {
+        "kind": "input",
+        "path": "topic",
+        "text": "inputs.topic"
+      },
+      "right": {
+        "kind": "str",
+        "value": "012345678901234567890123456789012345678901🚀🚀",
+        "text": "\"012345678901234567890123456789012345678901🚀🚀\""
+      },
+      "text": "inputs.topic == \"012345678901234567890123456789012345678901🚀🚀\""
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": [
+        "topic"
+      ]
+    },
+    "bounds": []
+  },
+  {
+    "source": "inputs.topic == \"01234567890123456789012345678901234567890🚀🚀\"",
+    "from": [
+      "negative/render-guards: a-b.drafted[2]"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "==",
+      "left": {
+        "kind": "input",
+        "path": "topic",
+        "text": "inputs.topic"
+      },
+      "right": {
+        "kind": "str",
+        "value": "01234567890123456789012345678901234567890🚀🚀",
+        "text": "\"01234567890123456789012345678901234567890🚀🚀\""
+      },
+      "text": "inputs.topic == \"01234567890123456789012345678901234567890🚀🚀\""
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": [
+        "topic"
       ]
     },
     "bounds": []

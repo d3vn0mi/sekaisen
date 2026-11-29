@@ -1,0 +1,25 @@
+[
+  {
+    "check": "references",
+    "severity": "error",
+    "message": "check demo.ready is not registered by the host",
+    "stage": "c"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  },
+  {
+    "check": "policy",
+    "severity": "error",
+    "stage": "rel",
+    "message": "stage rel deploys but can be reached without an operator gate: c → rel"
+  },
+  {
+    "check": "policy",
+    "severity": "error",
+    "stage": "rel2",
+    "message": "stage rel2 deploys but can be reached without an operator gate: c → rel → m → rel2"
+  }
+]

@@ -1,0 +1,14 @@
+stateDiagram-v2
+  state "notify (action)" as s_notify
+  state "ping (action)" as s_ping
+  state "hold (wait)" as s_hold
+  state "ready (check)" as s_ready
+  state "done (end)" as s_done
+  [*] --> s_notify
+  s_notify --> s_ping
+  s_ping --> s_hold
+  s_hold --> s_ready
+  s_ready --> s_done : yes
+  s_done --> [*] : completed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857

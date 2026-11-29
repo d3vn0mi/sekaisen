@@ -1,0 +1,13 @@
+[
+  {
+    "check": "termination",
+    "severity": "error",
+    "stage": "a",
+    "message": "cycle a → b → a is unbounded"
+  },
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  }
+]
