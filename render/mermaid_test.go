@@ -1,6 +1,7 @@
 package render
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -74,5 +75,27 @@ func TestTakenEdgeMarksAndCurrent(t *testing.T) {
 	out := Mermaid(d, Options{Current: d.Start})
 	if !strings.Contains(out, "  class s_"+d.Start+" current\n") {
 		t.Errorf("no current class:\n%s", out)
+	}
+}
+
+func loadText(t *testing.T, src string) *format.Definition {
+	t.Helper()
+	l, err := format.LoadBytes("/p/pipeline.yaml", []byte(src), func(string) ([]byte, error) { return nil, errors.New("no briefs") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Problems) > 0 {
+		t.Fatalf("problems: %q", l.Problems)
+	}
+	return l.Def
+}
+
+// The diagrams below are the reference's output for the same text.
+func TestEmptyOnCancelDrawsNoCancelState(t *testing.T) {
+	d := loadText(t, "format: 1\nid: p\nversion: 1\nstart: a\non_cancel: \"\"\nstages:\n  a: {type: end, status: completed}\n")
+	want := "stateDiagram-v2\n  state \"a (end)\" as s_a\n  [*] --> s_a\n  s_a --> [*] : completed\n" +
+		"  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px\n  classDef taken fill:#d1fae5,stroke:#047857\n"
+	if got := Mermaid(d, Options{}); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }

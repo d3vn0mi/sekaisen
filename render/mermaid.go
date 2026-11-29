@@ -128,7 +128,8 @@ func Mermaid(d *format.Definition, o Options) string {
 	for id, stage := range d.Stages.All() {
 		lines = append(lines, `  state "`+quote(stageLabel(id, stage))+`" as `+sid(id))
 	}
-	if d.OnCancel != nil {
+	// An empty on_cancel names no stage, so there is no cancel path to draw.
+	if d.OnCancel != nil && *d.OnCancel != "" {
 		lines = append(lines, `  state "cancel" as cancel`)
 	}
 
