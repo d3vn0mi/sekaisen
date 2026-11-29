@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // Each case was checked against the reference parser: the decoded value
@@ -151,29 +153,41 @@ func TestMap(t *testing.T) {
 	}
 }
 
-// A large mapping keeps JavaScript's key order: array-index keys first, in
-// ascending order, however they arrive. Duplicates are found through a map
-// and index keys are sorted once at the end; the earlier quadratic version
-// took 18 s on 80,000 keys, which shows here as a slow test, not a timing
-// assertion, so the test does not depend on the machine's speed.
+// A large mapping keeps JavaScript's key order, array-index keys first in
+// ascending order, and builds it in n log n key comparisons: one map probe
+// per key for duplicates and one sort of the index keys. The quadratic
+// version compared every key with every earlier one (3.2 billion
+// comparisons here) and inserted each index key in place. The count is
+// exact for a given input, so the test does not depend on the machine.
 func TestDecodeYAMLLargeMapping(t *testing.T) {
 	const n = 40_000
 	var mapping strings.Builder
 	for i := n; i > 0; i-- {
 		fmt.Fprintf(&mapping, "%d: v\nk%d: v\n", i, i)
 	}
-	v, err := decodeYAML([]byte(mapping.String()))
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(mapping.String()), &doc); err != nil {
+		t.Fatal(err)
+	}
+	c := newConverter()
+	v, err := c.value(doc.Content[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	keys := v.(*Object).Keys()
-	if len(keys) != 2*n || keys[0] != "1" || keys[n-1] != strconv.Itoa(n) || keys[n] != "k"+strconv.Itoa(n) || keys[2*n-1] != "k1" {
+	if len(keys) != 2*n || keys[n] != "k"+strconv.Itoa(n) || keys[2*n-1] != "k1" {
 		t.Errorf("%d keys, from %q", len(keys), keys[:3])
 	}
-	for i := 1; i < n; i++ {
+	for i := range n {
 		if keys[i] != strconv.Itoa(i+1) {
 			t.Fatalf("key %d is %q", i, keys[i])
 		}
+	}
+	// 2n duplicate checks, plus the sort of the n index keys: at least n-1
+	// comparisons (so the keys are sorted, not placed one by one) and at
+	// most about n log2 n (log2 40,000 is about 15.3).
+	if least, most := 3*n-1, 2*n+2*n*16; c.keyComparisons < least || c.keyComparisons > most {
+		t.Errorf("%d key comparisons, want between %d and %d", c.keyComparisons, least, most)
 	}
 }
 
