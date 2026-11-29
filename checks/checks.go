@@ -30,7 +30,10 @@ type Options struct {
 
 // Run checks a loaded definition. The load problems come first, as schema
 // errors; a definition without stages gets nothing else. Then come the
-// references and graph checks. The only error Run returns is the context's.
+// references, graph, termination, policy, timing and failure checks, and
+// last each host check in registration order. A host check that returns an
+// error stops Run, which returns that error and no findings; the only other
+// error is the context's.
 func Run(ctx context.Context, l *format.Loaded, o Options) ([]diag.Finding, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -45,5 +48,16 @@ func Run(ctx context.Context, l *format.Loaded, o Options) ([]diag.Finding, erro
 	}
 	findings = append(findings, referenceFindings(l, reg, o.UnregisteredAs)...)
 	findings = append(findings, graphFindings(l)...)
+	findings = append(findings, terminationFindings(l)...)
+	findings = append(findings, policyFindings(l)...)
+	findings = append(findings, timingFindings(l, o.Capabilities)...)
+	findings = append(findings, failureFindings(l)...)
+	for _, check := range reg.HostChecks() {
+		fs, err := check(ctx, l.Def, l)
+		if err != nil {
+			return nil, err
+		}
+		findings = append(findings, fs...)
+	}
 	return findings, nil
 }
