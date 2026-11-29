@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -182,15 +183,26 @@ func (f *folder) read(rel string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Opening a named pipe or a device could wait for ever or never end.
-	info, err := f.root.Stat(inner)
+	// The file is opened once and checked through the open handle, so the
+	// check and the read see the same file. Opening does not block
+	// (openBriefFlags), so a named pipe swapped in cannot hold the load
+	// up, and anything but a regular file is refused before it is read.
+	file, err := f.root.OpenFile(inner, openBriefFlags, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		// Only read from; closing it cannot lose data.
+		_ = file.Close()
+	}()
+	info, err := file.Stat()
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("brief %s: %w", rel, errNotRegular)
 	}
-	return f.root.ReadFile(inner)
+	return io.ReadAll(file)
 }
 
 // errNotRegular is what the folder reader returns for a brief that is not a
