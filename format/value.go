@@ -171,7 +171,9 @@ func decodeYAML(data []byte) (any, error) {
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
 		return nil, nil
 	}
-	return newConverter().value(doc.Content[0])
+	c := newConverter()
+	c.tags = newTagSource(data)
+	return c.value(doc.Content[0])
 }
 
 func newConverter() *converter {
@@ -191,6 +193,9 @@ type converter struct {
 	// duplicate check of a key and one per comparison while ordering the
 	// index keys. A test holds it to n log n, so a per-key scan would show.
 	keyComparisons int
+	// tags reads the non-specific tag from the source; nil when the
+	// source has none.
+	tags *tagSource
 }
 
 func (c *converter) value(n *yaml.Node) (any, error) {
@@ -207,6 +212,9 @@ func (c *converter) value(n *yaml.Node) (any, error) {
 	switch n.Kind {
 	case yaml.ScalarNode:
 		v = scalar(n)
+		if n.Style&scalarStyles == 0 && c.tags != nil && c.tags.nonSpecific(n.Line, n.Column) {
+			v = n.Value
+		}
 	case yaml.SequenceNode:
 		v, err = c.sequence(n)
 	case yaml.MappingNode:
@@ -431,6 +439,10 @@ var tagKinds = map[string]scalarKind{
 	"!!str":   kindString,
 }
 
+// scalarStyles are the styles that make a scalar something other than
+// plain and untagged.
+const scalarStyles = yaml.TaggedStyle | yaml.DoubleQuotedStyle | yaml.SingleQuotedStyle | yaml.LiteralStyle | yaml.FoldedStyle
+
 func scalar(n *yaml.Node) any {
 	if n.Style&yaml.TaggedStyle != 0 {
 		// An explicit core tag resolves by that tag's tests only. Any other
@@ -445,7 +457,7 @@ func scalar(n *yaml.Node) any {
 		}
 		return n.Value
 	}
-	if n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
+	if n.Style&(scalarStyles&^yaml.TaggedStyle) != 0 {
 		return n.Value
 	}
 	if v, ok := resolvePlain(n.Value, 0, true); ok {
