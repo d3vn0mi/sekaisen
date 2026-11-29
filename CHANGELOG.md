@@ -13,6 +13,10 @@ Pre-0.1. Nothing is installable yet.
 
 ### Added
 
+- The Go port's first packages, beside the TypeScript reference: loading a pipeline file (`format`, with
+  the format's schema validator and JavaScript pattern semantics), the guard language (`guard`), every check
+  that runs before a run (`checks`), Mermaid diagrams (`render`), and the types a host and an adapter use
+  (`diag`, `host`, `adapter`). Their output is checked against goldens recorded from the TypeScript build.
 - The first turn of a retried attempt opens with a note that an earlier attempt was interrupted, and
   why when the engine knows (the system restarted, a deadline, a turn that ended without a result), so
   an agent that sees its cut-off predecessor in a kept session does the task again instead of giving up.
