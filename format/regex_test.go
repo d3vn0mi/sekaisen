@@ -285,6 +285,11 @@ var patternCorpus = []struct{ pattern, input, want string }{
 	{"^(?:(a)\\1)+$", "aa", "true"},
 	{"^(?:(a)|b)+\\1(?:(c)|d)+$", "aad", "true"},
 	{"^(?:x(a)*)+\\1$", "xa", "false"},
+	// A lookahead inside a lookbehind matches forwards again, so its repetitions clear captures before the body.
+	{"(?<=b(?=(?:(a)|b)+\\1$))", "bba", "false"},
+	{"(?<=(?=(?:(a)|b)+\\1$)..)", "ba", "false"},
+	{"(?<=b(?=(?:(a)|b)+\\1$))", "bab", "true"},
+	{"(?<=(?=(?:(a)|b)+\\1$)..)", "ab", "true"},
 }
 
 func TestPatternMatchesJavaScript(t *testing.T) {
@@ -410,6 +415,11 @@ var patternRefused = []struct{ pattern, input, node, err string }{
 	{"^(?:(a)|)+\\1$", "a", "false", "backreference to a group inside a repeated group that can match empty text"},
 	{"^(?:(a)|\\b)+\\1", "a", "true", "backreference to a group inside a repeated group that can match empty text"},
 	{"^(?:(a)|(?=b))+\\1", "ab", "false", "backreference to a group inside a repeated group that can match empty text"},
+	// An optional atom, an earlier empty alternative and a backreference
+	// can each match nothing.
+	{"^(?:(a)|b?)+\\1$", "a", "false", "backreference to a group inside a repeated group that can match empty text"},
+	{"^(?:|(a))+\\1$", "a", "false", "backreference to a group inside a repeated group that can match empty text"},
+	{"^(?:(a)|\\1)+\\1$", "a", "false", "backreference to a group inside a repeated group that can match empty text"},
 }
 
 func TestPatternRefusedWhereJavaScriptAccepts(t *testing.T) {
