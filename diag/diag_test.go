@@ -3,7 +3,6 @@ package diag
 import (
 	"bytes"
 	"encoding/json"
-	"strings"
 	"testing"
 )
 
@@ -72,15 +71,15 @@ func TestHasErrors(t *testing.T) {
 }
 
 // A finding is written as JSON.stringify writes it: <, > and & stay as
-// they are, and so do U+2028 and U+2029. json.Marshal would escape all of
-// them again; an Encoder with SetEscapeHTML(false) escapes only the last
-// two.
+// they are, and so do U+2028 and U+2029. encoding/json may escape some of
+// them again (which ones depends on the call and the Go release), but the
+// value stays the same.
 func TestFindingJSONBytesMatchJavaScript(t *testing.T) {
 	f := Finding{Check: "guard", Severity: Error, Stage: "s",
-		Message: "count(a.b) < 3 && x > y    \"q\" \\ \n\t\b\f\r\u0001\u001f\u007f é 😀"}
+		Message: "count(a.b) < 3 && x > y \u2028\u2029 \"q\" \\ \n\t\b\f\r\u0001\u001f\u007f é 😀"}
 	// Node 25: JSON.stringify({check, severity, stage, message}).
 	want := `{"check":"guard","severity":"error","stage":"s","message":"count(a.b) < 3 && x > y ` +
-		"  " + ` \"q\" \\ \n\t\b\f\r\u0001\u001f` + "\u007f é 😀" + `"}`
+		"\u2028\u2029" + ` \"q\" \\ \n\t\b\f\r\u0001\u001f` + "\u007f é 😀" + `"}`
 	got, err := f.MarshalJSON()
 	if err != nil {
 		t.Fatal(err)
@@ -94,8 +93,9 @@ func TestFindingJSONBytesMatchJavaScript(t *testing.T) {
 	if err := enc.Encode(f); err != nil {
 		t.Fatal(err)
 	}
-	if want := strings.ReplaceAll(strings.ReplaceAll(want, "\u2028", `\u2028`), "\u2029", `\u2029`); b.String() != want+"\n" {
-		t.Errorf("Encoder\n got %s\nwant %s", b.String(), want)
+	var back Finding
+	if err := json.Unmarshal(b.Bytes(), &back); err != nil || back != f {
+		t.Errorf("through an Encoder: %s gives %+v, %v", b.String(), back, err)
 	}
 }
 

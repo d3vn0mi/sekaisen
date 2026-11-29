@@ -32,10 +32,9 @@ type Finding struct {
 // MarshalJSON writes {"check","severity","stage"?,"message"} in that key
 // order and leaves stage out when it is empty. Strings are written as
 // JSON.stringify writes them, so <, >, &, U+2028 and U+2029 are not
-// escaped. encoding/json escapes them again in what MarshalJSON returns
-// (an Encoder with SetEscapeHTML(false) still escapes U+2028 and U+2029),
-// so output that must match the reference byte for byte writes these bytes
-// itself.
+// escaped. encoding/json may escape some of them again in what
+// MarshalJSON returns, depending on the call and the Go release, so output
+// that must match the reference byte for byte writes these bytes itself.
 func (f Finding) MarshalJSON() ([]byte, error) {
 	b := []byte(`{"check":`)
 	b = appendString(b, f.Check)
