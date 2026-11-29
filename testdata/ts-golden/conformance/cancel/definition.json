@@ -1,0 +1,69 @@
+{
+  "format": 1,
+  "id": "cancel",
+  "version": 1,
+  "providers": "fleet",
+  "start": "draft",
+  "stages": {
+    "draft": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/draft.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "drafted": {
+          "next": "publish"
+        }
+      }
+    },
+    "publish": {
+      "type": "agent",
+      "agent": "publisher",
+      "session": "run",
+      "brief": "briefs/publish.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "published": {
+          "next": "done"
+        }
+      }
+    },
+    "cleanup": {
+      "type": "action",
+      "action": "demo.cleanup",
+      "next": "failed",
+      "retry": {
+        "max": 0,
+        "on": []
+      }
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {},
+  "title": "A run canceled while a turn is in flight",
+  "onCancel": "cleanup"
+}

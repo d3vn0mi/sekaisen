@@ -1,0 +1,52 @@
+{
+  "format": 1,
+  "id": "continuation",
+  "version": 1,
+  "providers": "fleet",
+  "start": "draft",
+  "stages": {
+    "draft": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/draft.md",
+      "turns": {
+        "max": 3
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "timeout"
+        ]
+      },
+      "outcomes": {
+        "drafted": {
+          "next": "done",
+          "fields": {
+            "type": "object",
+            "properties": {
+              "summary": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "summary"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "deadline": 1200000
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {},
+  "title": "A stage longer than one turn"
+}

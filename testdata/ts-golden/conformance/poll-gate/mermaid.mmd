@@ -1,0 +1,13 @@
+stateDiagram-v2
+  state "open_request (action)" as s_open_request
+  state "merged (gate)" as s_merged
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_open_request
+  s_open_request --> s_merged
+  s_merged --> s_done : merged
+  s_merged --> s_failed : on_timeout
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857

@@ -1,0 +1,61 @@
+{
+  "format": 1,
+  "id": "unbounded",
+  "version": 1,
+  "providers": "fleet",
+  "start": "a",
+  "stages": {
+    "a": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/a.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "ok": {
+          "next": "b"
+        }
+      }
+    },
+    "b": {
+      "type": "agent",
+      "agent": "checker",
+      "session": "run",
+      "brief": "briefs/a.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "bad": {
+          "next": "a"
+        },
+        "good": {
+          "next": "done"
+        }
+      }
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {}
+}

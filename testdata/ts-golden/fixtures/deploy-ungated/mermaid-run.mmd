@@ -1,0 +1,19 @@
+stateDiagram-v2
+  state "check (check)" as s_check
+  state "review (gate)" as s_review
+  state "release (agent: publisher)" as s_release
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_check
+  s_check --> s_release : ✓ ready
+  s_check --> s_review : unsure
+  s_review --> s_release : approve
+  s_review --> s_failed : reject
+  s_review --> s_failed : on_timeout
+  s_release --> s_done : released
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857
+  class s_release taken
+  class s_check current

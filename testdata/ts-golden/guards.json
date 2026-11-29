@@ -1,0 +1,2012 @@
+[
+  {
+    "source": "",
+    "from": [
+      "test/unit/guard/guard.test.ts:120"
+    ],
+    "ast": null,
+    "error": "expected a value (column 1)",
+    "column": 1,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "\"a\" < \"b\"",
+    "from": [
+      "test/unit/guard/guard.test.ts:80"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "<",
+      "left": {
+        "kind": "str",
+        "value": "a",
+        "text": "\"a\""
+      },
+      "right": {
+        "kind": "str",
+        "value": "b",
+        "text": "\"b\""
+      },
+      "text": "\"a\" < \"b\""
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((true)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+    "from": [
+      "test/unit/guard/guard.test.ts: depth cap, one past (computed)"
+    ],
+    "ast": null,
+    "error": "nested deeper than 64 (column 66)",
+    "column": 66,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((true))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+    "from": [
+      "test/unit/guard/guard.test.ts: depth cap, at the limit (computed)"
+    ],
+    "ast": {
+      "kind": "bool",
+      "value": true,
+      "text": "true"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "(true or false) and false",
+    "from": [
+      "test/unit/guard/guard.test.ts:65"
+    ],
+    "ast": {
+      "kind": "and",
+      "terms": [
+        {
+          "kind": "or",
+          "terms": [
+            {
+              "kind": "bool",
+              "value": true,
+              "text": "true"
+            },
+            {
+              "kind": "bool",
+              "value": false,
+              "text": "false"
+            }
+          ],
+          "text": "true or false"
+        },
+        {
+          "kind": "bool",
+          "value": false,
+          "text": "false"
+        }
+      ],
+      "text": "(true or false) and false"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "1",
+    "from": [
+      "test/unit/guard/guard.test.ts:83"
+    ],
+    "ast": {
+      "kind": "int",
+      "value": 1,
+      "text": "1"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "3 > count(check.fail)",
+    "from": [
+      "test/unit/guard/guard.test.ts:158"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": ">",
+      "left": {
+        "kind": "int",
+        "value": 3,
+        "text": "3"
+      },
+      "right": {
+        "kind": "count",
+        "stage": "check",
+        "outcome": "fail",
+        "text": "count(check.fail)"
+      },
+      "text": "3 > count(check.fail)"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "check"
+      ],
+      "inputs": []
+    },
+    "bounds": [
+      {
+        "stage": "check",
+        "outcome": "fail",
+        "max": 2
+      }
+    ]
+  },
+  {
+    "source": "3 >= count(check.fail)",
+    "from": [
+      "test/unit/guard/guard.test.ts:161"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": ">=",
+      "left": {
+        "kind": "int",
+        "value": 3,
+        "text": "3"
+      },
+      "right": {
+        "kind": "count",
+        "stage": "check",
+        "outcome": "fail",
+        "text": "count(check.fail)"
+      },
+      "text": "3 >= count(check.fail)"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "check"
+      ],
+      "inputs": []
+    },
+    "bounds": [
+      {
+        "stage": "check",
+        "outcome": "fail",
+        "max": 3
+      }
+    ]
+  },
+  {
+    "source": "a.b.c == 1",
+    "from": [
+      "test/unit/guard/guard.test.ts:57"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "==",
+      "left": {
+        "kind": "field",
+        "stage": "a",
+        "name": "b.c",
+        "text": "a.b.c"
+      },
+      "right": {
+        "kind": "int",
+        "value": 1,
+        "text": "1"
+      },
+      "text": "a.b.c == 1"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "a.ok",
+    "from": [
+      "test/unit/guard/guard.test.ts:90"
+    ],
+    "ast": {
+      "kind": "field",
+      "stage": "a",
+      "name": "ok",
+      "text": "a.ok"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "a.x",
+    "from": [
+      "test/unit/guard/guard.test.ts:84"
+    ],
+    "ast": {
+      "kind": "field",
+      "stage": "a",
+      "name": "x",
+      "text": "a.x"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "a.x != \"1\"",
+    "from": [
+      "test/unit/guard/guard.test.ts:70"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "!=",
+      "left": {
+        "kind": "field",
+        "stage": "a",
+        "name": "x",
+        "text": "a.x"
+      },
+      "right": {
+        "kind": "str",
+        "value": "1",
+        "text": "\"1\""
+      },
+      "text": "a.x != \"1\""
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "a.x != 1",
+    "from": [
+      "test/unit/guard/guard.test.ts:75"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "!=",
+      "left": {
+        "kind": "field",
+        "stage": "a",
+        "name": "x",
+        "text": "a.x"
+      },
+      "right": {
+        "kind": "int",
+        "value": 1,
+        "text": "1"
+      },
+      "text": "a.x != 1"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "a.x & 1",
+    "from": [
+      "test/unit/guard/guard.test.ts:113"
+    ],
+    "ast": null,
+    "error": "unexpected character \"&\" (column 5)",
+    "column": 5,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "a.x < 1",
+    "from": [
+      "test/unit/guard/guard.test.ts:76",
+      "test/unit/guard/guard.test.ts:77"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "<",
+      "left": {
+        "kind": "field",
+        "stage": "a",
+        "name": "x",
+        "text": "a.x"
+      },
+      "right": {
+        "kind": "int",
+        "value": 1,
+        "text": "1"
+      },
+      "text": "a.x < 1"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "a.x == \"1\"",
+    "from": [
+      "test/unit/guard/guard.test.ts:69"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "==",
+      "left": {
+        "kind": "field",
+        "stage": "a",
+        "name": "x",
+        "text": "a.x"
+      },
+      "right": {
+        "kind": "str",
+        "value": "1",
+        "text": "\"1\""
+      },
+      "text": "a.x == \"1\""
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "a.x == \"abc",
+    "from": [
+      "test/unit/guard/guard.test.ts:114"
+    ],
+    "ast": null,
+    "error": "unterminated string (column 8)",
+    "column": 8,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "a.x == \"q\\\"q\\\\\"",
+    "from": [
+      "test/unit/guard/guard.test.ts:97"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "==",
+      "left": {
+        "kind": "field",
+        "stage": "a",
+        "name": "x",
+        "text": "a.x"
+      },
+      "right": {
+        "kind": "str",
+        "value": "q\"q\\",
+        "text": "\"q\\\"q\\\\\""
+      },
+      "text": "a.x == \"q\\\"q\\\\\""
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "a.x == 1",
+    "from": [
+      "test/unit/guard/guard.test.ts:74"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "==",
+      "left": {
+        "kind": "field",
+        "stage": "a",
+        "name": "x",
+        "text": "a.x"
+      },
+      "right": {
+        "kind": "int",
+        "value": 1,
+        "text": "1"
+      },
+      "text": "a.x == 1"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "a.x == 1 )",
+    "from": [
+      "test/unit/guard/guard.test.ts:112"
+    ],
+    "ast": null,
+    "error": "unexpected input (column 10)",
+    "column": 10,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and a.x == 1 and true                                                                                       ",
+    "from": [
+      "test/unit/guard/guard.test.ts: length cap (computed)"
+    ],
+    "ast": null,
+    "error": "guard longer than 1000 characters (column 1001)",
+    "column": 1001,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "a.x and true",
+    "from": [
+      "test/unit/guard/guard.test.ts:85"
+    ],
+    "ast": {
+      "kind": "and",
+      "terms": [
+        {
+          "kind": "field",
+          "stage": "a",
+          "name": "x",
+          "text": "a.x"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        }
+      ],
+      "text": "a.x and true"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "and.x == 1",
+    "from": [
+      "test/unit/guard/guard.test.ts:119"
+    ],
+    "ast": null,
+    "error": "expected a value (column 1)",
+    "column": 1,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "attempts(draft) < 4",
+    "from": [
+      "test/unit/guard/guard.test.ts:155"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "<",
+      "left": {
+        "kind": "attempts",
+        "stage": "draft",
+        "text": "attempts(draft)"
+      },
+      "right": {
+        "kind": "int",
+        "value": 4,
+        "text": "4"
+      },
+      "text": "attempts(draft) < 4"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "draft"
+      ],
+      "inputs": []
+    },
+    "bounds": [
+      {
+        "stage": "draft",
+        "max": 3
+      }
+    ]
+  },
+  {
+    "source": "attempts(draft) <= 2 and inputs.mode == \"fast\"",
+    "from": [
+      "test/unit/guard/guard.test.ts:42"
+    ],
+    "ast": {
+      "kind": "and",
+      "terms": [
+        {
+          "kind": "cmp",
+          "op": "<=",
+          "left": {
+            "kind": "attempts",
+            "stage": "draft",
+            "text": "attempts(draft)"
+          },
+          "right": {
+            "kind": "int",
+            "value": 2,
+            "text": "2"
+          },
+          "text": "attempts(draft) <= 2"
+        },
+        {
+          "kind": "cmp",
+          "op": "==",
+          "left": {
+            "kind": "input",
+            "path": "mode",
+            "text": "inputs.mode"
+          },
+          "right": {
+            "kind": "str",
+            "value": "fast",
+            "text": "\"fast\""
+          },
+          "text": "inputs.mode == \"fast\""
+        }
+      ],
+      "text": "attempts(draft) <= 2 and inputs.mode == \"fast\""
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "draft"
+      ],
+      "inputs": [
+        "mode"
+      ]
+    },
+    "bounds": [
+      {
+        "stage": "draft",
+        "max": 2
+      }
+    ]
+  },
+  {
+    "source": "count(a.x) < 2 and (inputs.m == \"f\" and attempts(d) <= 5)",
+    "from": [
+      "test/unit/guard/guard.test.ts:167"
+    ],
+    "ast": {
+      "kind": "and",
+      "terms": [
+        {
+          "kind": "cmp",
+          "op": "<",
+          "left": {
+            "kind": "count",
+            "stage": "a",
+            "outcome": "x",
+            "text": "count(a.x)"
+          },
+          "right": {
+            "kind": "int",
+            "value": 2,
+            "text": "2"
+          },
+          "text": "count(a.x) < 2"
+        },
+        {
+          "kind": "and",
+          "terms": [
+            {
+              "kind": "cmp",
+              "op": "==",
+              "left": {
+                "kind": "input",
+                "path": "m",
+                "text": "inputs.m"
+              },
+              "right": {
+                "kind": "str",
+                "value": "f",
+                "text": "\"f\""
+              },
+              "text": "inputs.m == \"f\""
+            },
+            {
+              "kind": "cmp",
+              "op": "<=",
+              "left": {
+                "kind": "attempts",
+                "stage": "d",
+                "text": "attempts(d)"
+              },
+              "right": {
+                "kind": "int",
+                "value": 5,
+                "text": "5"
+              },
+              "text": "attempts(d) <= 5"
+            }
+          ],
+          "text": "inputs.m == \"f\" and attempts(d) <= 5"
+        }
+      ],
+      "text": "count(a.x) < 2 and (inputs.m == \"f\" and attempts(d) <= 5)"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a",
+        "d"
+      ],
+      "inputs": [
+        "m"
+      ]
+    },
+    "bounds": [
+      {
+        "stage": "a",
+        "outcome": "x",
+        "max": 1
+      },
+      {
+        "stage": "d",
+        "max": 5
+      }
+    ]
+  },
+  {
+    "source": "count(a.x) < 3 and (a.ok or attempts(d) < 2)",
+    "from": [
+      "test/unit/guard/guard.test.ts:176"
+    ],
+    "ast": {
+      "kind": "and",
+      "terms": [
+        {
+          "kind": "cmp",
+          "op": "<",
+          "left": {
+            "kind": "count",
+            "stage": "a",
+            "outcome": "x",
+            "text": "count(a.x)"
+          },
+          "right": {
+            "kind": "int",
+            "value": 3,
+            "text": "3"
+          },
+          "text": "count(a.x) < 3"
+        },
+        {
+          "kind": "or",
+          "terms": [
+            {
+              "kind": "field",
+              "stage": "a",
+              "name": "ok",
+              "text": "a.ok"
+            },
+            {
+              "kind": "cmp",
+              "op": "<",
+              "left": {
+                "kind": "attempts",
+                "stage": "d",
+                "text": "attempts(d)"
+              },
+              "right": {
+                "kind": "int",
+                "value": 2,
+                "text": "2"
+              },
+              "text": "attempts(d) < 2"
+            }
+          ],
+          "text": "a.ok or attempts(d) < 2"
+        }
+      ],
+      "text": "count(a.x) < 3 and (a.ok or attempts(d) < 2)"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a",
+        "d"
+      ],
+      "inputs": []
+    },
+    "bounds": [
+      {
+        "stage": "a",
+        "outcome": "x",
+        "max": 2
+      }
+    ]
+  },
+  {
+    "source": "count(a.x) < 3 or a.ok",
+    "from": [
+      "test/unit/guard/guard.test.ts:174"
+    ],
+    "ast": {
+      "kind": "or",
+      "terms": [
+        {
+          "kind": "cmp",
+          "op": "<",
+          "left": {
+            "kind": "count",
+            "stage": "a",
+            "outcome": "x",
+            "text": "count(a.x)"
+          },
+          "right": {
+            "kind": "int",
+            "value": 3,
+            "text": "3"
+          },
+          "text": "count(a.x) < 3"
+        },
+        {
+          "kind": "field",
+          "stage": "a",
+          "name": "ok",
+          "text": "a.ok"
+        }
+      ],
+      "text": "count(a.x) < 3 or a.ok"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "count(a.x) < inputs.n",
+    "from": [
+      "test/unit/guard/guard.test.ts:182"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "<",
+      "left": {
+        "kind": "count",
+        "stage": "a",
+        "outcome": "x",
+        "text": "count(a.x)"
+      },
+      "right": {
+        "kind": "input",
+        "path": "n",
+        "text": "inputs.n"
+      },
+      "text": "count(a.x) < inputs.n"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": [
+        "n"
+      ]
+    },
+    "bounds": []
+  },
+  {
+    "source": "count(a.x) == 3",
+    "from": [
+      "test/unit/guard/guard.test.ts:183"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "==",
+      "left": {
+        "kind": "count",
+        "stage": "a",
+        "outcome": "x",
+        "text": "count(a.x)"
+      },
+      "right": {
+        "kind": "int",
+        "value": 3,
+        "text": "3"
+      },
+      "text": "count(a.x) == 3"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "count(a.x) > 3",
+    "from": [
+      "test/unit/guard/guard.test.ts:181"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": ">",
+      "left": {
+        "kind": "count",
+        "stage": "a",
+        "outcome": "x",
+        "text": "count(a.x)"
+      },
+      "right": {
+        "kind": "int",
+        "value": 3,
+        "text": "3"
+      },
+      "text": "count(a.x) > 3"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "count(check.fail) < ",
+    "from": [
+      "test/unit/guard/guard.test.ts:106"
+    ],
+    "ast": null,
+    "error": "expected a value (column 21)",
+    "column": 21,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "count(check.fail) < 2",
+    "from": [
+      "conformance/fix-loop-cap: check.fail[0]"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "<",
+      "left": {
+        "kind": "count",
+        "stage": "check",
+        "outcome": "fail",
+        "text": "count(check.fail)"
+      },
+      "right": {
+        "kind": "int",
+        "value": 2,
+        "text": "2"
+      },
+      "text": "count(check.fail) < 2"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "check"
+      ],
+      "inputs": []
+    },
+    "bounds": [
+      {
+        "stage": "check",
+        "outcome": "fail",
+        "max": 1
+      }
+    ]
+  },
+  {
+    "source": "count(check.fail) < 3",
+    "from": [
+      "fixtures/fix-loop: check.fail[0]",
+      "fixtures/review-loop: check.fail[0]",
+      "test/unit/guard/guard.test.ts:147",
+      "test/unit/guard/guard.test.ts:35",
+      "test/unit/guard/guard.test.ts:38"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "<",
+      "left": {
+        "kind": "count",
+        "stage": "check",
+        "outcome": "fail",
+        "text": "count(check.fail)"
+      },
+      "right": {
+        "kind": "int",
+        "value": 3,
+        "text": "3"
+      },
+      "text": "count(check.fail) < 3"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "check"
+      ],
+      "inputs": []
+    },
+    "bounds": [
+      {
+        "stage": "check",
+        "outcome": "fail",
+        "max": 2
+      }
+    ]
+  },
+  {
+    "source": "count(check.fail) < 3 and a.ok and inputs.repo.owner == \"x\" and attempts(check) < 2 and inputs.repo.owner != \"y\"",
+    "from": [
+      "test/unit/guard/guard.test.ts:189"
+    ],
+    "ast": {
+      "kind": "and",
+      "terms": [
+        {
+          "kind": "cmp",
+          "op": "<",
+          "left": {
+            "kind": "count",
+            "stage": "check",
+            "outcome": "fail",
+            "text": "count(check.fail)"
+          },
+          "right": {
+            "kind": "int",
+            "value": 3,
+            "text": "3"
+          },
+          "text": "count(check.fail) < 3"
+        },
+        {
+          "kind": "field",
+          "stage": "a",
+          "name": "ok",
+          "text": "a.ok"
+        },
+        {
+          "kind": "cmp",
+          "op": "==",
+          "left": {
+            "kind": "input",
+            "path": "repo.owner",
+            "text": "inputs.repo.owner"
+          },
+          "right": {
+            "kind": "str",
+            "value": "x",
+            "text": "\"x\""
+          },
+          "text": "inputs.repo.owner == \"x\""
+        },
+        {
+          "kind": "cmp",
+          "op": "<",
+          "left": {
+            "kind": "attempts",
+            "stage": "check",
+            "text": "attempts(check)"
+          },
+          "right": {
+            "kind": "int",
+            "value": 2,
+            "text": "2"
+          },
+          "text": "attempts(check) < 2"
+        },
+        {
+          "kind": "cmp",
+          "op": "!=",
+          "left": {
+            "kind": "input",
+            "path": "repo.owner",
+            "text": "inputs.repo.owner"
+          },
+          "right": {
+            "kind": "str",
+            "value": "y",
+            "text": "\"y\""
+          },
+          "text": "inputs.repo.owner != \"y\""
+        }
+      ],
+      "text": "count(check.fail) < 3 and a.ok and inputs.repo.owner == \"x\" and attempts(check) < 2 and inputs.repo.owner != \"y\""
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "check",
+        "a"
+      ],
+      "inputs": [
+        "repo.owner"
+      ]
+    },
+    "bounds": [
+      {
+        "stage": "check",
+        "outcome": "fail",
+        "max": 2
+      },
+      {
+        "stage": "check",
+        "max": 1
+      }
+    ]
+  },
+  {
+    "source": "count(check.fail) <= 3",
+    "from": [
+      "test/unit/guard/guard.test.ts:150"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "<=",
+      "left": {
+        "kind": "count",
+        "stage": "check",
+        "outcome": "fail",
+        "text": "count(check.fail)"
+      },
+      "right": {
+        "kind": "int",
+        "value": 3,
+        "text": "3"
+      },
+      "text": "count(check.fail) <= 3"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "check"
+      ],
+      "inputs": []
+    },
+    "bounds": [
+      {
+        "stage": "check",
+        "outcome": "fail",
+        "max": 3
+      }
+    ]
+  },
+  {
+    "source": "draft == 1",
+    "from": [
+      "test/unit/guard/guard.test.ts:117"
+    ],
+    "ast": null,
+    "error": "expected \".\" (column 7)",
+    "column": 7,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "false and a.x",
+    "from": [
+      "test/unit/guard/guard.test.ts:93"
+    ],
+    "ast": {
+      "kind": "and",
+      "terms": [
+        {
+          "kind": "bool",
+          "value": false,
+          "text": "false"
+        },
+        {
+          "kind": "field",
+          "stage": "a",
+          "name": "x",
+          "text": "a.x"
+        }
+      ],
+      "text": "false and a.x"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "inputs == 1",
+    "from": [
+      "test/unit/guard/guard.test.ts:118"
+    ],
+    "ast": null,
+    "error": "expected \".\" (column 8)",
+    "column": 8,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "inputs.repo.owner == \"x\"",
+    "from": [
+      "test/unit/guard/guard.test.ts:55"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "==",
+      "left": {
+        "kind": "input",
+        "path": "repo.owner",
+        "text": "inputs.repo.owner"
+      },
+      "right": {
+        "kind": "str",
+        "value": "x",
+        "text": "\"x\""
+      },
+      "text": "inputs.repo.owner == \"x\""
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": [
+        "repo.owner"
+      ]
+    },
+    "bounds": []
+  },
+  {
+    "source": "inputs.topic == \"release\"",
+    "from": [
+      "conformance/happy: publish.published[0]"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "==",
+      "left": {
+        "kind": "input",
+        "path": "topic",
+        "text": "inputs.topic"
+      },
+      "right": {
+        "kind": "str",
+        "value": "release",
+        "text": "\"release\""
+      },
+      "text": "inputs.topic == \"release\""
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": [
+        "topic"
+      ]
+    },
+    "bounds": []
+  },
+  {
+    "source": "not (a.x == 1)",
+    "from": [
+      "test/unit/guard/guard.test.ts:60",
+      "test/unit/guard/guard.test.ts:61"
+    ],
+    "ast": {
+      "kind": "not",
+      "operand": {
+        "kind": "cmp",
+        "op": "==",
+        "left": {
+          "kind": "field",
+          "stage": "a",
+          "name": "x",
+          "text": "a.x"
+        },
+        "right": {
+          "kind": "int",
+          "value": 1,
+          "text": "1"
+        },
+        "text": "a.x == 1"
+      },
+      "text": "not (a.x == 1)"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "not (count(a.x) < 3)",
+    "from": [
+      "test/unit/guard/guard.test.ts:175"
+    ],
+    "ast": {
+      "kind": "not",
+      "operand": {
+        "kind": "cmp",
+        "op": "<",
+        "left": {
+          "kind": "count",
+          "stage": "a",
+          "outcome": "x",
+          "text": "count(a.x)"
+        },
+        "right": {
+          "kind": "int",
+          "value": 3,
+          "text": "3"
+        },
+        "text": "count(a.x) < 3"
+      },
+      "text": "not (count(a.x) < 3)"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "not false and false",
+    "from": [
+      "test/unit/guard/guard.test.ts:66"
+    ],
+    "ast": {
+      "kind": "and",
+      "terms": [
+        {
+          "kind": "not",
+          "operand": {
+            "kind": "bool",
+            "value": false,
+            "text": "false"
+          },
+          "text": "not false"
+        },
+        {
+          "kind": "bool",
+          "value": false,
+          "text": "false"
+        }
+      ],
+      "text": "not false and false"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not not true",
+    "from": [
+      "test/unit/guard/guard.test.ts: depth cap, not (computed)"
+    ],
+    "ast": null,
+    "error": "nested deeper than 64 (column 261)",
+    "column": 261,
+    "references": null,
+    "bounds": null
+  },
+  {
+    "source": "true == true",
+    "from": [
+      "test/unit/guard/guard.test.ts:71"
+    ],
+    "ast": {
+      "kind": "cmp",
+      "op": "==",
+      "left": {
+        "kind": "bool",
+        "value": true,
+        "text": "true"
+      },
+      "right": {
+        "kind": "bool",
+        "value": true,
+        "text": "true"
+      },
+      "text": "true == true"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true",
+    "from": [
+      "test/unit/guard/guard.test.ts: long flat chain (computed)"
+    ],
+    "ast": {
+      "kind": "and",
+      "terms": [
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        }
+      ],
+      "text": "true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true and true"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "true or a.x",
+    "from": [
+      "test/unit/guard/guard.test.ts:94"
+    ],
+    "ast": {
+      "kind": "or",
+      "terms": [
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "field",
+          "stage": "a",
+          "name": "x",
+          "text": "a.x"
+        }
+      ],
+      "text": "true or a.x"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [
+        "a"
+      ],
+      "inputs": []
+    },
+    "bounds": []
+  },
+  {
+    "source": "true or false and false",
+    "from": [
+      "test/unit/guard/guard.test.ts:64"
+    ],
+    "ast": {
+      "kind": "or",
+      "terms": [
+        {
+          "kind": "bool",
+          "value": true,
+          "text": "true"
+        },
+        {
+          "kind": "and",
+          "terms": [
+            {
+              "kind": "bool",
+              "value": false,
+              "text": "false"
+            },
+            {
+              "kind": "bool",
+              "value": false,
+              "text": "false"
+            }
+          ],
+          "text": "false and false"
+        }
+      ],
+      "text": "true or false and false"
+    },
+    "error": null,
+    "column": null,
+    "references": {
+      "stages": [],
+      "inputs": []
+    },
+    "bounds": []
+  }
+]
