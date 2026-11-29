@@ -577,7 +577,7 @@ func (w *objectWriter) outcomes(k string, m *Map[Outcome]) {
 					bw.string("if", *br.If)
 				}
 				bw.string("to", br.To)
-				e.b, _ = bw.end(nil)
+				e.b, e.err = bw.end(e.err)
 			}
 			e.b = append(e.b, ']')
 		}
