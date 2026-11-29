@@ -400,6 +400,37 @@ func TestPatternTimeout(t *testing.T) {
 	}
 }
 
+// Many slow strings stop at the budget for the whole validation, with one
+// problem, instead of taking one match timeout each.
+func TestPatternBudget(t *testing.T) {
+	c, err := CompileSchema(sch(t, `{type: array, items: {pattern: "^(a|aa)*$"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := make([]any, 50)
+	for i := range slow {
+		slow[i] = strings.Repeat("a", 60) + "!"
+	}
+	start := time.Now()
+	got, err := c.Validate(slow, "/fields")
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantProblems(t, got, "/fields: could not be validated within 1s: pattern matching took too long")
+	// One match may run its own timeout past the budget; 50 timeouts
+	// would take 5 s or more.
+	if elapsed < ValidationBudget || elapsed > ValidationBudget+time.Second {
+		t.Errorf("took %v, want about %v", elapsed, ValidationBudget)
+	}
+	// The budget belongs to one validation: the next one starts afresh.
+	got, err = c.Validate([]any{"aaaa"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantProblems(t, got)
+}
+
 func TestValidateSchemaRefCycle(t *testing.T) {
 	s := sch(t, `{$defs: {a: {$ref: "#/$defs/b"}, b: {$ref: "#/$defs/a"}}, $ref: "#/$defs/a"}`)
 	_, err := ValidateJSON(s, 1.0, "")

@@ -1,10 +1,12 @@
 package format
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -106,14 +108,31 @@ func ValidateJSON(s *Schema, v any, path string) ([]string, error) {
 // pointer. The error is set, and the problems are nil, when the evaluation
 // cannot finish: it nests deeper than 64 levels, takes more than
 // MaxValidationSteps steps, or follows a $ref cycle that consumes nothing.
+//
+// Pattern matching has a budget for the whole validation as well as for
+// each match: once ValidationBudget has passed, the next match is not run,
+// and the validation stops with the single problem
+// "<path>: could not be validated within <budget>: pattern matching took
+// too long". A match already running may finish its own timeout first.
 func (c *CompiledSchema) Validate(v any, path string) ([]string, error) {
-	e := &evaluation{c: c}
+	e := &evaluation{c: c, deadline: time.Now().Add(ValidationBudget)}
 	problems := []string{}
 	if err := e.check(c.root, v, path, &problems, 0, nil); err != nil {
+		if errors.Is(err, errOutOfTime) {
+			return []string{fmt.Sprintf("%s: could not be validated within %s: pattern matching took too long", path, ValidationBudget)}, nil
+		}
 		return nil, err
 	}
 	return problems, nil
 }
+
+// ValidationBudget bounds the time one validation spends matching
+// patterns. Each match is bounded too, but a value with many strings could
+// otherwise take one match timeout per string.
+const ValidationBudget = time.Second
+
+// errOutOfTime stops an evaluation whose budget has run out.
+var errOutOfTime = errors.New("validation budget exhausted")
 
 func escapeSegment(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "~", "~0"), "/", "~1")
@@ -360,8 +379,9 @@ func (c *CompiledSchema) walk(schema any, path string, depth int) error {
 
 // evaluation is the state of one validation.
 type evaluation struct {
-	c     *CompiledSchema
-	steps int
+	c        *CompiledSchema
+	steps    int
+	deadline time.Time // for pattern matching
 }
 
 func matchesType(t string, v any) bool {
@@ -552,6 +572,9 @@ func (e *evaluation) check(s *Object, v any, path string, errs *[]string, depth 
 		}
 		if p, ok := s.Get("pattern"); ok {
 			source := p.(string)
+			if !time.Now().Before(e.deadline) {
+				return errOutOfTime
+			}
 			matched, err := e.c.patterns[s].match(v)
 			switch {
 			case err != nil:

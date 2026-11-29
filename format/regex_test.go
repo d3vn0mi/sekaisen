@@ -4,7 +4,7 @@ import "testing"
 
 // patternCorpus holds patterns and inputs with what Node 25 says for
 // new RegExp(pattern).test(input): "true", "false", or "error" when the
-// constructor refuses the pattern. A row that differs from Node says why.
+// constructor refuses the pattern. Go agrees on every row.
 var patternCorpus = []struct{ pattern, input, want string }{
 	{"^.$", "😀", "false"},
 	{"^..$", "😀", "true"},
@@ -143,8 +143,7 @@ var patternCorpus = []struct{ pattern, input, want string }{
 	{"(*)", "a", "error"},
 	{"{1}", "a", "error"},
 	{"a{1}{2}", "a", "error"},
-	// Differs from JavaScript, which says true: regexp2 refuses $ in a group name.
-	{"(?<$a>x)\\k<$a>", "xx", "error"},
+	{"(?<$a>x)\\k<$a>", "xx", "true"},
 	{"(?<_a1>x)", "x", "true"},
 	{"(?<1a>x)", "x", "error"},
 	{"(?<é>x)\\k<é>", "xx", "true"},
@@ -186,6 +185,36 @@ var patternCorpus = []struct{ pattern, input, want string }{
 	{"^\\c$", "\\c", "true"},
 	{"^[\\c]$", "c", "true"},
 	{"^[\\c]$", "\\", "true"},
+	{"^(?<n>a)(b)\\1$", "aba", "true"},
+	{"^(?<n>a)(b)\\1$", "abb", "false"},
+	{"^(a)(?<n>b)\\2$", "abb", "true"},
+	{"^(a)(?<n>b)\\2$", "aba", "false"},
+	{"^(?<x>a)(b)\\k<x>\\2$", "abab", "true"},
+	{"^(?<x>a)(b)\\k<x>\\2$", "abba", "false"},
+	{"^(?:(?<a>x)|(?<a>y))\\k<a>$", "yy", "true"},
+	{"^(?:(?<a>x)|(?<a>y))\\k<a>$", "xx", "true"},
+	{"^(?:(?<a>x)|(?<a>y))\\k<a>$", "xy", "false"},
+	{"^(?<n>a)(b)\\2$", "abb", "true"},
+	{"^(a)(?<n>b)\\1$", "aba", "true"},
+	{"^\\k<n>(?<n>a)$", "a", "true"},
+	{"^(?<n>a)\\1$", "aa", "true"},
+	{"^(?<n>a)(?<m>b)\\2\\1$", "abba", "true"},
+	{"^(?<1a>x)$", "x", "error"},
+	{"^(?<>x)$", "x", "error"},
+	{"^(?<a-b>x)$", "x", "error"},
+	{"^(?<é>x)\\k<é>$", "xx", "true"},
+	{"^(?<a1_$>x)\\k<a1_$>$", "xx", "true"},
+	{"^(?<a>x)\\k<b>$", "xx", "error"},
+	{"^(?<a>x)\\k$", "xk", "error"},
+	{"^(?<a>x)\\k<a$", "x", "error"},
+	{"^(?<a>x)(?<b>y)\\k<b>\\k<a>$", "xyyx", "true"},
+	{"^(?<a>x)(y)(z)\\3\\k<a>$", "xyzzx", "true"},
+	{"^((?<a>x)|(?<a>y))\\k<a>\\1$", "xxx", "true"},
+	{"^(?<a>x)\\10$", "x\u0008", "true"},
+	{"^(?<a>x)\\k<a>0$", "xx0", "true"},
+	{"^(?<a>x)(?<b>y)\\2$", "xyy", "true"},
+	{"^(?<a>x)(?<b>y)\\1$", "xyx", "true"},
+	{"^(?<n>a)(b)\\1$", "aba", "true"},
 }
 
 func TestPatternMatchesJavaScript(t *testing.T) {
