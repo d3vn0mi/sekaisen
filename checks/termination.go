@@ -27,7 +27,7 @@ func boundsOf(e Edge) []guard.Bound {
 func answered(d *format.Definition, e Edge) bool {
 	st, _ := d.Stages.Get(e.From)
 	g, ok := st.(*format.GateStage)
-	if !ok || g.Who != "operator" || g.Poll != nil || e.Synthetic {
+	if !ok || g.Who != format.WhoOperator || g.Poll != nil || e.Synthetic {
 		return false
 	}
 	_, ok = g.Outcomes.Get(e.Outcome)

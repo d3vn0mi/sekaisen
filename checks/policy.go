@@ -34,7 +34,7 @@ func policyFindings(l *format.Loaded) []diag.Finding {
 	guarded := func(id string) bool {
 		st, _ := d.Stages.Get(id)
 		g, ok := st.(*format.GateStage)
-		return ok && g.Who == "operator"
+		return ok && g.Who == format.WhoOperator
 	}
 	// Walk breadth first from the start and the cancel target, remembering
 	// the way in. An operator gate lets only its timeout edge through:

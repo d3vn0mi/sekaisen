@@ -49,7 +49,7 @@ func agent(brief string, kv ...any) *format.AgentStage {
 	}
 }
 
-func end(status string) *format.EndStage { return &format.EndStage{Status: status} }
+func end(status string) *format.EndStage { return &format.EndStage{Status: format.EndStatus(status)} }
 
 func gate(prompt *string, kv ...any) *format.GateStage {
 	return &format.GateStage{Who: "operator", Prompt: prompt, Timeout: 2 * time.Minute,

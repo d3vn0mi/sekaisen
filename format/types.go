@@ -119,7 +119,7 @@ type Stage interface {
 // AgentStage hands work to an agent.
 type AgentStage struct {
 	Agent   string
-	Session string // "run" or "project"; "run" when not written
+	Session Session // SessionRun when not written
 	Brief   string
 	// Deadline is the wall-clock budget for one attempt; nil means none.
 	Deadline *time.Duration
@@ -145,7 +145,7 @@ type Requires struct {
 
 // GateStage waits for an operator's decision or a polled fact.
 type GateStage struct {
-	Who    string // "operator", or empty for a poll gate
+	Who    Who // WhoOperator, or empty for a poll gate
 	Poll   *Poll
 	Prompt *string
 	// Timeout is counted from when the gate is entered.
@@ -191,8 +191,33 @@ type WaitStage struct {
 
 // EndStage ends the run.
 type EndStage struct {
-	Status string // "completed", "failed" or "canceled"
+	Status EndStatus
 }
+
+// Session says which session an agent stage's turns run in.
+type Session string
+
+// The sessions.
+const (
+	SessionRun     Session = "run"     // one session per run
+	SessionProject Session = "project" // one session per project, shared by its runs
+)
+
+// Who names who decides an operator gate.
+type Who string
+
+// WhoOperator is the only decider the format has.
+const WhoOperator Who = "operator"
+
+// EndStatus is the status an end stage ends the run with.
+type EndStatus string
+
+// The end statuses.
+const (
+	EndCompleted EndStatus = "completed"
+	EndFailed    EndStatus = "failed"
+	EndCanceled  EndStatus = "canceled"
+)
 
 // Type implements Stage.
 func (*AgentStage) Type() string { return "agent" }
@@ -358,7 +383,7 @@ func (s *AgentStage) appendJSON(b []byte) ([]byte, error) {
 	w := objectWriter{b: b}
 	w.string("type", s.Type())
 	w.string("agent", s.Agent)
-	w.string("session", s.Session)
+	w.string("session", string(s.Session))
 	w.string("brief", s.Brief)
 	w.key("turns")
 	t := objectWriter{b: w.b}
@@ -401,7 +426,7 @@ func (s *GateStage) appendJSON(b []byte) ([]byte, error) {
 	w.b, w.err = ot.end(w.err)
 	w.outcomes("outcomes", &s.Outcomes)
 	if s.Who != "" {
-		w.string("who", s.Who)
+		w.string("who", string(s.Who))
 	}
 	if s.Poll != nil {
 		w.key("poll")
@@ -457,7 +482,7 @@ func (s *WaitStage) appendJSON(b []byte) ([]byte, error) {
 func (s *EndStage) appendJSON(b []byte) ([]byte, error) {
 	w := objectWriter{b: b}
 	w.string("type", s.Type())
-	w.string("status", s.Status)
+	w.string("status", string(s.Status))
 	return w.end(nil)
 }
 
