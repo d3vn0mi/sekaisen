@@ -14,7 +14,7 @@ import (
 func TestFormat1MatchesTypeScriptCopy(t *testing.T) {
 	want, err := os.ReadFile("../src/format/schema.json")
 	if err != nil {
-		t.Skipf("TypeScript reference not present: %v", err)
+		t.Fatalf("reading the TypeScript copy: %v", err)
 	}
 	if !bytes.Equal(schema.Format1(), want) {
 		t.Fatal("schema/format-1.json differs from src/format/schema.json")
