@@ -16,10 +16,6 @@ import (
 	"github.com/d3vn0mi/sekaisen/host"
 )
 
-// builtChecks are the checks Run has so far; the golden comparison covers
-// their findings only.
-var builtChecks = map[string]bool{"schema": true, "references": true, "graph": true}
-
 func goldenSource(t *testing.T, source, name string) string {
 	t.Helper()
 	switch source {
@@ -61,8 +57,11 @@ func fullRegistry(t *testing.T, d *format.Definition) *host.Registry {
 
 // sameMessage compares a message with the recorded one; a load problem that
 // quotes the YAML parser or the regular expression engine is compared up to
-// that quote.
-func sameMessage(got, want string) bool {
+// that quote. Only schema findings carry such problems.
+func sameMessage(check, got, want string) bool {
+	if check != "schema" {
+		return got == want
+	}
 	const parser = "yaml: "
 	if strings.HasPrefix(want, parser) {
 		return strings.HasPrefix(got, parser)
@@ -74,20 +73,11 @@ func sameMessage(got, want string) bool {
 	return got == want
 }
 
-func built(fs []diag.Finding) []diag.Finding {
+// except is fs without the findings of one check.
+func except(fs []diag.Finding, check string) []diag.Finding {
 	out := []diag.Finding{}
 	for _, f := range fs {
-		if builtChecks[f.Check] {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
-func withoutSchema(fs []diag.Finding) []diag.Finding {
-	out := []diag.Finding{}
-	for _, f := range fs {
-		if f.Check != "schema" {
+		if f.Check != check {
 			out = append(out, f)
 		}
 	}
@@ -96,12 +86,11 @@ func withoutSchema(fs []diag.Finding) []diag.Finding {
 
 // TestFindingsGoldens runs the checks over every golden pipeline, with each
 // registry, capability and severity setting the goldens record, and
-// compares the findings of the checks built so far, finding by finding and
-// in order.
+// compares every finding, finding by finding and in order.
 func TestFindingsGoldens(t *testing.T) {
 	caps := &adapter.Capabilities{TurnCap: 30 * time.Minute, MaxConcurrent: 4, CanAbort: true}
 	small := &adapter.Capabilities{TurnCap: time.Minute, MaxConcurrent: 4, CanAbort: true}
-	compared, skipped := 0, 0
+	compared, skipped, excluded := 0, 0, 0
 	for _, source := range []string{"conformance", "fixtures", "negative"} {
 		dirs, err := os.ReadDir(filepath.Join("..", "testdata", "ts-golden", source))
 		if err != nil {
@@ -142,43 +131,57 @@ func TestFindingsGoldens(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					got, want := built(fs), built(want)
+					got := fs
 					if name == "duration-overflow" {
-						// The reference loads the duration as Infinity; Go
-						// reports it as a load problem (see
-						// TestDurationOverflowFindings). The other checks agree.
-						got, want = withoutSchema(got), withoutSchema(want)
+						// A deliberate difference: the reference loads the
+						// 400-digit turn cap as Infinity and reports "turn cap
+						// Infinitys" from the timing check; Go cannot hold the
+						// duration and reports the reference's unparseable-
+						// duration problem as a schema error instead. Only the
+						// rows both have are compared here;
+						// TestDurationOverflowFindings pins Go's whole list.
+						got, want = except(got, "schema"), except(want, "timing")
 					}
 					same := len(got) == len(want)
 					for i := 0; same && i < len(got); i++ {
 						g, w := got[i], want[i]
-						same = g.Check == w.Check && g.Severity == w.Severity && g.Stage == w.Stage && sameMessage(g.Message, w.Message)
+						same = g.Check == w.Check && g.Severity == w.Severity && g.Stage == w.Stage && sameMessage(w.Check, g.Message, w.Message)
 					}
 					if !same {
 						t.Errorf("%s:\ngot%s\nwant%s", file, show(got), show(want))
 					}
 				}
-				compared++
+				if name == "duration-overflow" {
+					excluded++
+				} else {
+					compared++
+				}
 			})
 		}
 	}
-	if !t.Failed() && compared+skipped != 33 {
-		t.Errorf("compared %d goldens and skipped %d, want 33", compared, skipped)
+	if !t.Failed() && (compared+skipped+excluded != 33 || excluded != 1) {
+		t.Errorf("compared %d goldens, skipped %d and compared %d in part, want 33 with 1 in part", compared, skipped, excluded)
 	}
 }
 
 // The duration-overflow golden: Go cannot hold the 400-digit turn cap, so
-// the definition gets the unparseable-duration problem as a schema error
-// and keeps its stages for the other checks.
+// the definition gets the reference's unparseable-duration problem as a
+// schema error, keeps its stages for the other checks, and has no turn cap
+// for the timing check to compare.
 func TestDurationOverflowFindings(t *testing.T) {
 	l, err := format.Load(filepath.Join("..", "testdata", "ts-golden-src", "duration-overflow", "pipeline.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs := only(run(t, l), "schema")
-	if len(fs) != 1 || fs[0].Severity != diag.Error || fs[0].Stage != "" || !strings.HasPrefix(fs[0].Message, `invalid duration: "99999`) {
-		t.Fatalf("got%s", show(fs))
+	caps := &adapter.Capabilities{TurnCap: 30 * time.Minute}
+	fs, err := Run(context.Background(), l, Options{Registry: fullRegistry(t, l.Def), Capabilities: caps})
+	if err != nil {
+		t.Fatal(err)
 	}
+	wantEqual(t, fs,
+		diag.Finding{Check: "schema", Severity: diag.Error, Message: `invalid duration: "` + strings.Repeat("9", 400) + `s"`},
+		diag.Finding{Check: "policy", Severity: diag.Info, Message: "providers: fleet"},
+	)
 	if l.Def.Stages.Len() == 0 {
 		t.Fatal("the stages are gone")
 	}
