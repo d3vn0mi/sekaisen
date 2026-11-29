@@ -28,3 +28,46 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run ci:local
+
+  go:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.26.x", "1.27.x"]
+    env:
+      # Each leg tests on its own Go release; go.mod's toolchain line must not swap it.
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+      - run: go test -race ./...
+      - name: generated code is up to date
+        run: go generate ./... && git diff --exit-code
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      # The fuzz targets land with their packages; each step runs once its target exists.
+      - name: fuzz the loader
+        run: |
+          if go test -list '^FuzzLoad$' ./format 2>/dev/null | grep -qx 'FuzzLoad'; then
+            go test ./format -run '^$' -fuzz '^FuzzLoad$' -fuzztime 30s
+          else
+            echo "FuzzLoad not present yet; skipping"
+          fi
+      - name: fuzz the guard parser
+        run: |
+          if go test -list '^FuzzParse$' ./guard 2>/dev/null | grep -qx 'FuzzParse'; then
+            go test ./guard -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
+          else
+            echo "FuzzParse not present yet; skipping"
+          fi
