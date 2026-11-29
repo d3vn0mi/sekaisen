@@ -30,6 +30,7 @@ func FolderReader(dir string) (read func(rel string) ([]byte, error), done func(
 
 // Rules the checks and the engine both apply (rules.ts).
 func FailedEnd(d *Definition) (string, bool)  // the first end stage with status failed
+type Placeholder struct{ Name string; Start, End int } // a {{ name }}: trimmed name, byte offsets of the braces
 func Placeholders(text string) []Placeholder  // every {{ name }}: trimmed name and byte offsets
 ```
 
