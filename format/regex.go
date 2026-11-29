@@ -173,9 +173,18 @@ func isASCIILetter(u uint16) bool {
 const syntaxCharacters = `^$\.*+?()[]{}|/`
 
 // escapesKept are the letters whose escape means the same in JavaScript and
-// regexp2. Every other escaped letter is an identity escape in JavaScript
-// (`\e` is `e`), which regexp2 would read as something else.
+// regexp2, or that the translator rewrites before it gets here (\B, \k).
+// Every other escaped letter is an identity escape in JavaScript (`\e` is
+// `e`), which regexp2 would read as something else.
 const escapesKept = "bBdDfnrsStvwWxuk"
+
+// wordBoundary and notWordBoundary are \b and \B as JavaScript reads them
+// without the u flag: a word character is [A-Za-z0-9_]. regexp2 counts every
+// Unicode letter and digit, even in ECMAScript mode.
+const (
+	wordBoundary    = `(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))`
+	notWordBoundary = `(?:(?<=[A-Za-z0-9_])(?=[A-Za-z0-9_])|(?<![A-Za-z0-9_])(?![A-Za-z0-9_]))`
+)
 
 // classEscapes match a set of characters.
 const classEscapes = "dDsSwW"
@@ -419,6 +428,14 @@ func (t *translator) escape(inClass bool) (classEscape bool, err error) {
 		return false, nil
 	case c == 'B' && inClass:
 		t.unit('B')
+		t.i += 2
+		return false, nil
+	case c == 'b' && !inClass:
+		t.out.WriteString(wordBoundary)
+		t.i += 2
+		return false, nil
+	case c == 'B':
+		t.out.WriteString(notWordBoundary)
 		t.i += 2
 		return false, nil
 	case c < 0x80 && (strings.ContainsRune(escapesKept, rune(c)) || (c >= '0' && c <= '9')):

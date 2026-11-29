@@ -215,6 +215,25 @@ var patternCorpus = []struct{ pattern, input, want string }{
 	{"^(?<a>x)(?<b>y)\\2$", "xyy", "true"},
 	{"^(?<a>x)(?<b>y)\\1$", "xyx", "true"},
 	{"^(?<n>a)(b)\\1$", "aba", "true"},
+	// Word boundaries count ASCII word characters only.
+	{"^[a-z]+\\b", "abcé", "true"},
+	{"\\bcaf", "écaf", "true"},
+	{"\\Bé", "é", "true"},
+	{"\\b", "é", "false"},
+	{"\\B", "", "true"},
+	{"\\b", "", "false"},
+	{"(?<=\\b)a", "a", "true"},
+	{"(?<=a\\b)", "aé", "true"},
+	{"(?<=a\\b)", "ab", "false"},
+	{"(?<=\\B)é", "é", "true"},
+	{"a\\b\\B", "a", "false"},
+	{"^\\b$", "", "false"},
+	{"ß\\b", "ßa", "true"},
+	{"\\bΩ", "Ω", "false"},
+	{"^[\\b]$", "\b", "true"},
+	{"(?<!\\b)x", "ax", "true"},
+	{"x\\B", "xé", "false"},
+	{"\\B{2}", "a", "error"},
 }
 
 func TestPatternMatchesJavaScript(t *testing.T) {
