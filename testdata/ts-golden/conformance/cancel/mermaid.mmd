@@ -1,0 +1,16 @@
+stateDiagram-v2
+  state "draft (agent: drafter)" as s_draft
+  state "publish (agent: publisher)" as s_publish
+  state "cleanup (action)" as s_cleanup
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  state "cancel" as cancel
+  [*] --> s_draft
+  s_draft --> s_publish : drafted
+  s_publish --> s_done : published
+  s_cleanup --> s_failed
+  cancel --> s_cleanup : on_cancel
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857

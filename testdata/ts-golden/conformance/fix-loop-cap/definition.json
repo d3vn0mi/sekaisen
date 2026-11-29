@@ -1,0 +1,82 @@
+{
+  "format": 1,
+  "id": "fix-loop-cap",
+  "version": 1,
+  "providers": "fleet",
+  "start": "draft",
+  "stages": {
+    "draft": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/draft.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "drafted": {
+          "next": "check"
+        }
+      }
+    },
+    "check": {
+      "type": "agent",
+      "agent": "checker",
+      "session": "run",
+      "brief": "briefs/check.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "pass": {
+          "next": "done"
+        },
+        "fail": {
+          "next": [
+            {
+              "if": "count(check.fail) < 2",
+              "to": "draft"
+            },
+            {
+              "to": "failed"
+            }
+          ],
+          "fields": {
+            "type": "object",
+            "properties": {
+              "findings": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "findings"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {},
+  "title": "A draft and check loop that stops at its cap"
+}

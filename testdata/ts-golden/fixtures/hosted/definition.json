@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "id": "hosted",
+  "version": 1,
+  "providers": "fleet",
+  "start": "c",
+  "stages": {
+    "c": {
+      "type": "check",
+      "check": "demo.ready",
+      "outcomes": {
+        "yes": "done",
+        "no": "done"
+      }
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {}
+}

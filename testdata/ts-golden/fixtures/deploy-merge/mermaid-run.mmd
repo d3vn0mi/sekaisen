@@ -1,0 +1,22 @@
+stateDiagram-v2
+  state "c (check)" as s_c
+  state "rel (agent: publisher)" as s_rel
+  state "x (agent: drafter)" as s_x
+  state "m (agent: checker)" as s_m
+  state "rel2 (agent: publisher)" as s_rel2
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_c
+  s_c --> s_rel : ✓ go
+  s_c --> s_x : alt
+  s_rel --> s_m : shipped
+  s_x --> s_m : ok
+  s_m --> s_done : ok
+  s_m --> s_rel2 : bad
+  s_rel2 --> s_done : shipped
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857
+  class s_rel taken
+  class s_c current

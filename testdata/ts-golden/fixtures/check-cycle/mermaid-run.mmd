@@ -1,0 +1,15 @@
+stateDiagram-v2
+  state "c1 (check)" as s_c1
+  state "c2 (check)" as s_c2
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_c1
+  s_c1 --> s_c2 : ✓ x
+  s_c2 --> s_c1 : back
+  s_c2 --> s_done : out
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857
+  class s_c2 taken
+  class s_c1 current

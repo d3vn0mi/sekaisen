@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "id": "poll-gate",
+  "version": 1,
+  "providers": "fleet",
+  "start": "open_request",
+  "stages": {
+    "open_request": {
+      "type": "action",
+      "action": "demo.open_request",
+      "next": "merged",
+      "retry": {
+        "max": 1,
+        "on": [
+          "turn_error",
+          "timeout"
+        ]
+      }
+    },
+    "merged": {
+      "type": "gate",
+      "timeout": 7200000,
+      "onTimeout": {
+        "next": "failed"
+      },
+      "outcomes": {
+        "merged": {
+          "next": "done"
+        }
+      },
+      "poll": {
+        "fact": "demo.merged",
+        "every": 600000
+      }
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {},
+  "title": "Open a request, then wait for it to be merged"
+}

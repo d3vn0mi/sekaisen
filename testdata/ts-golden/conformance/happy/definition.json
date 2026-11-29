@@ -1,0 +1,152 @@
+{
+  "format": 1,
+  "id": "happy",
+  "version": 1,
+  "providers": "fleet",
+  "start": "draft",
+  "stages": {
+    "draft": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/draft.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "drafted": {
+          "next": "ready",
+          "fields": {
+            "type": "object",
+            "properties": {
+              "summary": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "summary"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "blocked": {
+          "next": "failed",
+          "fields": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "deadline": 1800000
+    },
+    "ready": {
+      "type": "check",
+      "check": "demo.ready",
+      "outcomes": {
+        "ready": "review",
+        "not_ready": "failed"
+      }
+    },
+    "review": {
+      "type": "gate",
+      "timeout": 86400000,
+      "onTimeout": {
+        "remind": 86400000
+      },
+      "outcomes": {
+        "approve": {
+          "next": "publish"
+        },
+        "reject": {
+          "next": "failed"
+        }
+      },
+      "who": "operator",
+      "prompt": "Publish the draft about {{inputs.topic}}?"
+    },
+    "publish": {
+      "type": "agent",
+      "agent": "publisher",
+      "session": "run",
+      "brief": "briefs/publish.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "published": {
+          "next": [
+            {
+              "if": "inputs.topic == \"release\"",
+              "to": "notify"
+            },
+            {
+              "to": "done"
+            }
+          ],
+          "fields": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    "notify": {
+      "type": "action",
+      "action": "demo.notify",
+      "next": "done",
+      "retry": {
+        "max": 0,
+        "on": []
+      }
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {},
+  "title": "Draft, check, approve, publish and notify",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "topic": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "topic"
+    ]
+  }
+}

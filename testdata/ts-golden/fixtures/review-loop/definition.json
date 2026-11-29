@@ -1,0 +1,155 @@
+{
+  "format": 1,
+  "id": "review-loop",
+  "version": 1,
+  "providers": "fleet",
+  "start": "draft",
+  "stages": {
+    "draft": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/draft.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "no_result",
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "drafted": {
+          "next": "check",
+          "fields": {
+            "type": "object",
+            "properties": {
+              "pr_url": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "pr_url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "blocked": {
+          "next": "failed",
+          "fields": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "deadline": 1800000
+    },
+    "check": {
+      "type": "agent",
+      "agent": "checker",
+      "session": "run",
+      "brief": "briefs/check.md",
+      "turns": {
+        "max": 2,
+        "capMs": 600000
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "no_result",
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "pass": {
+          "next": "publish"
+        },
+        "fail": {
+          "next": [
+            {
+              "if": "count(check.fail) < 3",
+              "to": "draft"
+            },
+            {
+              "to": "failed"
+            }
+          ],
+          "fields": {
+            "type": "object",
+            "properties": {
+              "findings": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "findings"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "deadline": 900000
+    },
+    "publish": {
+      "type": "gate",
+      "timeout": 86400000,
+      "onTimeout": {
+        "remind": 86400000
+      },
+      "outcomes": {
+        "approve": {
+          "next": "done"
+        },
+        "reject": {
+          "next": "failed"
+        }
+      },
+      "who": "operator",
+      "prompt": "Publish the draft for {{inputs.topic}}?"
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {},
+  "title": "Draft, check and publish",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "topic": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "topic"
+    ]
+  },
+  "defaults": {
+    "deadline": 1800000,
+    "retry": {
+      "max": 1,
+      "on": [
+        "no_result",
+        "lost"
+      ]
+    }
+  }
+}

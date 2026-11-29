@@ -1,0 +1,128 @@
+{
+  "format": 1,
+  "id": "fix-loop",
+  "version": 1,
+  "providers": "fleet",
+  "start": "draft",
+  "stages": {
+    "draft": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/draft.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost",
+          "no_result"
+        ]
+      },
+      "outcomes": {
+        "drafted": {
+          "next": "check",
+          "fields": {
+            "type": "object",
+            "properties": {
+              "summary": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "blocked": {
+          "next": "failed"
+        }
+      },
+      "deadline": 1800000
+    },
+    "check": {
+      "type": "agent",
+      "agent": "checker",
+      "session": "run",
+      "brief": "briefs/check.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "pass": {
+          "next": "publish"
+        },
+        "fail": {
+          "next": [
+            {
+              "if": "count(check.fail) < 3",
+              "to": "draft"
+            },
+            {
+              "to": "review"
+            }
+          ]
+        }
+      },
+      "deadline": 1800000
+    },
+    "review": {
+      "type": "gate",
+      "timeout": 86400000,
+      "onTimeout": {
+        "next": "failed"
+      },
+      "outcomes": {
+        "approve": {
+          "next": "publish"
+        },
+        "reject": {
+          "next": "failed"
+        }
+      },
+      "who": "operator",
+      "prompt": "Checks keep failing for {{inputs.topic}}. Publish anyway?"
+    },
+    "publish": {
+      "type": "action",
+      "action": "demo.publish",
+      "next": "done",
+      "retry": {
+        "max": 1,
+        "on": [
+          "turn_error"
+        ]
+      }
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {},
+  "title": "Draft and check, with an operator review when checks keep failing",
+  "inputs": {
+    "type": "object",
+    "properties": {
+      "topic": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "topic"
+    ]
+  },
+  "defaults": {
+    "deadline": 1800000
+  }
+}

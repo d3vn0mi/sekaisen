@@ -1,0 +1,16 @@
+stateDiagram-v2
+  state "review (gate)" as s_review
+  state "confirm (gate)" as s_confirm
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_review
+  s_review --> s_confirm : ✓ approve
+  s_review --> s_failed : reject
+  s_confirm --> s_failed : object
+  s_confirm --> s_done : on_timeout
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857
+  class s_confirm taken
+  class s_review current

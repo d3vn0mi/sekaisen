@@ -1,0 +1,24 @@
+stateDiagram-v2
+  state "draft (agent: drafter)" as s_draft
+  state "ready (check)" as s_ready
+  state "review (gate)" as s_review
+  state "publish (agent: publisher)" as s_publish
+  state "notify (action)" as s_notify
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_draft
+  s_draft --> s_ready : ✓ drafted
+  s_draft --> s_failed : blocked
+  s_ready --> s_review : ready
+  s_ready --> s_failed : not_ready
+  s_review --> s_publish : approve
+  s_review --> s_failed : reject
+  s_publish --> s_notify : published [inputs.topic == #quot;release#quot;]
+  s_publish --> s_done : published
+  s_notify --> s_done
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857
+  class s_ready taken
+  class s_draft current

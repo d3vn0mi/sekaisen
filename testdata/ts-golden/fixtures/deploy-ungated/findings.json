@@ -1,0 +1,13 @@
+[
+  {
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  },
+  {
+    "check": "policy",
+    "severity": "error",
+    "stage": "release",
+    "message": "stage release deploys but can be reached without an operator gate: check → release"
+  }
+]

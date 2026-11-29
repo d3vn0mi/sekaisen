@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "id": "gate-timeout",
+  "version": 1,
+  "providers": "fleet",
+  "start": "review",
+  "stages": {
+    "review": {
+      "type": "gate",
+      "timeout": 7200000,
+      "onTimeout": {
+        "remind": 3600000
+      },
+      "outcomes": {
+        "approve": {
+          "next": "confirm"
+        },
+        "reject": {
+          "next": "failed"
+        }
+      },
+      "who": "operator",
+      "prompt": "Approve the draft?"
+    },
+    "confirm": {
+      "type": "gate",
+      "timeout": 3600000,
+      "onTimeout": {
+        "next": "done"
+      },
+      "outcomes": {
+        "object": {
+          "next": "failed"
+        }
+      },
+      "who": "operator",
+      "prompt": "Object to publishing? Without an answer within the hour, it goes ahead."
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {},
+  "title": "A gate that reminds, then one that times out"
+}

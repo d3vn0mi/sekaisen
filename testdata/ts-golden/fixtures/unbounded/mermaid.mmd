@@ -1,0 +1,13 @@
+stateDiagram-v2
+  state "a (agent: drafter)" as s_a
+  state "b (agent: checker)" as s_b
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_a
+  s_a --> s_b : ok
+  s_b --> s_a : bad
+  s_b --> s_done : good
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857

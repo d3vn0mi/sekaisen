@@ -1,0 +1,21 @@
+stateDiagram-v2
+  state "draft (agent: drafter)" as s_draft
+  state "check (agent: checker)" as s_check
+  state "review (gate)" as s_review
+  state "publish (action)" as s_publish
+  state "done (end)" as s_done
+  state "failed (end)" as s_failed
+  [*] --> s_draft
+  s_draft --> s_check : drafted
+  s_draft --> s_failed : blocked
+  s_check --> s_publish : pass
+  s_check --> s_draft : fail [count(check.fail) < 3]
+  s_check --> s_review : fail
+  s_review --> s_publish : approve
+  s_review --> s_failed : reject
+  s_review --> s_failed : on_timeout
+  s_publish --> s_done
+  s_done --> [*] : completed
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857

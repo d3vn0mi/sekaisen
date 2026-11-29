@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "id": "cancel-at-gate",
+  "version": 1,
+  "providers": "fleet",
+  "start": "draft",
+  "stages": {
+    "draft": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/draft.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "drafted": {
+          "next": "review"
+        }
+      }
+    },
+    "review": {
+      "type": "gate",
+      "timeout": 86400000,
+      "onTimeout": {
+        "remind": 86400000
+      },
+      "outcomes": {
+        "approve": {
+          "next": "done"
+        },
+        "reject": {
+          "next": "failed"
+        }
+      },
+      "who": "operator",
+      "prompt": "Publish the draft?"
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {},
+  "title": "A run canceled while an operator gate is open"
+}

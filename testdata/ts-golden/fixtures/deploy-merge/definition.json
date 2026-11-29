@@ -1,0 +1,119 @@
+{
+  "format": 1,
+  "id": "deploy-merge",
+  "version": 1,
+  "providers": "fleet",
+  "start": "c",
+  "stages": {
+    "c": {
+      "type": "check",
+      "check": "demo.ready",
+      "outcomes": {
+        "go": "rel",
+        "alt": "x"
+      }
+    },
+    "rel": {
+      "type": "agent",
+      "agent": "publisher",
+      "session": "run",
+      "brief": "briefs/step.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "shipped": {
+          "next": "m"
+        }
+      },
+      "deadline": 1800000,
+      "deploys": true
+    },
+    "x": {
+      "type": "agent",
+      "agent": "drafter",
+      "session": "run",
+      "brief": "briefs/step.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "ok": {
+          "next": "m"
+        }
+      },
+      "deadline": 1800000
+    },
+    "m": {
+      "type": "agent",
+      "agent": "checker",
+      "session": "run",
+      "brief": "briefs/step.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "ok": {
+          "next": "done"
+        },
+        "bad": {
+          "next": "rel2"
+        }
+      },
+      "deadline": 1800000
+    },
+    "rel2": {
+      "type": "agent",
+      "agent": "publisher",
+      "session": "run",
+      "brief": "briefs/step.md",
+      "turns": {
+        "max": 1
+      },
+      "retry": {
+        "max": 1,
+        "on": [
+          "lost"
+        ]
+      },
+      "outcomes": {
+        "shipped": {
+          "next": "done"
+        }
+      },
+      "deadline": 1800000,
+      "deploys": true
+    },
+    "done": {
+      "type": "end",
+      "status": "completed"
+    },
+    "failed": {
+      "type": "end",
+      "status": "failed"
+    }
+  },
+  "extensions": {},
+  "title": "Two ways into one stage, one of them through a deploy",
+  "defaults": {
+    "deadline": 1800000
+  }
+}
