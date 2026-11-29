@@ -1,0 +1,185 @@
+package checks
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/d3vn0mi/sekaisen/adapter"
+	"github.com/d3vn0mi/sekaisen/diag"
+	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/host"
+)
+
+// builtChecks are the checks Run has so far; the golden comparison covers
+// their findings only.
+var builtChecks = map[string]bool{"schema": true, "references": true, "graph": true}
+
+func goldenSource(t *testing.T, source, name string) string {
+	t.Helper()
+	switch source {
+	case "conformance":
+		return filepath.Join("..", "conformance", "cases", name, "pipeline.yaml")
+	case "fixtures":
+		return filepath.Join("..", "test", "fixtures", "defs", name, "pipeline.yaml")
+	case "negative":
+		return filepath.Join("..", "testdata", "ts-golden-src", name, "pipeline.yaml")
+	}
+	t.Fatalf("unknown golden source %q", source)
+	return ""
+}
+
+// fullRegistry knows every check, action and poll fact the definition names.
+func fullRegistry(t *testing.T, d *format.Definition) *host.Registry {
+	t.Helper()
+	reg := host.NewRegistry()
+	for _, stage := range d.Stages.All() {
+		var err error
+		switch s := stage.(type) {
+		case *format.CheckStage:
+			err = reg.RegisterCheck(s.Check, func(context.Context, host.StageCtx) (string, error) { return "", nil })
+		case *format.ActionStage:
+			err = reg.RegisterAction(s.Action, func(context.Context, host.StageCtx, string) error { return nil })
+		case *format.GateStage:
+			if s.Poll != nil {
+				err = reg.RegisterFact(s.Poll.Fact, func(context.Context, host.StageCtx) (bool, error) { return false, nil })
+			}
+		}
+		// Two stages may name the same function; the reference registry
+		// simply sets it again.
+		if err != nil && !errors.Is(err, host.ErrDuplicate) {
+			t.Fatal(err)
+		}
+	}
+	return reg
+}
+
+// sameMessage compares a message with the recorded one; a load problem that
+// quotes the YAML parser or the regular expression engine is compared up to
+// that quote.
+func sameMessage(got, want string) bool {
+	const parser = "yaml: "
+	if strings.HasPrefix(want, parser) {
+		return strings.HasPrefix(got, parser)
+	}
+	const engine = "invalid pattern: "
+	if i := strings.Index(want, engine); i >= 0 {
+		return strings.HasPrefix(got, want[:i+len(engine)])
+	}
+	return got == want
+}
+
+func built(fs []diag.Finding) []diag.Finding {
+	out := []diag.Finding{}
+	for _, f := range fs {
+		if builtChecks[f.Check] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func withoutSchema(fs []diag.Finding) []diag.Finding {
+	out := []diag.Finding{}
+	for _, f := range fs {
+		if f.Check != "schema" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// TestFindingsGoldens runs the checks over every golden pipeline, with each
+// registry, capability and severity setting the goldens record, and
+// compares the findings of the checks built so far, finding by finding and
+// in order.
+func TestFindingsGoldens(t *testing.T) {
+	caps := &adapter.Capabilities{TurnCap: 30 * time.Minute, MaxConcurrent: 4, CanAbort: true}
+	small := &adapter.Capabilities{TurnCap: time.Minute, MaxConcurrent: 4, CanAbort: true}
+	compared, skipped := 0, 0
+	for _, source := range []string{"conformance", "fixtures", "negative"} {
+		dirs, err := os.ReadDir(filepath.Join("..", "testdata", "ts-golden", source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range dirs {
+			name := d.Name()
+			t.Run(source+"/"+name, func(t *testing.T) {
+				file := goldenSource(t, source, name)
+				if name == "briefs-escape" {
+					// The golden needs the symbolic link stored in git.
+					if err := os.Symlink("target", filepath.Join(t.TempDir(), "link")); err != nil {
+						skipped++
+						t.Skipf("the platform cannot make symbolic links: %v", err)
+					}
+				}
+				l, err := format.Load(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				variants := map[string]Options{
+					"findings.json":                   {Registry: fullRegistry(t, l.Def), Capabilities: caps},
+					"findings-nocaps.json":            {Registry: fullRegistry(t, l.Def)},
+					"findings-smallcap.json":          {Registry: fullRegistry(t, l.Def), Capabilities: small},
+					"findings-unregistered.json":      {Registry: host.NewRegistry(), Capabilities: caps},
+					"findings-unregistered-warn.json": {Registry: host.NewRegistry(), Capabilities: caps, UnregisteredAs: diag.Warning},
+				}
+				for _, file := range []string{"findings.json", "findings-nocaps.json", "findings-smallcap.json", "findings-unregistered.json", "findings-unregistered-warn.json"} {
+					raw, err := os.ReadFile(filepath.Join("..", "testdata", "ts-golden", source, name, file)) //nolint:gosec // a golden folder of this repository
+					if err != nil {
+						t.Fatal(err)
+					}
+					var want []diag.Finding
+					if err := json.Unmarshal(raw, &want); err != nil {
+						t.Fatal(err)
+					}
+					fs, err := Run(context.Background(), l, variants[file])
+					if err != nil {
+						t.Fatal(err)
+					}
+					got, want := built(fs), built(want)
+					if name == "duration-overflow" {
+						// The reference loads the duration as Infinity; Go
+						// reports it as a load problem (see
+						// TestDurationOverflowFindings). The other checks agree.
+						got, want = withoutSchema(got), withoutSchema(want)
+					}
+					same := len(got) == len(want)
+					for i := 0; same && i < len(got); i++ {
+						g, w := got[i], want[i]
+						same = g.Check == w.Check && g.Severity == w.Severity && g.Stage == w.Stage && sameMessage(g.Message, w.Message)
+					}
+					if !same {
+						t.Errorf("%s:\ngot%s\nwant%s", file, show(got), show(want))
+					}
+				}
+				compared++
+			})
+		}
+	}
+	if !t.Failed() && compared+skipped != 33 {
+		t.Errorf("compared %d goldens and skipped %d, want 33", compared, skipped)
+	}
+}
+
+// The duration-overflow golden: Go cannot hold the 400-digit turn cap, so
+// the definition gets the unparseable-duration problem as a schema error
+// and keeps its stages for the other checks.
+func TestDurationOverflowFindings(t *testing.T) {
+	l, err := format.Load(filepath.Join("..", "testdata", "ts-golden-src", "duration-overflow", "pipeline.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := only(run(t, l), "schema")
+	if len(fs) != 1 || fs[0].Severity != diag.Error || fs[0].Stage != "" || !strings.HasPrefix(fs[0].Message, `invalid duration: "99999`) {
+		t.Fatalf("got%s", show(fs))
+	}
+	if l.Def.Stages.Len() == 0 {
+		t.Fatal("the stages are gone")
+	}
+}
