@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 
 	"github.com/dlclark/regexp2"
@@ -196,9 +197,10 @@ type translator struct {
 	// afterAssertion is set right after ^, $, \b, \B and a lookbehind,
 	// which JavaScript does not let a quantifier follow.
 	afterAssertion bool
-	// namedGroups is set when the pattern has a named group anywhere, which
-	// makes JavaScript read \k strictly.
-	namedGroups bool
+	// groups holds, for each capture group name, the numbers JavaScript
+	// gives the groups of that name. A pattern with a named group anywhere
+	// reads \k strictly.
+	groups map[string][]int
 }
 
 type groupFrame struct {
@@ -207,9 +209,14 @@ type groupFrame struct {
 	earlier    map[string]bool // names in the group's earlier alternatives
 }
 
-// hasNamedGroup reports whether the pattern opens a named group, `(?<name>`,
-// outside escapes and character classes.
-func hasNamedGroup(u []uint16) bool {
+// groupNumbers numbers the capture groups as JavaScript does, left to right
+// whether they are named or not, and returns the numbers of each name; a
+// name used in two alternatives has two. regexp2 numbers named groups after
+// the others, so the translator writes every group unnamed and every named
+// reference by number.
+func groupNumbers(u []uint16) map[string][]int {
+	names := map[string][]int{}
+	n := 0
 	for i := 0; i < len(u); i++ {
 		switch u[i] {
 		case '\\':
@@ -221,12 +228,40 @@ func hasNamedGroup(u []uint16) bool {
 				}
 			}
 		case '(':
-			if i+3 < len(u) && u[i+1] == '?' && u[i+2] == '<' && u[i+3] != '=' && u[i+3] != '!' {
-				return true
+			if i+1 < len(u) && u[i+1] == '?' {
+				if i+3 < len(u) && u[i+2] == '<' && u[i+3] != '=' && u[i+3] != '!' {
+					n++
+					end := i + 3
+					for end < len(u) && u[end] != '>' {
+						end++
+					}
+					name := string(utf16.Decode(u[i+3 : end]))
+					names[name] = append(names[name], n)
+				}
+				continue
 			}
+			n++
 		}
 	}
-	return false
+	return names
+}
+
+// validGroupName reports whether name is a JavaScript IdentifierName, as a
+// group name must be. Unicode escapes in a name are not read.
+func validGroupName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, r := range name {
+		start := r == '$' || r == '_' || unicode.IsLetter(r) || unicode.In(r, unicode.Nl, unicode.Other_ID_Start)
+		if i == 0 && !start {
+			return false
+		}
+		if !start && !unicode.In(r, unicode.Mn, unicode.Mc, unicode.Nd, unicode.Pc, unicode.Other_ID_Continue) && r != 0x200C && r != 0x200D {
+			return false
+		}
+	}
+	return true
 }
 
 func translatePattern(source string) (string, error) {
@@ -234,7 +269,7 @@ func translatePattern(source string) (string, error) {
 		u:      utf16.Encode([]rune(source)),
 		frames: []groupFrame{{current: map[string]bool{}, earlier: map[string]bool{}}},
 	}
-	t.namedGroups = hasNamedGroup(t.u)
+	t.groups = groupNumbers(t.u)
 	for t.i < len(t.u) {
 		if err := t.step(); err != nil {
 			return "", err
@@ -358,17 +393,29 @@ func (t *translator) escape(inClass bool) (classEscape bool, err error) {
 		return false, nil
 	case c == 'k':
 		t.i += 2
-		if inClass {
-			if t.namedGroups {
+		if inClass || len(t.groups) == 0 {
+			if inClass && len(t.groups) > 0 {
 				return false, errors.New("invalid escape")
 			}
+			// Without named groups, \k is k.
 			t.unit('k')
 			return false, nil
 		}
-		t.out.WriteString(`\k`)
-		if next, ok := t.peek(0); ok && next == '<' {
-			t.name()
+		if next, ok := t.peek(0); !ok || next != '<' {
+			return false, errors.New("invalid named reference")
 		}
+		name, ok := t.readName()
+		numbers := t.groups[name]
+		if !ok || len(numbers) == 0 {
+			return false, errors.New("invalid named capture referenced")
+		}
+		// A group that did not take part matches the empty text, so the
+		// groups of one name can all be referenced in a row.
+		t.out.WriteString("(?:")
+		for _, n := range numbers {
+			fmt.Fprintf(&t.out, `\%d`, n)
+		}
+		t.out.WriteByte(')')
 		return false, nil
 	case c == 'B' && inClass:
 		t.unit('B')
@@ -392,19 +439,20 @@ func (t *translator) escape(inClass bool) (classEscape bool, err error) {
 	}
 }
 
-// name copies a group name, from the `<` at t.i through the `>`, as text,
-// and returns it. regexp2 checks the name itself.
-func (t *translator) name() string {
-	start := t.i
-	for t.i < len(t.u) && t.u[t.i] != '>' {
-		t.i++
+// readName reads a group name, from the `<` at t.i through the `>`, and
+// reports whether the `>` was there.
+func (t *translator) readName() (string, bool) {
+	start := t.i + 1
+	end := start
+	for end < len(t.u) && t.u[end] != '>' {
+		end++
 	}
-	if t.i < len(t.u) {
-		t.i++
+	if end == len(t.u) {
+		t.i = end
+		return "", false
 	}
-	text := string(utf16.Decode(t.u[start:t.i]))
-	t.out.WriteString(text)
-	return strings.TrimSuffix(strings.TrimPrefix(text, "<"), ">")
+	t.i = end + 1
+	return string(utf16.Decode(t.u[start:end])), true
 }
 
 // open writes the group that opens at t.i.
@@ -432,9 +480,12 @@ func (t *translator) open() error {
 			frame.lookbehind = true
 			break
 		}
-		t.out.WriteString("(?")
 		t.i += 2
-		name := t.name()
+		name, ok := t.readName()
+		if !ok || !validGroupName(name) {
+			return errors.New("invalid capture group name")
+		}
+		t.out.WriteByte('(')
 		for _, f := range t.frames {
 			if f.current[name] {
 				return errors.New("duplicate capture group name")
