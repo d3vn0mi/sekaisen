@@ -2,6 +2,7 @@ package format
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -274,7 +275,14 @@ func (c *converter) mapping(n *yaml.Node) (any, error) {
 		return nil, errors.New("a mapping has a key without a value")
 	}
 	out := NewObject()
-	var seen []any
+	// Keys are unique by value: 1 and 1.0 collide (both are float64), as
+	// do 0 and -0, while NaN never does; 1 and "1" do not (the second then
+	// replaces the first, as in a JavaScript object). keyString lets only
+	// scalars through, so every key can go in the map.
+	seen := make(map[any]struct{}, len(n.Content)/2)
+	// Array-index keys are ordered once at the end; Set would insert each
+	// in place.
+	var indices []string
 	for i := 0; i < len(n.Content); i += 2 {
 		k, err := c.value(n.Content[i])
 		if err != nil {
@@ -284,20 +292,30 @@ func (c *converter) mapping(n *yaml.Node) (any, error) {
 		if !ok {
 			return nil, errors.New("a mapping key must be a scalar")
 		}
-		// Keys are unique by value: 1 and 1.0 collide, 1 and "1" do not
-		// (the second then replaces the first, as in a JavaScript object).
-		for _, s := range seen {
-			if s == k {
-				return nil, errors.New("map keys must be unique")
-			}
+		if _, dup := seen[k]; dup {
+			return nil, errors.New("map keys must be unique")
 		}
-		seen = append(seen, k)
+		seen[k] = struct{}{}
 		v, err := c.value(n.Content[i+1])
 		if err != nil {
 			return nil, err
 		}
-		out.Set(key, v)
+		if _, exists := out.vals[key]; !exists {
+			if _, isIndex := arrayIndex(key); isIndex {
+				indices = append(indices, key)
+			} else {
+				out.keys = append(out.keys, key)
+			}
+		}
+		out.vals[key] = v
 	}
+	slices.SortFunc(indices, func(a, b string) int {
+		m, _ := arrayIndex(a)
+		n, _ := arrayIndex(b)
+		return cmp.Compare(m, n)
+	})
+	out.keys = append(indices, out.keys...)
+	out.nIndex = len(indices)
 	return out, nil
 }
 

@@ -2,8 +2,11 @@ package format
 
 import (
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Each case was checked against the reference parser: the decoded value
@@ -146,5 +149,69 @@ func TestMap(t *testing.T) {
 			t.Errorf("first key %s", k)
 		}
 		break
+	}
+}
+
+// A large mapping decodes in linear time, give or take one sort: keys are
+// checked for duplicates through a map, and array-index keys are ordered
+// once at the end instead of inserted in place one by one. The time is
+// measured against a sequence of the same size, so the bound holds under
+// the race detector too.
+func TestDecodeYAMLLargeMapping(t *testing.T) {
+	const n = 10_000
+	var mapping, sequence strings.Builder
+	for i := n; i > 0; i-- {
+		fmt.Fprintf(&mapping, "%d: v\nk%d: v\n", i, i)
+		fmt.Fprintf(&sequence, "- %d v\n- k%d v\n", i, i)
+	}
+	timed := func(doc string) (any, time.Duration) {
+		start := time.Now()
+		v, err := decodeYAML([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v, time.Since(start)
+	}
+	_, baseline := timed(sequence.String())
+	v, d := timed(mapping.String())
+	if d > 4*baseline+200*time.Millisecond {
+		t.Errorf("decoding %d keys took %v, a sequence as long %v", 2*n, d, baseline)
+	}
+	keys := v.(*Object).Keys()
+	if len(keys) != 2*n || keys[0] != "1" || keys[n-1] != strconv.Itoa(n) || keys[n] != "k"+strconv.Itoa(n) || keys[2*n-1] != "k1" {
+		t.Errorf("%d keys, from %q", len(keys), keys[:3])
+	}
+}
+
+// Decoding a mapping orders its keys as Object.Set does, member by member.
+func TestDecodeYAMLMappingOrder(t *testing.T) {
+	members := []struct {
+		key string
+		set string // the key as Set sees it
+	}{
+		{"b", "b"}, {"10", "10"}, {"a", "a"}, {"2", "2"}, {"'02'", "02"}, {"-1", "-1"},
+		{"4294967295", "4294967295"}, {"0", "0"}, {"'2'", "2"}, {"~", ""}, {"''", ""},
+		{"1.0", "1"}, {"0x10", "16"}, {".nan", "NaN"}, {".nan", "NaN"}, {"true", "true"},
+	}
+	var doc strings.Builder
+	want := NewObject()
+	for i, m := range members {
+		fmt.Fprintf(&doc, "%s: %d\n", m.key, i)
+		want.Set(m.set, float64(i))
+	}
+	v, err := decodeYAML([]byte(doc.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := appendValue(nil, v)
+	wantJSON, _ := appendValue(nil, want)
+	if string(got) != string(wantJSON) {
+		t.Errorf("decoded %s\nwant    %s", got, wantJSON)
+	}
+	// 1 and 1.0 are one key; so are 0 and -0.
+	for _, dup := range []string{"1: a\n1.0: b\n", "0: a\n-0: b\n"} {
+		if _, err := decodeYAML([]byte(dup)); err == nil || err.Error() != "map keys must be unique" {
+			t.Errorf("%q: %v", dup, err)
+		}
 	}
 }
