@@ -1,6 +1,12 @@
 package format
 
-import "testing"
+import (
+	"fmt"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
 
 // patternCorpus holds patterns and inputs with what Node 25 says for
 // new RegExp(pattern).test(input): "true", "false", or "error" when the
@@ -270,5 +276,57 @@ func TestPatternMatchesJavaScript(t *testing.T) {
 			tr, _ := translatePattern(c.pattern)
 			t.Errorf("%q on %q: got %s, want %s (regexp2 source %q)", c.pattern, c.input, got, c.want, tr)
 		}
+	}
+}
+
+// allocated is the memory fn allocates.
+func allocated(fn func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	fn()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// Reading the group names is linear in the pattern: an unterminated name
+// ends where a name cannot go on, instead of at the end of the pattern.
+func TestPatternGroupScanIsLinear(t *testing.T) {
+	source := strings.Repeat("(?<", 10_000)
+	var err error
+	if n := allocated(func() { _, err = translatePattern(source) }); n > 4<<20 {
+		t.Errorf("translating %d units allocated %d bytes", len(source), n)
+	}
+	if err == nil {
+		t.Error("an unterminated group name was accepted")
+	}
+}
+
+// Groups nest at most 256 levels deep; the translator's work grows with
+// depth times group names.
+func TestPatternGroupDepth(t *testing.T) {
+	const depth = 256
+	nested := func(depth int) string {
+		return strings.Repeat("(?:", depth) + "a" + strings.Repeat(")", depth)
+	}
+	if _, err := compilePattern(nested(depth)); err != nil {
+		t.Errorf("%d levels: %.80v", depth, err)
+	}
+	_, err := compilePattern(nested(depth + 1))
+	if err == nil || !strings.HasPrefix(err.Error(), "groups nested too deeply (over 256 levels) in `") {
+		t.Errorf("%d levels: got %.80v", depth+1, err)
+	}
+	// The deepest nesting with many names inside it stays cheap.
+	var b strings.Builder
+	b.WriteString(strings.Repeat("(?:", depth-1))
+	for i := range 1000 {
+		fmt.Fprintf(&b, "(?<a%d>x)", i)
+	}
+	b.WriteString(strings.Repeat(")", depth-1))
+	start := time.Now()
+	if _, err := compilePattern(b.String()); err != nil {
+		t.Fatalf("%.80v", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("compiling took %v", d)
 	}
 }

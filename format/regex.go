@@ -218,14 +218,22 @@ type groupFrame struct {
 	earlier    map[string]bool // names in the group's earlier alternatives
 }
 
+// maxGroupDepth bounds how deeply a pattern nests groups. The translator
+// keeps the group names of every open group, so its work grows with depth
+// times names; real patterns nest a few levels.
+const maxGroupDepth = 256
+
 // groupNumbers numbers the capture groups as JavaScript does, left to right
 // whether they are named or not, and returns the numbers of each name; a
 // name used in two alternatives has two. regexp2 numbers named groups after
 // the others, so the translator writes every group unnamed and every named
-// reference by number.
-func groupNumbers(u []uint16) map[string][]int {
+// reference by number. The scan is linear in the pattern: a name ends at the
+// first unit that cannot be part of one, and a name without its `>` is not
+// recorded (the translator refuses that group).
+func groupNumbers(u []uint16) (map[string][]int, error) {
 	names := map[string][]int{}
 	n := 0
+	depth := 0
 	for i := 0; i < len(u); i++ {
 		switch u[i] {
 		case '\\':
@@ -236,23 +244,43 @@ func groupNumbers(u []uint16) map[string][]int {
 					i++
 				}
 			}
+		case ')':
+			if depth > 0 {
+				depth--
+			}
 		case '(':
+			if depth++; depth > maxGroupDepth {
+				return nil, fmt.Errorf("groups nested too deeply (over %d levels)", maxGroupDepth)
+			}
 			if i+1 < len(u) && u[i+1] == '?' {
 				if i+3 < len(u) && u[i+2] == '<' && u[i+3] != '=' && u[i+3] != '!' {
 					n++
-					end := i + 3
-					for end < len(u) && u[end] != '>' {
-						end++
+					end := nameEnd(u, i+3)
+					if end < len(u) && u[end] == '>' {
+						name := string(utf16.Decode(u[i+3 : end]))
+						names[name] = append(names[name], n)
 					}
-					name := string(utf16.Decode(u[i+3 : end]))
-					names[name] = append(names[name], n)
+					i = end - 1
 				}
 				continue
 			}
 			n++
 		}
 	}
-	return names
+	return names, nil
+}
+
+// nameEnd is the index of the first unit from i on that cannot be part of a
+// group name: an ASCII unit other than a letter, a digit, `$` or `_`. Units
+// outside ASCII may belong to a name; validGroupName judges them.
+func nameEnd(u []uint16, i int) int {
+	for ; i < len(u); i++ {
+		c := u[i]
+		if c < 0x80 && !isASCIILetter(c) && (c < '0' || c > '9') && c != '$' && c != '_' {
+			return i
+		}
+	}
+	return i
 }
 
 // validGroupName reports whether name is a JavaScript IdentifierName, as a
@@ -278,7 +306,11 @@ func translatePattern(source string) (string, error) {
 		u:      utf16.Encode([]rune(source)),
 		frames: []groupFrame{{current: map[string]bool{}, earlier: map[string]bool{}}},
 	}
-	t.groups = groupNumbers(t.u)
+	groups, err := groupNumbers(t.u)
+	if err != nil {
+		return "", err
+	}
+	t.groups = groups
 	for t.i < len(t.u) {
 		if err := t.step(); err != nil {
 			return "", err
