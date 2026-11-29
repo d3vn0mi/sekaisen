@@ -50,16 +50,29 @@ func Load(path string) (*Loaded, error) {
 	if err != nil {
 		return nil, err
 	}
-	f := &folder{dir: filepath.Dir(abs)}
-	defer f.close()
-	return LoadBytes(abs, data, f.read)
+	read, done := FolderReader(filepath.Dir(abs))
+	defer done()
+	return LoadBytes(abs, data, read)
+}
+
+// FolderReader returns the brief reader Load uses, for a caller of
+// LoadBytes whose pipeline's briefs sit in the folder dir: it follows every
+// link in a brief's path, returns ErrBriefOutside for a brief that then
+// lies outside dir's own resolved path, and reads through an os.Root at
+// that path, so a link swapped in after the test cannot lead the read out
+// either. Joining dir and the path and reading the result would follow
+// such a link out of the folder. Call done once the load is over.
+func FolderReader(dir string) (read func(rel string) ([]byte, error), done func()) {
+	f := &folder{dir: dir}
+	return f.read, f.close
 }
 
 // LoadBytes is Load for a file already read: data is the file at path, and
 // readBrief returns a brief's bytes given its path as the file writes it.
 // The loader calls readBrief only for a relative path that stays inside the
 // pipeline's folder as written; a reader that follows links must refuse one
-// that leads out with ErrBriefOutside. A nil readBrief reads no brief, so
+// that leads out with ErrBriefOutside. FolderReader is such a reader for a
+// folder on the file system. A nil readBrief reads no brief, so
 // every brief is a problem. The error is set only when path cannot be made
 // absolute.
 func LoadBytes(path string, data []byte, readBrief func(rel string) ([]byte, error)) (*Loaded, error) {

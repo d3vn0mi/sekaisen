@@ -673,3 +673,38 @@ func TestLoadHostilePattern(t *testing.T) {
 		}
 	}
 }
+
+// FolderReader gives LoadBytes the folder rules Load has: a link out of the
+// folder is refused, one that stays inside is followed.
+func TestFolderReader(t *testing.T) {
+	canSymlink(t)
+	file := workCopy(t)
+	work := filepath.Dir(file)
+	outside := t.TempDir()
+	write(t, filepath.Join(outside, "secret.md"), "not a brief\n")
+	draft := filepath.Join(work, "briefs", "draft.md")
+	if err := os.Remove(draft); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "secret.md"), draft); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file) //nolint:gosec // a file of the test's own folder
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, done := FolderReader(work)
+	defer done()
+	l, err := LoadBytes(file, data, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLoadProblems(t, l, "brief briefs/draft.md: resolves outside the pipeline's folder")
+	if got := briefKeys(l); !slices.Equal(got, []string{"briefs/check.md"}) {
+		t.Errorf("briefs %q", got)
+	}
+	write(t, filepath.Join(work, "..", "beside.md"), "not a brief\n")
+	if _, err := read("../beside.md"); !errors.Is(err, ErrBriefOutside) {
+		t.Errorf("a path out of the folder: %v", err)
+	}
+}
