@@ -169,13 +169,13 @@ func (n *normalizer) agent(where string, o *Object) Stage {
 	n.decode(o, where, &r, "outcomes")
 	s := &AgentStage{
 		Agent:   string(r.Agent),
-		Session: "run",
+		Session: SessionRun,
 		Brief:   r.Brief,
 		Turns:   Turns{Max: 1},
 		Retry:   n.retry(r.Retry, "agent"),
 	}
 	if r.Session != nil {
-		s.Session = string(*r.Session)
+		s.Session = Session(*r.Session)
 	}
 	if r.Turns != nil {
 		if r.Turns.Max != nil {
@@ -209,8 +209,8 @@ func (n *normalizer) gate(where string, o *Object) Stage {
 		}
 	}
 	s.Outcomes = n.outcomes(where, o.at("outcomes"))
-	if r.Who == "operator" {
-		s.Who = "operator"
+	if r.Who == string(WhoOperator) {
+		s.Who = WhoOperator
 	}
 	if r.Poll != nil {
 		s.Poll = &Poll{Fact: r.Poll.Fact, Every: n.duration(string(r.Poll.Every))}
@@ -256,7 +256,7 @@ func (n *normalizer) wait(where string, o *Object) Stage {
 func (n *normalizer) end(where string, o *Object) Stage {
 	var r raw.EndStage
 	n.decode(o, where, &r)
-	return &EndStage{Status: string(r.Status)}
+	return &EndStage{Status: EndStatus(r.Status)}
 }
 
 // retry is the stage's own retry, else the defaults' one, else the type's

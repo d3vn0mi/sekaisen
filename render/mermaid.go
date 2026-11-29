@@ -173,7 +173,7 @@ func Mermaid(d *format.Definition, o Options) string {
 	}
 	for id, stage := range d.Stages.All() {
 		if end, ok := stage.(*format.EndStage); ok {
-			link(sid(id), "[*]", end.Status, false)
+			link(sid(id), "[*]", string(end.Status), false)
 		}
 	}
 	lines = append(lines, links...)

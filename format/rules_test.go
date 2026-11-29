@@ -11,9 +11,9 @@ func TestFailedEndIsTheFirstFailedEnd(t *testing.T) {
 		t.Errorf("no stages: got %q, %v", id, ok)
 	}
 	d.Stages.Set("a", &AgentStage{})
-	d.Stages.Set("done", &EndStage{Status: "completed"})
-	d.Stages.Set("oops", &EndStage{Status: "failed"})
-	d.Stages.Set("worse", &EndStage{Status: "failed"})
+	d.Stages.Set("done", &EndStage{Status: EndCompleted})
+	d.Stages.Set("oops", &EndStage{Status: EndFailed})
+	d.Stages.Set("worse", &EndStage{Status: EndFailed})
 	if id, ok := FailedEnd(&d); !ok || id != "oops" {
 		t.Errorf("got %q, %v, want oops", id, ok)
 	}

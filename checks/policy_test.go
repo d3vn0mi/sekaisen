@@ -22,7 +22,7 @@ func deployer(next string) *format.AgentStage {
 
 // answerGate is a gate with one outcome, yes; who is "operator" or empty.
 func answerGate(who, next string) *format.GateStage {
-	return &format.GateStage{Who: who, Timeout: 2 * time.Minute, OnTimeout: format.OnTimeout{Remind: time.Minute},
+	return &format.GateStage{Who: format.Who(who), Timeout: 2 * time.Minute, OnTimeout: format.OnTimeout{Remind: time.Minute},
 		Outcomes: outs("yes", to(next))}
 }
 

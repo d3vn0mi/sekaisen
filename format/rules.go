@@ -14,7 +14,7 @@ import (
 // whether there is one.
 func FailedEnd(d *Definition) (string, bool) {
 	for id, stage := range d.Stages.All() {
-		if e, ok := stage.(*EndStage); ok && e.Status == "failed" {
+		if e, ok := stage.(*EndStage); ok && e.Status == EndFailed {
 			return id, true
 		}
 	}
