@@ -40,7 +40,7 @@ in CI.
 
 | Metric | Today | Direction |
 |--------|-------|-----------|
-| Package coverage | measured at the end of build step 1 | must not fall |
+| Package coverage | checks, diag, host, render, schema, internal/jstext 100%; format 96.7%; guard 94.8%; internal/covergate 91.4% | must not fall |
 | TypeScript reference (`npm run ci:local`) | passes at `ts-reference` | must keep passing until build step 7 removes it |
 
 ## Exceptions
