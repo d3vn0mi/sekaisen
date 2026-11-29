@@ -514,6 +514,22 @@ func TestValidateSchemaStepBudget(t *testing.T) {
 	wantProblems(t, got)
 }
 
+// anyOf stops at its first match, as the reference's Array.some does, so
+// the step budget counts only the branches it tried.
+func TestValidateAnyOfStopsAtFirstMatch(t *testing.T) {
+	value := make([]any, MaxValidationSteps-1)
+	for i := range value {
+		value[i] = 0.0
+	}
+	got, err := ValidateJSON(sch(t, `{anyOf: [{}, {items: {}}]}`), value, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantProblems(t, got)
+	_, err = ValidateJSON(sch(t, `{anyOf: [{items: {}}, {}]}`), value, "")
+	wantError(t, err, `^/99998: schema evaluation too large \(over 100000 steps\)$`)
+}
+
 // formatSchema is the format 1 schema as a decoded value.
 func formatSchema(t *testing.T) *Schema {
 	t.Helper()

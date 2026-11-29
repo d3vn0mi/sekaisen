@@ -252,6 +252,8 @@ var patternCorpus = []struct{ pattern, input, want string }{
 	{"(?<=?a)", "a", "error"},
 	{"(?<!?a)", "a", "error"},
 	{"(?!?a)", "b", "error"},
+	// A name from an earlier alternative of a closed group is still in use.
+	{"((?<a>x)|y)(?<a>z)", "xz", "error"},
 }
 
 func TestPatternMatchesJavaScript(t *testing.T) {
