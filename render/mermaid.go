@@ -8,6 +8,7 @@ import (
 
 	"github.com/d3vn0mi/sekaisen/checks"
 	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/internal/jstext"
 )
 
 // Options say what a run adds to the plain diagram.
@@ -22,23 +23,12 @@ type Options struct {
 
 const guardMax = 60
 
-// isJSSpace reports whether r is white space or a line terminator as
-// JavaScript's `\s`, `trim` and `trimEnd` count it. unicode.IsSpace differs
-// (it has U+0085 and lacks U+FEFF).
-func isJSSpace(r rune) bool {
-	switch r {
-	case '\t', '\n', '\v', '\f', '\r', ' ', 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF:
-		return true
-	}
-	return r >= 0x2000 && r <= 0x200A
-}
-
 // flatten turns every run of white space into one space.
 func flatten(s string) string {
 	var b strings.Builder
 	inSpace := false
 	for _, r := range s {
-		if isJSSpace(r) {
+		if jstext.IsSpace(r) {
 			if !inSpace {
 				b.WriteByte(' ')
 			}
@@ -61,7 +51,7 @@ func quote(s string) string {
 // JavaScript's slice does. A cut through a surrogate pair leaves a lone
 // surrogate, which becomes U+FFFD, as Node writes it to a file.
 func guardText(guard string) string {
-	flat := strings.TrimFunc(flatten(guard), isJSSpace)
+	flat := strings.TrimFunc(flatten(guard), jstext.IsSpace)
 	units := utf16.Encode([]rune(flat))
 	if len(units) <= guardMax {
 		return flat
@@ -152,7 +142,7 @@ func Mermaid(d *format.Definition, o Options) string {
 	link := func(from, to, label string, taken bool) {
 		text := label
 		if taken {
-			text = strings.TrimRightFunc("✓ "+label, isJSSpace)
+			text = strings.TrimRightFunc("✓ "+label, jstext.IsSpace)
 		}
 		l := "  " + from + " --> " + to
 		if text != "" {
