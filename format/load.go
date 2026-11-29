@@ -115,7 +115,7 @@ func LoadBytes(path string, data []byte, readBrief func(rel string) ([]byte, err
 		return l, nil
 	}
 
-	def, problems := normalize(doc, ext, CheckSchema)
+	def, problems := normalize(doc, ext, checkSchema)
 	l.Def = def
 	l.Problems = append(l.Problems, problems...)
 

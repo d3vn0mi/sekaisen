@@ -104,7 +104,7 @@ func TestNormalizeGoldens(t *testing.T) {
 				}
 				doc, ext := splitExtensions(parsed.(*Object))
 				var problems []string
-				got, problems = normalize(doc, ext, CheckSchema)
+				got, problems = normalize(doc, ext, checkSchema)
 				want := g.problems
 				if onlyBriefs {
 					want = nil
