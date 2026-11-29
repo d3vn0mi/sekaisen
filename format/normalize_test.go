@@ -67,19 +67,17 @@ func readGoldens(t *testing.T) []golden {
 
 func noCheck(*Schema) error { return nil }
 
-// TestNormalizeGoldens normalises every golden pipeline that loads without a
-// schema problem and compares its definition byte for byte. Brief problems do
-// not change the definition, so those goldens are compared too.
+// TestNormalizeGoldens normalises every golden pipeline that passes the
+// format schema and compares its definition byte for byte, with the real
+// schema check. Brief problems do not change the definition, so those
+// goldens are compared too; bad-schemas, whose problems all come from the
+// schema check, is compared problem for problem.
 func TestNormalizeGoldens(t *testing.T) {
 	compared, empty := 0, 0
 	for _, g := range readGoldens(t) {
-		switch g.name {
-		case "duration-overflow":
+		if g.name == "duration-overflow" {
 			// Records a reference bug that is not ported; TestDurationOverflow
 			// pins the Go behaviour.
-			continue
-		case "bad-schemas":
-			// Its definition depends on which schemas the schema check refuses.
 			continue
 		}
 		t.Run(g.source+"/"+g.name, func(t *testing.T) {
@@ -92,15 +90,19 @@ func TestNormalizeGoldens(t *testing.T) {
 			parsed, err := decodeYAML(g.pipeline)
 			var got *Definition
 			switch {
-			case onlyBriefs:
+			case onlyBriefs || g.name == "bad-schemas":
 				if err != nil {
 					t.Fatal(err)
 				}
 				doc, ext := splitExtensions(parsed.(*Object))
 				var problems []string
-				got, problems = normalize(doc, ext, noCheck)
-				if len(problems) != 0 {
-					t.Fatalf("problems: %q", problems)
+				got, problems = normalize(doc, ext, CheckSchema)
+				want := g.problems
+				if onlyBriefs {
+					want = nil
+				}
+				if !sameProblems(problems, want) {
+					t.Fatalf("problems:\n%s\nwant:\n%s", strings.Join(problems, "\n"), strings.Join(want, "\n"))
 				}
 				compared++
 			case strings.HasPrefix(g.problems[0], "yaml: ") || g.problems[0] == ": must be object":
@@ -123,9 +125,22 @@ func TestNormalizeGoldens(t *testing.T) {
 			}
 		})
 	}
-	if compared != 26 || empty != 5 {
-		t.Errorf("compared %d normalised and %d empty definitions, want 26 and 5", compared, empty)
+	if compared != 27 || empty != 5 {
+		t.Errorf("compared %d normalised and %d empty definitions, want 27 and 5", compared, empty)
 	}
+}
+
+// sameProblems compares problems with golden ones. The text after
+// "invalid pattern: " comes from the regular expression engine, so only what
+// comes before it is compared.
+func sameProblems(got, want []string) bool {
+	return slices.EqualFunc(got, want, func(g, w string) bool {
+		const engine = "invalid pattern: "
+		if i := strings.Index(w, engine); i >= 0 {
+			return strings.HasPrefix(g, w[:i+len(engine)])
+		}
+		return g == w
+	})
 }
 
 const reviewLoop = "../test/fixtures/defs/review-loop/pipeline.yaml"
