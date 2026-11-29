@@ -502,6 +502,12 @@ func (t *translator) open() error {
 		if !ok || !validGroupName(name) {
 			return errors.New("invalid capture group name")
 		}
+		// The group is written as a bare `(`, so a `?` after the name
+		// would turn it into a regexp2 construct such as (?i). JavaScript
+		// has nothing to repeat there.
+		if next, ok := t.peek(0); ok && (next == '?' || next == '*' || next == '+' || (next == '{' && bracedQuantifier(t.ascii(t.i)) > 0)) {
+			return errors.New("nothing to repeat")
+		}
 		t.out.WriteByte('(')
 		for _, f := range t.frames {
 			if f.current[name] {
