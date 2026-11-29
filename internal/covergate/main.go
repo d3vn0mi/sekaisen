@@ -1,8 +1,11 @@
 // Command covergate fails when too few of the Go lines a change adds or
 // edits are covered by tests. It reads a unified diff with no context
 // (git diff -U0) on standard input and a coverage profile (go test
-// -coverprofile), and counts only changed lines that hold a statement, in
-// files that are neither tests nor generated.
+// -coverprofile), and counts only changed lines that lie in a statement
+// block, in files that are neither tests nor generated. A profile gives
+// blocks of lines, not the statements on each line, so a blank line or a
+// line holding only a // comment is left out by reading the source; a line
+// inside a /* */ comment still counts.
 //
 //	git diff -U0 origin/main...HEAD -- '*.go' | go run ./internal/covergate -profile cover.out -min 80
 package main
@@ -39,12 +42,16 @@ func run(diff io.Reader, out io.Writer, profilePath string, minimum float64) err
 	if err != nil {
 		return err
 	}
-	for file := range changed {
-		if skip, err := excluded(file); err != nil {
+	for file, lines := range changed {
+		source, skip, err := readSource(file)
+		if err != nil {
 			return err
-		} else if skip {
-			delete(changed, file)
 		}
+		if skip {
+			delete(changed, file)
+			continue
+		}
+		changed[file] = slices.DeleteFunc(lines, func(n int) bool { return n > len(source) || isBlankOrComment(source[n-1]) })
 	}
 	f, err := os.Open(profilePath) //nolint:gosec // the profile the caller names
 	if err != nil {
@@ -95,6 +102,22 @@ func modulePath(goMod string) (string, error) {
 
 var hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
 
+// maxLine bounds the line numbers the gate reads, so a corrupt diff or
+// profile cannot ask it to walk billions of lines.
+const maxLine = 1 << 24
+
+// lineNumber reads a line number or count of at most maxLine.
+func lineNumber(s string) (int, error) {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, err
+	}
+	if n > maxLine {
+		return 0, fmt.Errorf("%d is over %d", n, maxLine)
+	}
+	return n, nil
+}
+
 // changedLines reads a unified diff and returns, for each Go file it
 // changes, the lines of the new version that the diff adds.
 func changedLines(diff io.Reader) (map[string][]int, error) {
@@ -107,18 +130,30 @@ func changedLines(diff io.Reader) (map[string][]int, error) {
 		switch {
 		case strings.HasPrefix(line, "+++ "):
 			file = ""
-			if name, ok := strings.CutPrefix(line, "+++ b/"); ok && strings.HasSuffix(name, ".go") {
-				file = name
+			name := strings.TrimPrefix(line, "+++ ")
+			if strings.HasPrefix(name, `"`) {
+				// git quotes a path with unusual characters.
+				unquoted, err := strconv.Unquote(name)
+				if err != nil {
+					return nil, fmt.Errorf("unreadable file name in %q: %w", line, err)
+				}
+				name = unquoted
+			}
+			if rest, ok := strings.CutPrefix(name, "b/"); ok && strings.HasSuffix(rest, ".go") {
+				file = rest
 			}
 		case file != "" && strings.HasPrefix(line, "@@"):
 			m := hunkHeader.FindStringSubmatch(line)
 			if m == nil {
 				return nil, fmt.Errorf("unreadable hunk header %q", line)
 			}
-			start, _ := strconv.Atoi(m[1])
+			start, err := lineNumber(m[1])
 			count := 1
-			if m[2] != "" {
-				count, _ = strconv.Atoi(m[2])
+			if err == nil && m[2] != "" {
+				count, err = lineNumber(m[2])
+			}
+			if err != nil {
+				return nil, fmt.Errorf("unreadable hunk header %q: %w", line, err)
 			}
 			for n := start; n < start+count; n++ {
 				changed[file] = append(changed[file], n)
@@ -130,28 +165,37 @@ func changedLines(diff io.Reader) (map[string][]int, error) {
 
 var generatedHeader = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
 
-// excluded reports whether file is a test or generated, or is gone.
-func excluded(file string) (bool, error) {
+// readSource returns the lines of file, and skip when the file is a test,
+// is generated or is gone.
+func readSource(file string) (lines []string, skip bool, err error) {
 	if strings.HasSuffix(file, "_test.go") {
-		return true, nil
+		return nil, true, nil
 	}
 	b, err := os.ReadFile(file) //nolint:gosec // a file of the repository the diff names
 	if errors.Is(err, os.ErrNotExist) {
-		return true, nil
+		return nil, true, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
+	lines = strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
 	// The marker counts only before the package clause.
-	for line := range strings.Lines(string(b)) {
+	for _, line := range lines {
 		if strings.HasPrefix(line, "package ") {
 			break
 		}
-		if generatedHeader.MatchString(strings.TrimRight(line, "\r\n")) {
-			return true, nil
+		if generatedHeader.MatchString(line) {
+			return nil, true, nil
 		}
 	}
-	return false, nil
+	return lines, false, nil
+}
+
+// isBlankOrComment reports whether a source line holds no code: it is
+// blank or only a // comment.
+func isBlankOrComment(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return trimmed == "" || strings.HasPrefix(trimmed, "//")
 }
 
 // block is one statement block of a coverage profile.
@@ -177,9 +221,19 @@ func profileBlocks(r io.Reader, module string) (map[string][]block, error) {
 			return nil, fmt.Errorf("unreadable profile line %q", line)
 		}
 		file := strings.TrimPrefix(m[1], module+"/")
-		start, _ := strconv.Atoi(m[2])
-		end, _ := strconv.Atoi(m[3])
-		count, _ := strconv.Atoi(m[4])
+		start, err := lineNumber(m[2])
+		var end, count int
+		if err == nil {
+			end, err = lineNumber(m[3])
+		}
+		if err == nil {
+			// A count is how often the block ran, not a line, so only
+			// its form is checked.
+			count, err = strconv.Atoi(m[4])
+		}
+		if err != nil {
+			return nil, fmt.Errorf("unreadable profile line %q: %w", line, err)
+		}
 		blocks[file] = append(blocks[file], block{start: start, end: end, count: count})
 	}
 	return blocks, sc.Err()
