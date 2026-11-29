@@ -3,7 +3,10 @@
 // it without creating a cycle.
 package diag
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"unicode/utf8"
+)
 
 // Severity ranks a finding.
 type Severity string
@@ -27,23 +30,57 @@ type Finding struct {
 }
 
 // MarshalJSON writes {"check","severity","stage"?,"message"} in that key
-// order and leaves stage out when it is empty.
+// order and leaves stage out when it is empty. Strings are written as
+// JSON.stringify writes them, so <, >, &, U+2028 and U+2029 are not
+// escaped. encoding/json escapes them again in what MarshalJSON returns
+// (an Encoder with SetEscapeHTML(false) still escapes U+2028 and U+2029),
+// so output that must match the reference byte for byte writes these bytes
+// itself.
 func (f Finding) MarshalJSON() ([]byte, error) {
-	type withStage struct {
-		Check    string   `json:"check"`
-		Severity Severity `json:"severity"`
-		Stage    string   `json:"stage"`
-		Message  string   `json:"message"`
+	b := []byte(`{"check":`)
+	b = appendString(b, f.Check)
+	b = append(b, `,"severity":`...)
+	b = appendString(b, string(f.Severity))
+	if f.Stage != "" {
+		b = append(b, `,"stage":`...)
+		b = appendString(b, f.Stage)
 	}
-	type withoutStage struct {
-		Check    string   `json:"check"`
-		Severity Severity `json:"severity"`
-		Message  string   `json:"message"`
+	b = append(b, `,"message":`...)
+	b = appendString(b, f.Message)
+	return append(b, '}'), nil
+}
+
+// appendString appends s as a JSON string the way JSON.stringify writes
+// it: only the quote, the backslash and control characters are escaped.
+// Bytes that are not UTF-8 become U+FFFD, as encoding/json makes them.
+func appendString(b []byte, s string) []byte {
+	const hex = "0123456789abcdef"
+	b = append(b, '"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b = append(b, '\\', '"')
+		case '\\':
+			b = append(b, '\\', '\\')
+		case '\b':
+			b = append(b, '\\', 'b')
+		case '\f':
+			b = append(b, '\\', 'f')
+		case '\n':
+			b = append(b, '\\', 'n')
+		case '\r':
+			b = append(b, '\\', 'r')
+		case '\t':
+			b = append(b, '\\', 't')
+		default:
+			if r < 0x20 {
+				b = append(b, '\\', 'u', '0', '0', hex[r>>4], hex[r&0xf])
+			} else {
+				b = utf8.AppendRune(b, r)
+			}
+		}
 	}
-	if f.Stage == "" {
-		return json.Marshal(withoutStage{f.Check, f.Severity, f.Message})
-	}
-	return json.Marshal(withStage(f))
+	return append(b, '"')
 }
 
 // UnmarshalJSON reads the form MarshalJSON writes; key order does not matter.
