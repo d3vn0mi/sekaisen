@@ -43,10 +43,10 @@ pipeline files, and hosts that drive agent harnesses through an adapter.
 | `render` | Mermaid diagrams of a definition | `format`, `checks` |
 | `store` | The store interface, row types, and the in-memory store | `format` |
 | `engine` | The interpreter: advance, turns, continuations, gates, endings, retries, cancel, restart reconciliation, the usage-limit pause | `format`, `guard`, `host`, `adapter`, `store` |
-| `simulate` | Simulation on a virtual clock, scripted outcomes, `--explore` | `engine`, `checks`, `store` |
+| `simulate` | Simulation on a virtual clock, scripted outcomes; `--explore` with the CLI (step 6) | `engine`, `checks`, `store` |
 | `conformance` | The runner for `conformance/cases` | `simulate` |
 | `store-pg` | The PostgreSQL store | `store` |
-| `scheduler` | Per-agent limits, the lane cap, priority and fairness, behind an interface the engine calls | `store`, `adapter` |
+| `scheduler` | Per-agent limits, the lane cap, priority and fairness, behind an interface the engine calls | `engine` (the interface's types), `store`, `adapter` |
 | `completion` | The MCP server for `stage_complete` and `stage_progress` | `engine` |
 | `openclaw` | The OpenClaw adapter | `adapter`, `completion` |
 | `cli` | `check`, `render`, `simulate`, `status`, `runs` | all of the above |
@@ -67,7 +67,7 @@ No package imports one that depends on it. Four TypeScript cycles are broken on 
 4. `scheduler`
 5. `completion`, `openclaw`. Whether OpenClaw can reach an out-of-process engine, or a thin
    JavaScript plugin must call the Go engine, is reported and decided before this step is built.
-6. `cli`
+6. `cli`, and `simulate --explore`
 7. `ts-removal`
 
 The usage-limit pause is part of `engine` (step 2), not `scheduler` (step 4): the conformance case
@@ -118,14 +118,14 @@ go.mod, go.sum            module github.com/d3vn0mi/sekaisen
 schema/                   format-1.json (the schema) and its embed package
 diag/  format/  guard/  adapter/  host/  checks/  render/
 format/internal/raw/     the generated raw document types; only the loader imports them
-store/                    the interface and row types; store/memstore (in memory)
+store/                    the interface and row types; store/memstore (in memory); store/storetest (the contract suite)
 store/pgstore/            PostgreSQL (step 3)
 engine/  scheduler/  simulate/  completion/
 adapter/openclaw/         (step 5)
 conformance/              cases/ (unchanged data) and the Go runner
 cli/                      the commands
 cmd/sekaisen/             the CLI binary; cmd/sekaisen-mcp/ the completion server
-internal/                 helpers no host should import
+internal/                 helpers no host should import; internal/fakeharness (the scripted harness)
 testdata/ts-golden/       expected output produced by the TypeScript reference
 specs/                    these specs
 ```
@@ -189,7 +189,8 @@ Comments and docs follow the repository's existing voice: plain sentences, no ma
 
 - Step 1: every golden in `testdata/ts-golden/` reproduces; the fuzz targets run clean for 30 s
   each; the schema files are identical; lint is clean.
-- Step 2: conformance **9/9** with `-race`.
+- Step 2: conformance **9/9** with `-race`; the store contract suite passes against the in-memory
+  store; each engine rule below has the named test of [`SPEC-engine.md`](SPEC-engine.md).
 - Step 3: the kill-and-restart test passes against a real Postgres; claims use
   `FOR UPDATE SKIP LOCKED`; every transition sends a `NOTIFY`.
 - Step 5: the out-of-process question is answered in writing before code.
@@ -238,4 +239,6 @@ Each needs its own design note and delta spec after parity:
    already show them to people. The exceptions are the two third-party message tails above, and
    new messages for limits the reference does not have (a pattern match past 100 ms, a validation
    past 1 s of matching, a pattern past its size bounds, an integer out of range), each listed in
-   the PR that adds it.
+   the PR that adds it. The same holds for what the engine and the simulator say to callers, agents
+   and hosts: completion refusals, the errors of starting, cancelling, resolving and reading a run,
+   the texts sent to a harness, the reasons in the log, script problems and simulation notes.
