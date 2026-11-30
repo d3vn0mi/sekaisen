@@ -13,8 +13,9 @@ import (
 // MaxJSONDepth bounds how deeply the arrays and objects of a JSON text
 // DecodeJSON reads may nest. JavaScript's JSON.parse has no such bound; it
 // keeps a deeper text from exhausting the stack of the code that walks the
-// value afterwards.
-const MaxJSONDepth = 10_000
+// value afterwards, whose overflow would end the process. It lies well past
+// the depth of any 64 KiB text, the most fields a completion may carry.
+const MaxJSONDepth = 100_000
 
 // DecodeJSON reads one JSON text as JavaScript's JSON.parse reads it, into
 // the decoded set: nil, bool, float64, string, []any and *Object. The bytes

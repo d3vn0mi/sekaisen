@@ -212,6 +212,8 @@ func TestDecodeJSONRefuses(t *testing.T) {
 	}
 }
 
+// A value nested MaxJSONDepth levels deep decodes, validates and encodes;
+// one level more is refused.
 func TestDecodeJSONDepth(t *testing.T) {
 	deep := strings.Repeat("[", MaxJSONDepth) + strings.Repeat("]", MaxJSONDepth)
 	v := decodeJSON(t, deep)
@@ -219,11 +221,17 @@ func TestDecodeJSONDepth(t *testing.T) {
 	if err != nil || string(out) != deep {
 		t.Errorf("EncodeJSON of %d levels: %v", MaxJSONDepth, err)
 	}
+	wantProblems(t, validate(t, `{type: array, items: {type: array}}`, v))
+	wantProblems(t, validate(t, `{type: object}`, v), ": must be object")
 	objects := strings.Repeat(`{"a":`, MaxJSONDepth) + "1" + strings.Repeat("}", MaxJSONDepth)
-	decodeJSON(t, objects)
-	for text, at := range map[string]string{"[" + deep + "]": "10000", `{"a":` + deep + "}": "10004"} {
-		_, err := DecodeJSON([]byte(text))
-		if err == nil || err.Error() != "invalid JSON at byte "+at+": nested deeper than 10000 levels" {
+	o := decodeJSON(t, objects)
+	wantProblems(t, validate(t, `{required: [b]}`, o), "/b: is required")
+	if out, err := EncodeJSON(o); err != nil || string(out) != objects {
+		t.Errorf("EncodeJSON of %d object levels: %v", MaxJSONDepth, err)
+	}
+	for _, c := range []struct{ text, at string }{{"[" + deep + "]", "100000"}, {`{"a":` + deep + "}", "100004"}} {
+		_, err := DecodeJSON([]byte(c.text))
+		if err == nil || err.Error() != "invalid JSON at byte "+c.at+": nested deeper than 100000 levels" {
 			t.Errorf("error %v", err)
 		}
 	}
