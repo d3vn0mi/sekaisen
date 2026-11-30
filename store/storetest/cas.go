@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -402,5 +403,138 @@ func testConcurrentTransactions(t *testing.T, s store.Store) {
 					i, tr.At.UnixMilli(), i+1)
 			}
 		}
+	})
+}
+
+// txCalls calls every Tx method once, by name. The writes would visibly land
+// in a live transaction: run r9, stage run s9, a transition, a gate on s9,
+// limit provider/p9, definition demo/h9.
+func txCalls() map[string]func(ctx context.Context, tx store.Tx) error {
+	two := func(_ any, err error) error { return err }
+	three := func(_ any, _ bool, err error) error { return err }
+	return map[string]func(ctx context.Context, tx store.Tx) error{
+		"PutDefinition": func(ctx context.Context, tx store.Tx) error {
+			return tx.PutDefinition(ctx, definition("demo", "h9"))
+		},
+		"Definition": func(ctx context.Context, tx store.Tx) error { return three(tx.Definition(ctx, "demo", "h1")) },
+		"InsertRun":  func(ctx context.Context, tx store.Tx) error { return two(tx.InsertRun(ctx, newRun("r9"))) },
+		"Run":        func(ctx context.Context, tx store.Tx) error { return three(tx.Run(ctx, "r1")) },
+		"ListRuns": func(ctx context.Context, tx store.Tx) error {
+			return two(tx.ListRuns(ctx, store.RunFilter{Limit: 10}))
+		},
+		"UpdateRun": func(ctx context.Context, tx store.Tx) error {
+			r := newRun("r1", func(r *store.Run) { r.Priority = 9; r.Version = 1 })
+			return two(tx.UpdateRun(ctx, &r))
+		},
+		"InsertStageRun": func(ctx context.Context, tx store.Tx) error {
+			return two(tx.InsertStageRun(ctx, newStageRun("s9", func(x *store.StageRun) { x.Stage = "late" }), store.InsertOptions{}))
+		},
+		"StageRun":      func(ctx context.Context, tx store.Tx) error { return three(tx.StageRun(ctx, "s1")) },
+		"ClaimStageRun": func(ctx context.Context, tx store.Tx) error { return three(tx.ClaimStageRun(ctx, "s1")) },
+		"LiveStageRun":  func(ctx context.Context, tx store.Tx) error { return three(tx.LiveStageRun(ctx, "r1")) },
+		"FindStageRun": func(ctx context.Context, tx store.Tx) error {
+			return three(tx.FindStageRun(ctx, store.AttemptKey{RunID: "r1", Stage: "draft", Visit: 1}))
+		},
+		"StageRunByTokenHash": func(ctx context.Context, tx store.Tx) error { return three(tx.StageRunByTokenHash(ctx, "abc")) },
+		"ListStageRuns": func(ctx context.Context, tx store.Tx) error {
+			return two(tx.ListStageRuns(ctx, store.StageRunFilter{Limit: 10}))
+		},
+		"ListDispatchable": func(ctx context.Context, tx store.Tx) error { return two(tx.ListDispatchable(ctx, 10, 0)) },
+		"ListWorking":      func(ctx context.Context, tx store.Tx) error { return two(tx.ListWorking(ctx)) },
+		"ListLaneHolders":  func(ctx context.Context, tx store.Tx) error { return two(tx.ListLaneHolders(ctx)) },
+		"InFlightTurnIDs":  func(ctx context.Context, tx store.Tx) error { return two(tx.InFlightTurnIDs(ctx)) },
+		"UpdateStageRun": func(ctx context.Context, tx store.Tx) error {
+			sr := newStageRun("s1", func(x *store.StageRun) {
+				x.IdempotencyKey = "r1:draft:1"
+				x.InsertSeq = 1
+				x.State = store.StateFailed
+				x.Version = 1
+			})
+			return two(tx.UpdateStageRun(ctx, &sr))
+		},
+		"AppendTransition": func(ctx context.Context, tx store.Tx) error {
+			return two(tx.AppendTransition(ctx, transition("r1", "s1", "late", 9)))
+		},
+		"Transitions":    func(ctx context.Context, tx store.Tx) error { return two(tx.Transitions(ctx, "r1", 0)) },
+		"LastTransition": func(ctx context.Context, tx store.Tx) error { return three(tx.LastTransition(ctx, "s1", "late")) },
+		"CountTransitions": func(ctx context.Context, tx store.Tx) error {
+			return two(tx.CountTransitions(ctx, "s1", "late"))
+		},
+		"PutGate": func(ctx context.Context, tx store.Tx) error {
+			return tx.PutGate(ctx, store.Gate{StageRunID: "s1", Kind: "poll", WaitingOn: "demo.late"})
+		},
+		"Gate":   func(ctx context.Context, tx store.Tx) error { return three(tx.Gate(ctx, "s1")) },
+		"Limits": func(ctx context.Context, tx store.Tx) error { return two(tx.Limits(ctx, ms(0))) },
+		"PutLimit": func(ctx context.Context, tx store.Tx) error {
+			return tx.PutLimit(ctx, store.Limit{Scope: "provider", Key: "p9", PausedUntil: ms(100), Reason: "late", SetAt: ms(1)})
+		},
+		"ClearLimit": func(ctx context.Context, tx store.Tx) error { return tx.ClearLimit(ctx, "provider", "p") },
+		"LatestCompleted": func(ctx context.Context, tx store.Tx) error {
+			return three(tx.LatestCompleted(ctx, "r1", "draft"))
+		},
+		"MaxAttempt": func(ctx context.Context, tx store.Tx) error { return two(tx.MaxAttempt(ctx, "r1", "draft")) },
+		"MaxVisit":   func(ctx context.Context, tx store.Tx) error { return two(tx.MaxVisit(ctx, "r1", "draft")) },
+		"CountOutcome": func(ctx context.Context, tx store.Tx) error {
+			return two(tx.CountOutcome(ctx, "r1", "draft", "approve"))
+		},
+		"CountAttempts": func(ctx context.Context, tx store.Tx) error { return two(tx.CountAttempts(ctx, "r1", "draft")) },
+	}
+}
+
+// testTxDone checks that a Tx kept past the end of its InTx refuses every
+// call with ErrTxDone, after a commit and after a rollback, and that none of
+// its writes lands.
+func testTxDone(t *testing.T, s store.Store) {
+	calls := txCalls()
+	typ := reflect.TypeFor[store.Tx]()
+	for i := range typ.NumMethod() {
+		if _, ok := calls[typ.Method(i).Name]; !ok {
+			t.Fatalf("no call for Tx method %s", typ.Method(i).Name)
+		}
+	}
+	if len(calls) != typ.NumMethod() {
+		t.Fatalf("%d calls for %d Tx methods", len(calls), typ.NumMethod())
+	}
+	names := make([]string, 0, len(calls))
+	for i := range typ.NumMethod() {
+		names = append(names, typ.Method(i).Name)
+	}
+
+	var before snapshot
+	refused := func(when string, tx store.Tx) {
+		t.Helper()
+		for _, name := range names {
+			if err := calls[name](t.Context(), tx); !errors.Is(err, store.ErrTxDone) {
+				t.Errorf("%s after %s: got %v, want ErrTxDone", name, when, err)
+			}
+		}
+		equal(t, "state after the calls on an ended transaction ("+when+")", read(t, s), before)
+	}
+
+	var committed store.Tx
+	before = seedForRollback(t, s)
+	inTx(t, s, func(_ context.Context, tx store.Tx) { committed = tx })
+	refused("a commit", committed)
+
+	var rolledBack store.Tx
+	boom := errors.New("boom")
+	if err := txErr(t, s, func(_ context.Context, tx store.Tx) error {
+		rolledBack = tx
+		return boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("InTx returned %v, want the body's error", err)
+	}
+	refused("a rollback", rolledBack)
+
+	inTx(t, s, func(ctx context.Context, tx store.Tx) {
+		look(tx.Run(ctx, "r9")).none(t, "run inserted by an ended transaction")
+		look(tx.StageRun(ctx, "s9")).none(t, "stage run inserted by an ended transaction")
+		look(tx.Gate(ctx, "s9")).none(t, "gate put by an ended transaction")
+		// The calls are refused, not merely lost: the same writes work in a
+		// live transaction.
+		for _, name := range []string{"InsertRun", "InsertStageRun", "AppendTransition", "PutLimit"} {
+			noErr(t, calls[name](ctx, tx))
+		}
+		look(tx.Run(ctx, "r9")).found(t)
 	})
 }

@@ -80,6 +80,7 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 		{"RollbackOnError", testRollbackOnError},
 		{"RollbackOnPanic", testRollbackOnPanic},
 		{"Nested", testNested},
+		{"TxDone", testTxDone},
 		{"ConcurrentTransactions", testConcurrentTransactions},
 	}
 	for _, c := range cases {

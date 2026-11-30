@@ -41,7 +41,8 @@ type Store interface {
 
 // Tx is one transaction. A method that finds nothing returns false (or a
 // zero count) and a nil error. There is no way to update or delete a
-// transition: the log only grows.
+// transition: the log only grows. A Tx is valid only inside the body InTx
+// runs it in: once InTx has returned, every method returns ErrTxDone.
 type Tx interface {
 	// PutDefinition records a definition version; a (pipeline, hash) already
 	// stored is left as it is.
@@ -156,4 +157,7 @@ var (
 	// cannot continue past, and a store returns it when it detects a race
 	// itself.
 	ErrConflict = errors.New("store: conflicting transaction")
+	// ErrTxDone is a Tx method called after the InTx that opened the
+	// transaction returned, whether it committed or rolled back.
+	ErrTxDone = errors.New("store: the transaction has already ended")
 )
