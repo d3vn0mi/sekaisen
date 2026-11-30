@@ -301,9 +301,14 @@ type Loaded struct {
 	Briefs   map[string]string // brief path as written -> text
 	Problems []string
 	// Source is the pipeline file's bytes, a copy of what was read, kept
-	// whether or not the file loads: with Briefs it is what Hash is taken
-	// over, so a run pinned to a definition can load it again.
+	// whether or not the file loads: with BriefBytes it is what Hash is
+	// taken over, so a run pinned to a definition can load it again.
 	Source []byte
+	// BriefBytes holds each brief's bytes as read, by the same paths as
+	// Briefs. Briefs decodes them as UTF-8, a bad sequence as U+FFFD, while
+	// Hash is taken over these bytes, so only they load again to the same
+	// hash.
+	BriefBytes map[string][]byte
 }
 
 // MarshalJSON writes the definition with the keys and key order of the

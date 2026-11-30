@@ -1,6 +1,7 @@
 package format
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -554,6 +555,23 @@ func TestDecodeUTF8(t *testing.T) {
 	if l.Briefs["b.md"] != "a\ufffd" || l.Hash != hex.EncodeToString(h.Sum(nil)) {
 		t.Errorf("brief %q, hash %s", l.Briefs["b.md"], l.Hash)
 	}
+	// The bytes are kept as read, a copy, and load again to the same hash;
+	// the decoded text would not.
+	if !bytes.Equal(l.BriefBytes["b.md"], raw) || len(l.BriefBytes) != 1 {
+		t.Fatalf("brief bytes %q", l.BriefBytes)
+	}
+	raw[0] = 'X'
+	if l.BriefBytes["b.md"][0] != 'a' {
+		t.Fatal("BriefBytes follows the reader's buffer")
+	}
+	again, err := LoadBytes(l.File, l.Source, func(string) ([]byte, error) { return l.BriefBytes["b.md"], nil })
+	if err != nil || again.Hash != l.Hash {
+		t.Fatalf("reloaded from the bytes: %v, hash %s", err, again.Hash)
+	}
+	decoded, err := LoadBytes(l.File, l.Source, func(string) ([]byte, error) { return []byte(l.Briefs["b.md"]), nil })
+	if err != nil || decoded.Hash == l.Hash {
+		t.Fatalf("reloaded from the text: %v, hash %s", err, decoded.Hash)
+	}
 }
 
 // Go differs from the reference on stage types that name a JavaScript
@@ -716,15 +734,15 @@ func TestLoadSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(l.Source) != string(data) || len(l.Briefs) == 0 {
-		t.Fatalf("Source %d bytes, briefs %d", len(l.Source), len(l.Briefs))
+	if string(l.Source) != string(data) || len(l.Briefs) == 0 || len(l.BriefBytes) != len(l.Briefs) {
+		t.Fatalf("Source %d bytes, briefs %d, brief bytes %d", len(l.Source), len(l.Briefs), len(l.BriefBytes))
 	}
 	again, err := LoadBytes(l.File, l.Source, func(rel string) ([]byte, error) {
-		text, ok := l.Briefs[rel]
+		b, ok := l.BriefBytes[rel]
 		if !ok {
 			return nil, fs.ErrNotExist
 		}
-		return []byte(text), nil
+		return b, nil
 	})
 	if err != nil {
 		t.Fatal(err)

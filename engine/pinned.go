@@ -97,13 +97,14 @@ func (p *pins) of(ctx context.Context, tx store.Tx, run store.Run) (*pinned, err
 	return pin, nil
 }
 
-// briefsOf reads briefs from a stored definition's texts.
-func briefsOf(briefs map[string]string) func(rel string) ([]byte, error) {
+// briefsOf reads briefs from a stored definition's bytes. A brief is there
+// when its path is, even with no bytes.
+func briefsOf(briefs map[string][]byte) func(rel string) ([]byte, error) {
 	return func(rel string) ([]byte, error) {
-		text, ok := briefs[rel]
+		b, ok := briefs[rel]
 		if !ok {
 			return nil, fs.ErrNotExist
 		}
-		return []byte(text), nil
+		return b, nil
 	}
 }

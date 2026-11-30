@@ -12,7 +12,6 @@ package memstore
 import (
 	"bytes"
 	"context"
-	"maps"
 	"slices"
 	"sync"
 
@@ -70,7 +69,13 @@ func (s *Store) Close() error { return nil }
 
 func copyDefinition(d store.Definition) store.Definition {
 	d.Source = bytes.Clone(d.Source)
-	d.Briefs = maps.Clone(d.Briefs)
+	if d.Briefs != nil {
+		briefs := make(map[string][]byte, len(d.Briefs))
+		for rel, b := range d.Briefs {
+			briefs[rel] = bytes.Clone(b)
+		}
+		d.Briefs = briefs
+	}
 	return d
 }
 

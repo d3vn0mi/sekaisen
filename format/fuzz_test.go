@@ -46,7 +46,7 @@ func FuzzLoad(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if l.Def == nil || l.Briefs == nil || l.Problems == nil {
+		if l.Def == nil || l.Briefs == nil || l.BriefBytes == nil || l.Problems == nil {
 			t.Fatalf("loaded %+v", l)
 		}
 		if b, err := hex.DecodeString(l.Hash); err != nil || len(b) != 32 {

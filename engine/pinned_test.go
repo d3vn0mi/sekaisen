@@ -81,7 +81,7 @@ func TestPinnedLoad(t *testing.T) {
 		t.Fatalf("a missing definition: %v", err)
 	}
 	putDefinition(t, st, store.Definition{
-		PipelineID: "demo", Hash: l.Hash, Version: 3, Source: l.Source, Briefs: l.Briefs, LoadedAt: t0,
+		PipelineID: "demo", Hash: l.Hash, Version: 3, Source: l.Source, Briefs: l.BriefBytes, LoadedAt: t0,
 	})
 	p, err := pinnedOf(e, run)
 	if err != nil {
@@ -125,12 +125,12 @@ func TestPinnedRefusesAChangedDefinition(t *testing.T) {
 	}{
 		{
 			"a tampered source",
-			store.Definition{PipelineID: "demo", Hash: l.Hash, Source: []byte(strings.Replace(pinnedYAML, "version: 3", "version: 4", 1)), Briefs: l.Briefs},
+			store.Definition{PipelineID: "demo", Hash: l.Hash, Source: []byte(strings.Replace(pinnedYAML, "version: 3", "version: 4", 1)), Briefs: l.BriefBytes},
 			"definition demo@" + l.Hash + " of run r_1 does not match its hash: it loads as ",
 		},
 		{
 			"a tampered brief",
-			store.Definition{PipelineID: "demo", Hash: l.Hash, Source: l.Source, Briefs: map[string]string{"briefs/draft.md": "Other.\n"}},
+			store.Definition{PipelineID: "demo", Hash: l.Hash, Source: l.Source, Briefs: map[string][]byte{"briefs/draft.md": []byte("Other.\n")}},
 			"definition demo@" + l.Hash + " of run r_1 does not match its hash: it loads as ",
 		},
 		{
@@ -160,19 +160,21 @@ func TestPinnedRefusesAChangedDefinition(t *testing.T) {
 	}
 }
 
-// A brief that is not UTF-8 is hashed as read but kept as decoded text, so
-// the stored copy loads under another hash and the run cannot be pinned.
-// This pins the gap down until the stored definition keeps the brief's
-// bytes.
+// A brief that is not UTF-8 is hashed as read; the store keeps those bytes,
+// so the stored copy loads again under the same hash, and the brief the run
+// renders is the decoded text.
 func TestPinnedBriefNotUTF8(t *testing.T) {
 	l := loadDemo(t, []byte{'D', 0xff, '\n'})
-	if l.Briefs["briefs/draft.md"] != "D�\n" {
+	if l.Briefs["briefs/draft.md"] != "D\ufffd\n" {
 		t.Fatalf("brief %q", l.Briefs["briefs/draft.md"])
 	}
 	st := memstore.New()
-	putDefinition(t, st, store.Definition{PipelineID: "demo", Hash: l.Hash, Source: l.Source, Briefs: l.Briefs})
-	_, err := pinnedOf(testEngine(t, st), store.Run{ID: "r_1", PipelineID: "demo", DefHash: l.Hash})
-	if err == nil || !strings.Contains(err.Error(), "does not match its hash") {
+	putDefinition(t, st, store.Definition{PipelineID: "demo", Hash: l.Hash, Source: l.Source, Briefs: l.BriefBytes})
+	p, err := pinnedOf(testEngine(t, st), store.Run{ID: "r_1", PipelineID: "demo", DefHash: l.Hash})
+	if err != nil {
 		t.Fatalf("pinned = %v", err)
+	}
+	if p.briefs["briefs/draft.md"] != "D\ufffd\n" {
+		t.Fatalf("pinned brief %q", p.briefs["briefs/draft.md"])
 	}
 }

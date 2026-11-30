@@ -56,8 +56,10 @@ type Definition struct {
 	Version    int
 	// Source is the pipeline file's bytes.
 	Source []byte
-	// Briefs holds the brief texts by the path the definition names them.
-	Briefs   map[string]string
+	// Briefs holds each brief file's bytes as read, which need not be
+	// UTF-8, by the path the definition names it. The hash is taken over
+	// these bytes, so they are kept exactly.
+	Briefs   map[string][]byte
 	LoadedAt time.Time
 }
 

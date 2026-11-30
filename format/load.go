@@ -83,11 +83,12 @@ func LoadBytes(path string, data []byte, readBrief func(rel string) ([]byte, err
 		return nil, err
 	}
 	l := &Loaded{
-		File:     abs,
-		Dir:      filepath.Dir(abs),
-		Briefs:   map[string]string{},
-		Problems: []string{},
-		Source:   slices.Clone(data),
+		File:       abs,
+		Dir:        filepath.Dir(abs),
+		Briefs:     map[string]string{},
+		Problems:   []string{},
+		Source:     slices.Clone(data),
+		BriefBytes: map[string][]byte{},
 	}
 	sum := sha256.Sum256(data)
 	l.Hash = hex.EncodeToString(sum[:])
@@ -137,6 +138,7 @@ func LoadBytes(path string, data []byte, readBrief func(rel string) ([]byte, err
 			continue
 		}
 		l.Briefs[rel] = decodeUTF8(text)
+		l.BriefBytes[rel] = slices.Clone(text)
 		h.Write([]byte("\x00" + rel + "\x00"))
 		h.Write(text)
 	}

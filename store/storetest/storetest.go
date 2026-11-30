@@ -14,6 +14,7 @@
 package storetest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -202,7 +203,7 @@ func definition(pipelineID, hash string) store.Definition {
 		Hash:       hash,
 		Version:    1,
 		Source:     []byte("format: 1\nid: " + pipelineID + "\nversion: 1\n"),
-		Briefs:     map[string]string{"briefs/a.md": "A"},
+		Briefs:     map[string][]byte{"briefs/a.md": []byte("A")},
 		LoadedAt:   ms(1),
 	}
 }
@@ -279,7 +280,7 @@ func testDefinitions(t *testing.T, s store.Store) {
 		again := d
 		again.Version = 9
 		again.Source = []byte("other")
-		again.Briefs = map[string]string{"briefs/b.md": "B"}
+		again.Briefs = map[string][]byte{"briefs/b.md": []byte("B")}
 		again.LoadedAt = ms(99)
 		noErr(t, tx.PutDefinition(ctx, again))
 		equal(t, "definition after a second put", look(tx.Definition(ctx, "demo", "h1")).found(t), d)
@@ -292,6 +293,18 @@ func testDefinitions(t *testing.T, s store.Store) {
 
 		look(tx.Definition(ctx, "demo", "h2")).none(t, "unknown hash")
 		look(tx.Definition(ctx, "nope", "h1")).none(t, "unknown pipeline")
+
+		// Brief bytes come back exactly, whether or not they are UTF-8, and
+		// an empty brief is still a brief.
+		raw := definition("raw", "h1")
+		raw.Briefs = map[string][]byte{"briefs/bad.md": {'D', 0xff, 0xfe, '\n'}, "briefs/empty.md": {}}
+		noErr(t, tx.PutDefinition(ctx, raw))
+		got := look(tx.Definition(ctx, "raw", "h1")).found(t)
+		bad, okBad := got.Briefs["briefs/bad.md"]
+		empty, okEmpty := got.Briefs["briefs/empty.md"]
+		if len(got.Briefs) != 2 || !okBad || !bytes.Equal(bad, raw.Briefs["briefs/bad.md"]) || !okEmpty || len(empty) != 0 {
+			t.Fatalf("brief bytes: got %q, want %q", got.Briefs, raw.Briefs)
+		}
 	})
 }
 
@@ -1015,11 +1028,11 @@ func testRowsAreCopies(t *testing.T, s store.Store) {
 	inTx(t, s, func(ctx context.Context, tx store.Tx) {
 		d := want.def
 		d.Source = append([]byte(nil), d.Source...)
-		d.Briefs = map[string]string{"briefs/a.md": "A"}
+		d.Briefs = map[string][]byte{"briefs/a.md": []byte("A")}
 		noErr(t, tx.PutDefinition(ctx, d))
 		d.Source[0] = 'X'
-		d.Briefs["briefs/a.md"] = "changed"
-		d.Briefs["briefs/new.md"] = "new"
+		d.Briefs["briefs/a.md"][0] = 'X'
+		d.Briefs["briefs/new.md"] = []byte("new")
 
 		r := want.run
 		r.Inputs = append(json.RawMessage(nil), r.Inputs...)
@@ -1058,7 +1071,8 @@ func testRowsAreCopies(t *testing.T, s store.Store) {
 	inTx(t, s, func(ctx context.Context, tx store.Tx) {
 		d := look(tx.Definition(ctx, "demo", "h1")).found(t)
 		d.Source[0] = 'X'
-		d.Briefs["briefs/a.md"] = "changed"
+		d.Briefs["briefs/a.md"][0] = 'X'
+		d.Briefs["briefs/new.md"] = []byte("new")
 		r := look(tx.Run(ctx, "r1")).found(t)
 		r.Inputs[0] = 'X'
 		val(tx.ListRuns(ctx, store.RunFilter{Limit: 10})).must(t)[0].Inputs[0] = 'X'
