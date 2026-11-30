@@ -22,6 +22,10 @@ type faultStore struct {
 	loseStageRun bool
 	loseRun      bool
 	commitErr    error
+	// countErr fails CountOutcome, a read a guard makes.
+	countErr error
+	// tamper changes a definition as it is read back.
+	tamper func(d *store.Definition)
 }
 
 func (f *faultStore) set(fn func(f *faultStore)) {
@@ -64,6 +68,27 @@ func (t *faultTx) UpdateRun(ctx context.Context, r *store.Run) (bool, error) {
 		return false, nil
 	}
 	return t.Tx.UpdateRun(ctx, r)
+}
+
+func (t *faultTx) CountOutcome(ctx context.Context, runID, stage, outcome string) (int, error) {
+	t.f.mu.Lock()
+	err := t.f.countErr
+	t.f.mu.Unlock()
+	if err != nil {
+		return 0, err
+	}
+	return t.Tx.CountOutcome(ctx, runID, stage, outcome)
+}
+
+func (t *faultTx) Definition(ctx context.Context, pipelineID, hash string) (store.Definition, bool, error) {
+	d, ok, err := t.Tx.Definition(ctx, pipelineID, hash)
+	t.f.mu.Lock()
+	tamper := t.f.tamper
+	t.f.mu.Unlock()
+	if ok && tamper != nil {
+		tamper(&d)
+	}
+	return d, ok, err
 }
 
 // seed stores a working run with one submitted stage run.

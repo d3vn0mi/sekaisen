@@ -1,0 +1,188 @@
+package engine
+
+import (
+	"context"
+	"strings"
+
+	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/store"
+)
+
+// apiActor names the transitions of a run started without an actor.
+const apiActor = "api"
+
+// statusTransitions is how many transitions Status shows.
+const statusTransitions = 20
+
+// maxProblemsShown is how many validation problems an error lists.
+const maxProblemsShown = 10
+
+// StartOptions are the options of StartRun.
+type StartOptions struct {
+	// Priority orders the run's stages in the queue, higher first; the
+	// definition's default priority, else 0, when nil.
+	Priority *int
+	// Actor names who started the run in its first transitions; "api" when
+	// empty.
+	Actor string
+}
+
+// StartRun starts a run of the pipeline's current definition and returns
+// its id. The run is pinned to that definition version and finishes on it,
+// whatever the definitions source loads later.
+//
+// inputs are checked against the definition's input schema, or must be an
+// object when it has none; nil is an empty object. They are a decoded JSON
+// value (see format.DecodeJSON) or an ordinary Go value, read once as
+// format.ValidateJSON reads one and stored as JSON.stringify writes it.
+//
+// A refusal wraps ErrInvalid: an engine that only takes completions, a
+// pipeline with no definition loaded or one with problems, and inputs that
+// do not validate. Any other error is the store's, or a definition whose
+// pipeline file and briefs do not load again to its hash.
+func (e *Engine) StartRun(ctx context.Context, pipelineID string, inputs any, o StartOptions) (string, error) {
+	if e.completionOnly {
+		return "", refuse(ErrInvalid, "a completion-only engine starts no runs")
+	}
+	loaded, ok := e.definitions.Current(pipelineID)
+	if !ok || loaded == nil {
+		return "", refuse(ErrInvalid, "no definition is loaded for %s", pipelineID)
+	}
+	if len(loaded.Problems) > 0 {
+		return "", refuse(ErrInvalid, "definition %s has problems: %s", pipelineID, strings.Join(loaded.Problems, "; "))
+	}
+	def := loaded.Def
+	raw, err := normalInputs(def, inputs)
+	if err != nil {
+		return "", err
+	}
+	actor := o.Actor
+	if actor == "" {
+		actor = apiActor
+	}
+	priority := 0
+	switch {
+	case o.Priority != nil:
+		priority = *o.Priority
+	case def.Defaults != nil && def.Defaults.Priority != nil:
+		priority = *def.Defaults.Priority
+	}
+
+	runID := e.newID("r")
+	err = e.commit(ctx, func(c *txc) error {
+		if err := c.tx.PutDefinition(c.ctx, store.Definition{
+			PipelineID: pipelineID,
+			Hash:       loaded.Hash,
+			Version:    def.Version,
+			Source:     loaded.Source,
+			Briefs:     loaded.BriefBytes,
+			LoadedAt:   c.now,
+		}); err != nil {
+			return err
+		}
+		run, err := c.tx.InsertRun(c.ctx, store.Run{
+			ID:           runID,
+			PipelineID:   pipelineID,
+			DefHash:      loaded.Hash,
+			Inputs:       raw,
+			Status:       store.RunWorking,
+			CurrentStage: def.Start,
+			Priority:     priority,
+			CreatedAt:    c.now,
+			UpdatedAt:    c.now,
+		})
+		if err != nil {
+			return err
+		}
+		if err := c.appendTransition(store.Transition{
+			RunID: runID, To: string(store.RunWorking), Event: "run_created", Actor: actor,
+		}, object("pipeline", pipelineID, "hash", loaded.Hash)); err != nil {
+			return err
+		}
+		rc, err := c.runOf(run)
+		if err != nil {
+			return err
+		}
+		return rc.enter(def.Start, actor)
+	})
+	if err != nil {
+		return "", err
+	}
+	return runID, nil
+}
+
+// normalInputs reads inputs once into a JSON value, checks it against the
+// definition, and returns it as the run stores it.
+func normalInputs(def *format.Definition, inputs any) ([]byte, error) {
+	if inputs == nil {
+		inputs = format.NewObject()
+	}
+	raw, err := format.EncodeJSON(inputs)
+	if err != nil {
+		return nil, refuse(ErrInvalid, "invalid inputs: %s", err)
+	}
+	v, err := format.DecodeJSON(raw)
+	if err != nil {
+		return nil, refuse(ErrInvalid, "invalid inputs: %s", err)
+	}
+	var problems []string
+	switch _, isObject := v.(*format.Object); {
+	case def.Inputs != nil:
+		if problems, err = format.ValidateJSON(def.Inputs, v, ""); err != nil {
+			return nil, refuse(ErrInvalid, "%s", err)
+		}
+	case !isObject:
+		problems = []string{"inputs must be an object"}
+	}
+	if len(problems) > 0 {
+		return nil, refuse(ErrInvalid, "invalid inputs: %s", strings.Join(problems[:min(len(problems), maxProblemsShown)], "; "))
+	}
+	return raw, nil
+}
+
+// StatusView is a run as Status reads it.
+type StatusView struct {
+	Run store.Run
+	// Live is the run's live stage run (submitted, working or
+	// input_required); nil when it has none.
+	Live *store.StageRun
+	// Gate is the live stage run's gate; nil when it has none.
+	Gate *store.Gate
+	// Transitions are the run's last 20, oldest first.
+	Transitions []store.Transition
+}
+
+// Status reads a run: the run, its live stage run and that stage run's
+// gate, and its last 20 transitions. A run the store does not hold wraps
+// ErrUnknownRun.
+func (e *Engine) Status(ctx context.Context, runID string) (StatusView, error) {
+	var view StatusView
+	err := e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		run, ok, err := tx.Run(ctx, runID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return refuse(ErrUnknownRun, "unknown run %s", runID)
+		}
+		view.Run = run
+		if view.Transitions, err = tx.Transitions(ctx, runID, statusTransitions); err != nil {
+			return err
+		}
+		live, ok, err := tx.LiveStageRun(ctx, runID)
+		if err != nil || !ok {
+			return err
+		}
+		view.Live = &live
+		gate, ok, err := tx.Gate(ctx, live.ID)
+		if err != nil || !ok {
+			return err
+		}
+		view.Gate = &gate
+		return nil
+	})
+	if err != nil {
+		return StatusView{}, err
+	}
+	return view, nil
+}

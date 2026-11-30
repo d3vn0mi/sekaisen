@@ -178,3 +178,73 @@ func TestPinnedBriefNotUTF8(t *testing.T) {
 		t.Fatalf("pinned brief %q", p.briefs["briefs/draft.md"])
 	}
 }
+
+// A run finishes on the definition version it was pinned to, however the
+// source moves on and on whichever engine, and a stored version that no
+// longer loads to its hash is an error, never a run on other bytes.
+func TestPinnedDefinition(t *testing.T) {
+	fs := &faultStore{Store: memstore.New()}
+	v1 := loadYAML(t, flowYAML, flowBriefs)
+	v2src := strings.Replace(strings.Replace(flowYAML, "version: 1", "version: 2", 1), "next: check\n      blocked", "next: done\n      blocked", 1)
+	v2 := loadYAML(t, v2src, map[string][]byte{"briefs/draft.md": []byte("Draft again.\n"), "briefs/check.md": []byte("Check.\n")})
+	src := sourceOf{"flow": v1}
+	e := startEngine(t, fs, src)
+	in := map[string]any{"topic": "t"}
+	a := mustStart(t, e, "flow", in, StartOptions{})
+	kept := mustStart(t, e, "flow", in, StartOptions{})
+	src["flow"] = v2
+	b := mustStart(t, e, "flow", in, StartOptions{})
+
+	if ha, hb := mustStatus(t, e, a).Run.DefHash, mustStatus(t, e, b).Run.DefHash; ha != v1.Hash || hb != v2.Hash {
+		t.Fatalf("hashes %s %s", ha, hb)
+	}
+	mustComplete(t, e, a, "drafted", `{"pr_url":"u"}`, "check")
+	mustComplete(t, e, b, "drafted", `{"pr_url":"u"}`, "done")
+
+	// A new engine on the same store reads the version from the store.
+	fresh := startEngine(t, fs, src)
+	mustComplete(t, fresh, kept, "drafted", `{"pr_url":"u"}`, "check")
+	if p, err := pinnedOf(fresh, mustStatus(t, fresh, kept).Run); err != nil || p.def.Version != 1 ||
+		p.briefs["briefs/draft.md"] != "Draft {{inputs.topic}}.\n" {
+		t.Fatalf("pinned %+v %v", p, err)
+	}
+
+	// The stored source changed: a new engine refuses to run on it.
+	fs.set(func(f *faultStore) {
+		f.tamper = func(d *store.Definition) {
+			d.Source = []byte(strings.Replace(string(d.Source), "to: failed", "to: done", 1))
+		}
+	})
+	_, _, before := snapshot(t, fs, kept)
+	_, err := completeLive(startEngine(t, fs, src), kept, "fail", `{"findings":"f"}`)
+	if err == nil || !strings.HasPrefix(err.Error(), "definition flow@"+v1.Hash+" of run "+kept+" does not match its hash: it loads as ") {
+		t.Fatalf("on a tampered source: %v", err)
+	}
+	if _, _, after := snapshot(t, fs, kept); len(after) != len(before) {
+		t.Fatal("a run moved on a tampered definition")
+	}
+	fs.set(func(f *faultStore) { f.tamper = nil })
+
+	// A loaded definition whose bytes do not give its hash starts nothing.
+	tampered := *v1
+	tampered.Source = []byte(v2src)
+	noBytes := *v1
+	noBytes.BriefBytes = nil
+	for name, l := range map[string]*format.Loaded{"tampered": &tampered, "nobytes": &noBytes} {
+		st := memstore.New()
+		id, err := startEngine(t, st, sourceOf{name: l}).StartRun(context.Background(), name, in, StartOptions{})
+		if err == nil || id != "" || !strings.Contains(err.Error(), "does not match its hash") {
+			t.Fatalf("%s: StartRun = %q, %v", name, id, err)
+		}
+		assertNoRuns(t, st)
+		err = st.InTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+			if _, ok, err := tx.Definition(ctx, name, v1.Hash); err != nil || ok {
+				t.Errorf("%s: a definition was kept: %v %v", name, ok, err)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}

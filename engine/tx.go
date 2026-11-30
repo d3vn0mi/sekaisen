@@ -64,8 +64,10 @@ type txc struct {
 	now time.Time
 	// actor names the engine's own transitions in this transaction;
 	// engineActor when empty.
-	actor  string
-	pins   *pins
+	actor string
+	pins  *pins
+	// newID makes the ids of the rows the body inserts.
+	newID  func(prefix string) string
 	events []Event
 }
 
@@ -77,7 +79,7 @@ type txc struct {
 func (e *Engine) commit(ctx context.Context, body func(c *txc) error) error {
 	var queued []Event
 	err := e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		c := &txc{ctx: ctx, tx: tx, now: instant(e.clock.Now()), pins: e.pins}
+		c := &txc{ctx: ctx, tx: tx, now: instant(e.clock.Now()), pins: e.pins, newID: e.newID}
 		err := body(c)
 		queued = c.events
 		return err
