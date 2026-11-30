@@ -689,8 +689,9 @@ func TestValidatorProblemBound(t *testing.T) {
 // A failing enum quotes the whole enum, written once per schema node rather
 // than once per problem: 2000 values against a 103 KB enum allocate the
 // problems' own text and little more. The problems alone are about 2000
-// times the enum, so the bound is on what the validation allocates beyond
-// them.
+// times the enum (220 MB), so the bound is on what the validation allocates
+// beyond them; the allocator rounds each large string up to whole pages,
+// about 4% here. Writing the enum out for every problem would double it.
 func TestValidatorEnumTextOnce(t *testing.T) {
 	enum := make([]any, 10_000)
 	for i := range enum {
@@ -727,8 +728,8 @@ func TestValidatorEnumTextOnce(t *testing.T) {
 	for _, p := range problems {
 		size += uint64(len(p))
 	}
-	if extra := after.TotalAlloc - before.TotalAlloc - size; extra > 10<<20 {
-		t.Errorf("allocated %d bytes beyond the %d of the problems", extra, size)
+	if total := after.TotalAlloc - before.TotalAlloc; total > size+size/5 {
+		t.Errorf("allocated %d bytes for %d of problems", total, size)
 	}
 
 	// A const is written once too.
