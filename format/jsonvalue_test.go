@@ -291,3 +291,43 @@ func TestValidateLoneSurrogate(t *testing.T) {
 	pair := decodeJSON(t, `"\ud83d\ude00"`)
 	wantProblems(t, validate(t, `{maxLength: 1, pattern: "^..$"}`, pair))
 }
+
+// FuzzDecodeJSON holds DecodeJSON to JSON's grammar, as encoding/json's
+// Valid states it independently, and EncodeJSON to a fixed point: what it
+// writes decodes and writes back the same.
+func FuzzDecodeJSON(f *testing.F) {
+	b, err := os.ReadFile("../testdata/ts-golden/json-values.json")
+	if err != nil {
+		f.Fatal(err)
+	}
+	var rows []jsonValueRow
+	if err := json.Unmarshal(b, &rows); err != nil {
+		f.Fatal(err)
+	}
+	for _, r := range rows {
+		f.Add([]byte(r.Text))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		v, err := DecodeJSON(data)
+		if (err == nil) != json.Valid(data) {
+			if err != nil && strings.Contains(err.Error(), "nested deeper") {
+				return
+			}
+			t.Fatalf("DecodeJSON error %v, json.Valid %v", err, json.Valid(data))
+		}
+		if err != nil {
+			return
+		}
+		out, err := EncodeJSON(v)
+		if err != nil || !utf8.Valid(out) || !json.Valid(out) {
+			t.Fatalf("EncodeJSON = %q, %v", out, err)
+		}
+		again, err := DecodeJSON(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out2, err := EncodeJSON(again); err != nil || string(out2) != string(out) {
+			t.Fatalf("not a fixed point: %q then %q", out, out2)
+		}
+	})
+}
