@@ -53,7 +53,7 @@ func TestDecodeYAML(t *testing.T) {
 		{"# only a comment\n", "null"},
 		{"- 1", "[1]"},
 	} {
-		v, err := decodeYAML([]byte(tc.in))
+		v, err := DecodeYAML([]byte(tc.in))
 		if err != nil {
 			t.Errorf("%q: %v", tc.in, err)
 			continue
@@ -83,15 +83,15 @@ func TestDecodeYAMLRefuses(t *testing.T) {
 		{"a: &x [*x]", "an alias refers to the node that holds it"},
 		{"? [a]\n: b\n", "a mapping key must be a scalar"},
 	} {
-		_, err := decodeYAML([]byte(tc.in))
+		_, err := DecodeYAML([]byte(tc.in))
 		if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
 			t.Errorf("%q: error %v, want %q", tc.in, err, tc.want)
 		}
 	}
-	if _, err := decodeYAML([]byte("a: &a x\nb: &b [*a, *a]\nc: [" + strings.Repeat("*b,", 31) + "*b]")); err != nil {
+	if _, err := DecodeYAML([]byte("a: &a x\nb: &b [*a, *a]\nc: [" + strings.Repeat("*b,", 31) + "*b]")); err != nil {
 		t.Errorf("32 uses of a weight-3 anchor: %v", err)
 	}
-	if _, err := decodeYAML([]byte("a: 1\n---\nb: 2\n")); !errors.Is(err, errMultipleDocuments) {
+	if _, err := DecodeYAML([]byte("a: 1\n---\nb: 2\n")); !errors.Is(err, errMultipleDocuments) {
 		t.Errorf("multiple documents: %v", err)
 	}
 }
@@ -207,7 +207,7 @@ func TestDecodeYAMLMappingOrder(t *testing.T) {
 		fmt.Fprintf(&doc, "%s: %d\n", m.key, i)
 		want.Set(m.set, float64(i))
 	}
-	v, err := decodeYAML([]byte(doc.String()))
+	v, err := DecodeYAML([]byte(doc.String()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestDecodeYAMLMappingOrder(t *testing.T) {
 	}
 	// 1 and 1.0 are one key; so are 0 and -0.
 	for _, dup := range []string{"1: a\n1.0: b\n", "0: a\n-0: b\n"} {
-		if _, err := decodeYAML([]byte(dup)); err == nil || err.Error() != "map keys must be unique" {
+		if _, err := DecodeYAML([]byte(dup)); err == nil || err.Error() != "map keys must be unique" {
 			t.Errorf("%q: %v", dup, err)
 		}
 	}

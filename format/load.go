@@ -87,11 +87,12 @@ func LoadBytes(path string, data []byte, readBrief func(rel string) ([]byte, err
 		Dir:      filepath.Dir(abs),
 		Briefs:   map[string]string{},
 		Problems: []string{},
+		Source:   slices.Clone(data),
 	}
 	sum := sha256.Sum256(data)
 	l.Hash = hex.EncodeToString(sum[:])
 
-	parsed, err := decodeYAML(data)
+	parsed, err := DecodeYAML(data)
 	if err != nil {
 		l.Problems = append(l.Problems, "yaml: "+strings.TrimPrefix(err.Error(), "yaml: "))
 		l.Def = emptyDefinition(nil)
@@ -312,7 +313,7 @@ type compiledFormat struct {
 }
 
 var formatSchemas = sync.OnceValues(func() (*compiledFormat, error) {
-	v, err := decodeYAML(schema.Format1())
+	v, err := DecodeYAML(schema.Format1())
 	if err != nil {
 		return nil, err
 	}

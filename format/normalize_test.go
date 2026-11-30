@@ -95,7 +95,7 @@ func TestNormalizeGoldens(t *testing.T) {
 					onlyBriefs = false
 				}
 			}
-			parsed, err := decodeYAML(g.pipeline)
+			parsed, err := DecodeYAML(g.pipeline)
 			var got *Definition
 			switch {
 			case onlyBriefs || g.name == "bad-schemas":
@@ -161,7 +161,7 @@ const reviewLoop = "../test/fixtures/defs/review-loop/pipeline.yaml"
 // schema accepted.
 func loadText(t *testing.T, text string) (*Definition, []string) {
 	t.Helper()
-	parsed, err := decodeYAML([]byte(text))
+	parsed, err := DecodeYAML([]byte(text))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +448,7 @@ func TestFieldsShorthandToSchema(t *testing.T) {
 
 func TestNormalizeSchemaCheck(t *testing.T) {
 	text := reviewLoopWith(t, "fields: { reason: string }", "fields: { type: object, format: 5 }")
-	parsed, err := decodeYAML([]byte(text))
+	parsed, err := DecodeYAML([]byte(text))
 	if err != nil {
 		t.Fatal(err)
 	}

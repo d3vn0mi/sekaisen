@@ -17,7 +17,7 @@ import (
 // val decodes a value written as YAML or JSON.
 func val(t *testing.T, text string) any {
 	t.Helper()
-	v, err := decodeYAML([]byte(text))
+	v, err := DecodeYAML([]byte(text))
 	if err != nil {
 		t.Fatalf("decode %q: %v", text, err)
 	}
@@ -537,7 +537,7 @@ func TestValidateAnyOfStopsAtFirstMatch(t *testing.T) {
 // formatSchema is the format 1 schema as a decoded value.
 func formatSchema(t *testing.T) *Schema {
 	t.Helper()
-	v, err := decodeYAML(schema.Format1())
+	v, err := DecodeYAML(schema.Format1())
 	if err != nil {
 		t.Fatal(err)
 	}

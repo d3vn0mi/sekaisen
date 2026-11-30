@@ -186,10 +186,13 @@ type ActionStage struct {
 	OnExhausted *string
 }
 
-// WaitStage waits for a time span or until a guard holds.
+// WaitStage waits for a time span or until an instant.
 type WaitStage struct {
-	For   *time.Duration
-	Until string // the guard; empty when the stage waits For
+	For *time.Duration
+	// Until is a placeholder template that renders to an ISO 8601 date and
+	// time with a UTC offset, such as 2026-03-01T09:00:00Z; empty when the
+	// stage waits For.
+	Until string
 	Next  string
 }
 
@@ -297,6 +300,10 @@ type Loaded struct {
 	Hash     string            // hex SHA-256 of the file and its briefs
 	Briefs   map[string]string // brief path as written -> text
 	Problems []string
+	// Source is the pipeline file's bytes, a copy of what was read, kept
+	// whether or not the file loads: with Briefs it is what Hash is taken
+	// over, so a run pinned to a definition can load it again.
+	Source []byte
 }
 
 // MarshalJSON writes the definition with the keys and key order of the

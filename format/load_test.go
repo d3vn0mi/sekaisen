@@ -703,3 +703,50 @@ func TestFolderReader(t *testing.T) {
 		t.Errorf("a path out of the folder: %v", err)
 	}
 }
+
+// Source keeps the pipeline file's bytes, a copy, whether or not the file
+// loads, and loading Source again over the same briefs gives the same hash:
+// that is how a run pinned to a definition finds it again.
+func TestLoadSource(t *testing.T) {
+	l, err := Load(reviewLoopDir + "/pipeline.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(reviewLoopDir + "/pipeline.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(l.Source) != string(data) || len(l.Briefs) == 0 {
+		t.Fatalf("Source %d bytes, briefs %d", len(l.Source), len(l.Briefs))
+	}
+	again, err := LoadBytes(l.File, l.Source, func(rel string) ([]byte, error) {
+		text, ok := l.Briefs[rel]
+		if !ok {
+			return nil, fs.ErrNotExist
+		}
+		return []byte(text), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Hash != l.Hash || len(again.Problems) != 0 {
+		t.Errorf("reloaded hash %s, want %s; problems %q", again.Hash, l.Hash, again.Problems)
+	}
+
+	for _, text := range []string{"a: [", "- 1", "format: 2", ""} {
+		data := []byte(text)
+		l, err := LoadBytes("/demo/pipeline.yaml", data, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(l.Source) != text || len(l.Problems) == 0 {
+			t.Errorf("%q: Source %q, problems %q", text, l.Source, l.Problems)
+		}
+		if len(data) > 0 {
+			data[0] = '#'
+			if string(l.Source) != text {
+				t.Errorf("%q: Source follows the caller's buffer", text)
+			}
+		}
+	}
+}

@@ -42,7 +42,7 @@ func TestNonSpecificTagIsAString(t *testing.T) {
 		{"a: [1, 2]\nb: {c: ! 3}\n", "{\"a\":[1,2],\"b\":{\"c\":\"3\"}}"},
 		{"b: ! 1\na: &x", "{\"b\":\"1\",\"a\":null}"},
 	} {
-		v, err := decodeYAML([]byte(tc.in))
+		v, err := DecodeYAML([]byte(tc.in))
 		if err != nil {
 			t.Errorf("%q: %v", tc.in, err)
 			continue

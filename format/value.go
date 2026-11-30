@@ -152,11 +152,16 @@ var errMultipleDocuments = errors.New("source contains multiple documents")
 // does, so a small file cannot expand into a huge value.
 const maxAliasCount = 100
 
-// decodeYAML parses one YAML document into a decoded value, resolving plain
-// scalars with the YAML 1.2 core schema. An empty document is nil. Errors
-// from the YAML parser are returned as they are; the other errors describe
-// what the document does that a pipeline file cannot.
-func decodeYAML(data []byte) (any, error) {
+// DecodeYAML parses one YAML document into a decoded value (nil, bool,
+// float64, string, []any or *Object), as the loader reads a pipeline file
+// and as the reference's YAML parser reads one with its default options:
+// plain scalars resolve by the YAML 1.2 core schema, numbers are float64,
+// mapping keys keep their order (array indices first, as in JavaScript) and
+// must be unique, and alias expansion is bounded. An empty document is nil.
+// Errors from the YAML parser are returned as they are, without a prefix;
+// the other errors describe what the document does that a decoded value
+// cannot hold, such as a second document or a key that is not a scalar.
+func DecodeYAML(data []byte) (any, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {

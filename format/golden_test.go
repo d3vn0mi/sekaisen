@@ -51,6 +51,9 @@ func TestLoadGoldens(t *testing.T) {
 			if l.Hash != g.hash {
 				t.Errorf("hash %s, want %s", l.Hash, g.hash)
 			}
+			if !bytes.Equal(l.Source, g.pipeline) {
+				t.Error("Source is not the pipeline file")
+			}
 			if g.name == "duration-overflow" {
 				// The golden records a reference bug that is not ported (the
 				// duration loads as Infinity); TestLoadDurationOverflow pins
