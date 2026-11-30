@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf16"
-	"unicode/utf8"
+
+	"github.com/d3vn0mi/sekaisen/internal/jstext"
 )
 
 // The validator implements the subset of JSON Schema the format documents
@@ -43,9 +43,11 @@ var supportedKeywords = []string{
 	"default",
 }
 
-// MaxValidationSteps bounds the schema visits of one validation. A schema
-// that needs more, such as a chain of oneOf that doubles at every level,
-// fails the validation instead of running for ever.
+// MaxValidationSteps bounds the steps of one validation: its visits to
+// schema nodes and the problems it finds. A schema that needs more, such
+// as a chain of oneOf that doubles at every level, fails the validation
+// instead of running for ever, and so does a value with more problems,
+// such as many objects each missing many required names.
 const MaxValidationSteps = 100_000
 
 // maxSchemaDepth bounds how deeply schemas nest, both when a schema is
@@ -64,6 +66,10 @@ var nonNegativeIntegerKeywords = []string{"minLength", "maxLength", "minItems", 
 type CompiledSchema struct {
 	root     *Schema
 	patterns map[*Object]*pattern
+	// enumText and constText hold each enum and const value as JSON, the
+	// text a problem quotes, written once instead of once per problem.
+	enumText  map[*Object]string
+	constText map[*Object]string
 	// now is the clock the pattern budget reads; nil means time.Now.
 	// Tests set it before the first validation.
 	now func() time.Time
@@ -75,7 +81,7 @@ type CompiledSchema struct {
 // not resolve or is not local, and a pattern that is invalid or has nested
 // quantifiers. The pointer locates the node inside the schema.
 func CompileSchema(s *Schema) (*CompiledSchema, error) {
-	c := &CompiledSchema{root: s, patterns: map[*Object]*pattern{}}
+	c := &CompiledSchema{root: s, patterns: map[*Object]*pattern{}, enumText: map[*Object]string{}, constText: map[*Object]string{}}
 	if err := c.walk(s, "", 0); err != nil {
 		return nil, err
 	}
@@ -105,6 +111,8 @@ func ValidateJSON(s *Schema, v any, path string) ([]string, error) {
 // pointer. The error is set, and the problems are nil, when the evaluation
 // cannot finish: it nests deeper than 64 levels, takes more than
 // MaxValidationSteps steps, or follows a $ref cycle that consumes nothing.
+// A step is a visit to a schema node or a problem found, so the problems
+// one validation can return are bounded too.
 //
 // V is a decoded value (nil, bool, float64, string, []any or *Object), or
 // an ordinary Go value that stands for JSON, which is read as that JSON:
@@ -174,7 +182,7 @@ func hasOwn(v any, name string) bool {
 		return name == "length" || (ok && n < uint64(len(v)))
 	case string:
 		n, ok := arrayIndex(name)
-		return name == "length" || (ok && n < uint64(len(utf16.Encode([]rune(v)))))
+		return name == "length" || (ok && n < uint64(len(jstext.Units(v))))
 	}
 	return false
 }
@@ -323,6 +331,10 @@ func (c *CompiledSchema) walk(schema any, path string, depth int) error {
 		if _, isList := e.([]any); !isList {
 			return bad("enum", "an array")
 		}
+		c.enumText[s] = jsonText(e)
+	}
+	if v, ok := s.Get("const"); ok {
+		c.constText[s] = jsonText(v)
 	}
 	for _, key := range []string{"minimum", "maximum"} {
 		if v, ok := s.Get(key); ok {
@@ -431,6 +443,19 @@ func matchesType(t string, v any) bool {
 	return false
 }
 
+// checkNumber applies the numeric keywords of s to v.
+func checkNumber(s *Object, v float64, fail func(string) error) error {
+	if m, ok := s.Get("minimum"); ok && v < m.(float64) {
+		if err := fail("must be >= " + jsNumber(m.(float64))); err != nil {
+			return err
+		}
+	}
+	if m, ok := s.Get("maximum"); ok && v > m.(float64) {
+		return fail("must be <= " + jsNumber(m.(float64)))
+	}
+	return nil
+}
+
 // deepEqual compares two decoded values as the reference does: numbers by
 // value (so NaN equals nothing), arrays item by item, objects by their keys
 // in any order.
@@ -480,19 +505,36 @@ func deepEqual(a, b any) bool {
 	return false
 }
 
-// check validates v at path against schema node s. Problems go to errs; the
-// error stops the whole evaluation. Every call is one step. active holds the
-// $refs followed so far at the same value and schema position; following
-// one of them again would make no progress.
-func (e *evaluation) check(s *Object, v any, path string, errs *[]string, depth int, active []string) error {
-	if depth > maxSchemaDepth {
-		return fmt.Errorf("%s: schema nesting deeper than %d", path, maxSchemaDepth)
-	}
+// step counts one step of the evaluation at path.
+func (e *evaluation) step(path string) error {
 	e.steps++
 	if e.steps > MaxValidationSteps {
 		return fmt.Errorf("%s: schema evaluation too large (over %d steps)", path, MaxValidationSteps)
 	}
-	fail := func(msg string) { *errs = append(*errs, path+": "+msg) }
+	return nil
+}
+
+// add appends problem p, found at path, to errs; each problem is a step.
+func (e *evaluation) add(errs *[]string, path, p string) error {
+	if err := e.step(path); err != nil {
+		return err
+	}
+	*errs = append(*errs, p)
+	return nil
+}
+
+// check validates v at path against schema node s. Problems go to errs; the
+// error stops the whole evaluation. Every call is one step, and so is every
+// problem. active holds the $refs followed so far at the same value and
+// schema position; following one of them again would make no progress.
+func (e *evaluation) check(s *Object, v any, path string, errs *[]string, depth int, active []string) error {
+	if depth > maxSchemaDepth {
+		return fmt.Errorf("%s: schema nesting deeper than %d", path, maxSchemaDepth)
+	}
+	if err := e.step(path); err != nil {
+		return err
+	}
+	fail := func(msg string) error { return e.add(errs, path, path+": "+msg) }
 	// Same value, same schema position: the refs followed so far stay active.
 	matches := func(sub any) (bool, error) {
 		var subErrs []string
@@ -531,17 +573,21 @@ func (e *evaluation) check(s *Object, v any, path string, errs *[]string, depth 
 			}
 		}
 		if !hit {
-			fail("must be " + strings.Join(names, " or "))
-			return nil
+			return fail("must be " + strings.Join(names, " or "))
 		}
 	}
 	if enum, ok := s.Get("enum"); ok {
 		if !slices.ContainsFunc(enum.([]any), func(x any) bool { return deepEqual(x, v) }) {
-			fail("must be one of " + jsonText(enum))
+			// One concatenation: the enum's text can be large.
+			if err := e.add(errs, path, path+": must be one of "+e.c.enumText[s]); err != nil {
+				return err
+			}
 		}
 	}
 	if want, ok := s.Get("const"); ok && !deepEqual(want, v) {
-		fail("must equal " + jsonText(want))
+		if err := e.add(errs, path, path+": must equal "+e.c.constText[s]); err != nil {
+			return err
+		}
 	}
 
 	if anyOf, ok := s.Get("anyOf"); ok {
@@ -557,7 +603,9 @@ func (e *evaluation) check(s *Object, v any, path string, errs *[]string, depth 
 			}
 		}
 		if !hit {
-			fail("must match at least one of anyOf")
+			if err := fail("must match at least one of anyOf"); err != nil {
+				return err
+			}
 		}
 	}
 	if oneOf, ok := s.Get("oneOf"); ok {
@@ -572,25 +620,26 @@ func (e *evaluation) check(s *Object, v any, path string, errs *[]string, depth 
 			}
 		}
 		if n != 1 {
-			fail(fmt.Sprintf("must match exactly one of oneOf (matched %d)", n))
+			if err := fail(fmt.Sprintf("must match exactly one of oneOf (matched %d)", n)); err != nil {
+				return err
+			}
 		}
 	}
 
 	switch v := v.(type) {
 	case float64:
-		if m, ok := s.Get("minimum"); ok && v < m.(float64) {
-			fail("must be >= " + jsNumber(m.(float64)))
-		}
-		if m, ok := s.Get("maximum"); ok && v > m.(float64) {
-			fail("must be <= " + jsNumber(m.(float64)))
-		}
+		return checkNumber(s, v, fail)
 	case string:
-		n := float64(utf8.RuneCountInString(v))
+		n := float64(jstext.CodePointLen(v))
 		if m, ok := s.Get("minLength"); ok && n < m.(float64) {
-			fail("must have at least " + jsNumber(m.(float64)) + " characters")
+			if err := fail("must have at least " + jsNumber(m.(float64)) + " characters"); err != nil {
+				return err
+			}
 		}
 		if m, ok := s.Get("maxLength"); ok && n > m.(float64) {
-			fail("must have at most " + jsNumber(m.(float64)) + " characters")
+			if err := fail("must have at most " + jsNumber(m.(float64)) + " characters"); err != nil {
+				return err
+			}
 		}
 		if p, ok := s.Get("pattern"); ok {
 			source := p.(string)
@@ -602,18 +651,22 @@ func (e *evaluation) check(s *Object, v any, path string, errs *[]string, depth 
 			e.matching += e.now().Sub(start)
 			switch {
 			case err != nil:
-				fail(fmt.Sprintf("could not be matched against pattern %s within %s", source, patternTimeout))
+				return fail(fmt.Sprintf("could not be matched against pattern %s within %s", source, patternTimeout))
 			case !matched:
-				fail("must match pattern " + source)
+				return fail("must match pattern " + source)
 			}
 		}
 	case []any:
 		n := float64(len(v))
 		if m, ok := s.Get("minItems"); ok && n < m.(float64) {
-			fail("must have at least " + jsNumber(m.(float64)) + " items")
+			if err := fail("must have at least " + jsNumber(m.(float64)) + " items"); err != nil {
+				return err
+			}
 		}
 		if m, ok := s.Get("maxItems"); ok && n > m.(float64) {
-			fail("must have at most " + jsNumber(m.(float64)) + " items")
+			if err := fail("must have at most " + jsNumber(m.(float64)) + " items"); err != nil {
+				return err
+			}
 		}
 		if items, ok := s.Get("items"); ok {
 			for i, item := range v {
@@ -630,7 +683,9 @@ func (e *evaluation) check(s *Object, v any, path string, errs *[]string, depth 
 		if required, ok := s.Get("required"); ok {
 			for _, name := range required.([]any) {
 				if !v.Has(name.(string)) {
-					*errs = append(*errs, path+"/"+escapeSegment(name.(string))+": is required")
+					if err := e.add(errs, path, path+"/"+escapeSegment(name.(string))+": is required"); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -643,6 +698,7 @@ func (e *evaluation) check(s *Object, v any, path string, errs *[]string, depth 
 				if err := e.check(names.(*Object), name, at, &sub, depth+1, nil); err != nil {
 					return err
 				}
+				// Each was a step when the name's check found it.
 				for _, p := range sub {
 					*errs = append(*errs, at+": property name "+p[len(at)+2:])
 				}
@@ -653,7 +709,9 @@ func (e *evaluation) check(s *Object, v any, path string, errs *[]string, depth 
 					return err
 				}
 			case additional == false:
-				*errs = append(*errs, at+": unexpected property")
+				if err := e.add(errs, at, at+": unexpected property"); err != nil {
+					return err
+				}
 			case isObject(additional):
 				if err := e.check(additional.(*Object), item, at, errs, depth+1, nil); err != nil {
 					return err

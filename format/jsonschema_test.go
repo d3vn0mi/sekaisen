@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -651,4 +652,144 @@ func readJSONStrings(t *testing.T, path string) []string {
 		out[i], _ = s.(string)
 	}
 	return out
+}
+
+// Problems count as validation steps, so a value with many problems stops
+// at MaxValidationSteps instead of growing the list without bound: 5000
+// objects each missing 5000 required names would be 25 M problems. Object
+// i takes steps 2+5001i to 1+5001(i+1), so the limit falls inside object 19.
+func TestValidatorProblemBound(t *testing.T) {
+	names := make([]any, 5000)
+	for i := range names {
+		names[i] = "a"
+	}
+	required := NewObject()
+	required.Set("required", names)
+	s := NewObject()
+	s.Set("items", required)
+	values := make([]any, 5000)
+	for i := range values {
+		values[i] = NewObject()
+	}
+	start := time.Now()
+	_, err := ValidateJSON(s, values, "")
+	wantError(t, err, `^/19: schema evaluation too large \(over 100000 steps\)$`)
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("took %s", took)
+	}
+
+	// Just under the limit the problems are all there: 19 objects take
+	// 1 + 19*5001 = 95020 steps.
+	problems, err := ValidateJSON(s, values[:19], "")
+	if err != nil || len(problems) != 19*5000 {
+		t.Errorf("%d problems, %v", len(problems), err)
+	}
+}
+
+// A failing enum quotes the whole enum, written once per schema node rather
+// than once per problem: 2000 values against a 103 KB enum allocate the
+// problems' own text and little more. The problems alone are about 2000
+// times the enum, so the bound is on what the validation allocates beyond
+// them.
+func TestValidatorEnumTextOnce(t *testing.T) {
+	enum := make([]any, 10_000)
+	for i := range enum {
+		enum[i] = fmt.Sprintf("v%07d", i)
+	}
+	node := NewObject()
+	node.Set("enum", enum)
+	s := NewObject()
+	s.Set("items", node)
+	c, err := CompileSchema(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := c.enumText[node]
+	if len(text) < 100_000 {
+		t.Fatalf("enum text is %d bytes", len(text))
+	}
+	values := make([]any, 2000)
+	for i := range values {
+		values[i] = "z"
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	problems, err := c.Validate(values, "")
+	runtime.ReadMemStats(&after)
+	if err != nil || len(problems) != 2000 {
+		t.Fatalf("%d problems, %v", len(problems), err)
+	}
+	if problems[7] != "/7: must be one of "+text {
+		t.Errorf("problem %.80q", problems[7])
+	}
+	var size uint64
+	for _, p := range problems {
+		size += uint64(len(p))
+	}
+	if extra := after.TotalAlloc - before.TotalAlloc - size; extra > 10<<20 {
+		t.Errorf("allocated %d bytes beyond the %d of the problems", extra, size)
+	}
+
+	// A const is written once too.
+	want := NewObject()
+	want.Set("const", enum)
+	c, err = CompileSchema(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems, _ := c.Validate("z", ""); len(problems) != 1 || problems[0] != ": must equal "+c.constText[want] {
+		t.Errorf("problems %.80q", problems)
+	}
+}
+
+// Each problem the validation finds is a step, wherever it is found:
+// unexpected properties, a failed anyOf's branches and the numeric bounds.
+func TestValidatorProblemsAreSteps(t *testing.T) {
+	big := NewObject()
+	for i := range MaxValidationSteps {
+		big.Set(fmt.Sprintf("k%d", i), nil)
+	}
+	_, err := ValidateJSON(sch(t, `{additionalProperties: false}`), big, "")
+	wantError(t, err, `^/k99999: schema evaluation too large \(over 100000 steps\)$`)
+
+	many := make([]any, MaxValidationSteps/2+1)
+	for i := range many {
+		many[i] = 5.0
+	}
+	for _, schemaText := range []string{
+		`{items: {minimum: 6, maximum: 4}}`,
+		`{items: {anyOf: [{minimum: 6}]}}`,
+		`{items: {oneOf: [{minimum: 6}]}}`,
+		`{items: {enum: [1]}}`,
+		`{items: {const: 1}}`,
+		`{items: {type: string}}`,
+	} {
+		_, err := ValidateJSON(sch(t, schemaText), many, "")
+		wantError(t, err, `schema evaluation too large \(over 100000 steps\)$`)
+	}
+	strs := make([]any, MaxValidationSteps/2+1)
+	for i := range strs {
+		strs[i] = "ab"
+	}
+	for _, schemaText := range []string{`{items: {minLength: 3}}`, `{items: {maxLength: 1}}`, `{items: {pattern: "^x"}}`, `{items: {minLength: 3, maxLength: 1}}`} {
+		_, err := ValidateJSON(sch(t, schemaText), strs, "")
+		wantError(t, err, `schema evaluation too large \(over 100000 steps\)$`)
+	}
+	lists := make([]any, MaxValidationSteps/2+1)
+	for i := range lists {
+		lists[i] = []any{}
+	}
+	for _, schemaText := range []string{`{items: {minItems: 1}}`, `{items: {minItems: 1, maxItems: -0}}`} {
+		_, err := ValidateJSON(sch(t, schemaText), lists, "")
+		wantError(t, err, `schema evaluation too large \(over 100000 steps\)$`)
+	}
+	objs := make([]any, MaxValidationSteps/2+1)
+	for i := range objs {
+		o := NewObject()
+		o.Set("x", nil)
+		objs[i] = o
+	}
+	_, err = ValidateJSON(sch(t, `{items: {propertyNames: {minLength: 2}}}`), objs, "")
+	wantError(t, err, `schema evaluation too large \(over 100000 steps\)$`)
 }
