@@ -78,14 +78,16 @@ type StageRunFilter struct {
 type AttemptKey struct { RunID, Stage string; Visit, RetryIndex int }
 type InsertOptions struct{ CancelAction bool }
 
-var ErrNested, ErrDuplicate, ErrImmutable, ErrConflict error
+var ErrNested, ErrDuplicate, ErrImmutable, ErrConflict, ErrTxDone error
 ```
 
 `ErrImmutable` is an update that changes an identity column (`ID`, `RunID`, `Stage`, `Attempt`,
 `Visit`, `RetryIndex`, `IdempotencyKey`, `CreatedAt`, `InsertSeq`, or a run's `PipelineID`,
 `DefHash`, `CreatedAt`). `ErrConflict` is not returned by a `Tx` method: the engine returns it from
 a body that lost a compare-and-set it cannot continue past, and a store returns it when it detects
-a race itself.
+a race itself. `ErrImmutable` is checked before the version, so it is returned whatever the version.
+`ErrTxDone` is any `Tx` call after its `InTx` returned. The contract has no foreign keys: an insert
+that names a missing run or stage run is the caller's error, and a store may refuse it or not.
 
 ## Row types
 
