@@ -1,0 +1,127 @@
+package engine
+
+import (
+	"fmt"
+	"slices"
+	"sync"
+
+	"github.com/d3vn0mi/sekaisen/store"
+)
+
+// Event is something the engine did, delivered to the listeners of
+// Subscribe once the transaction that did it has committed: StageChanged,
+// RunEnded, GateOpened or GateReminder.
+type Event interface{ isEvent() }
+
+// StageChanged is a stage run that changed state. From is empty for a new
+// stage run.
+type StageChanged struct {
+	RunID      string
+	StageRunID string
+	Stage      string
+	From       store.StageRunState
+	To         store.StageRunState
+}
+
+// RunEnded is a run that ended, in the stage it ended in.
+type RunEnded struct {
+	RunID  string
+	Status store.RunStatus
+	Stage  string
+}
+
+// GateOpened is a gate that began waiting.
+type GateOpened struct {
+	RunID      string
+	StageRunID string
+	Stage      string
+	Prompt     *string
+	Outcomes   []string
+}
+
+// GateReminder is an operator gate still open past its timeout. Reminder
+// counts from 1.
+type GateReminder struct {
+	RunID      string
+	StageRunID string
+	Stage      string
+	Prompt     *string
+	Outcomes   []string
+	Reminder   int
+}
+
+func (StageChanged) isEvent() {}
+func (RunEnded) isEvent()     {}
+func (GateOpened) isEvent()   {}
+func (GateReminder) isEvent() {}
+
+type listener struct {
+	id int
+	fn func(Event)
+}
+
+// listeners holds the functions Subscribe added, in the order they were
+// added.
+type listeners struct {
+	mu   sync.Mutex
+	next int
+	fns  []listener
+}
+
+func (l *listeners) add(fn func(Event)) (cancel func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.next++
+	id := l.next
+	l.fns = append(l.fns, listener{id: id, fn: fn})
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for i, x := range l.fns {
+			if x.id == id {
+				l.fns = append(l.fns[:i:i], l.fns[i+1:]...)
+				return
+			}
+		}
+	}
+}
+
+func (l *listeners) snapshot() []listener {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.fns)
+}
+
+// Subscribe calls fn with every event from now on, after the transaction
+// that made it commits, in commit order and on the goroutine that
+// committed. fn must not block for long: the call that committed waits for
+// it. A listener that panics is recovered and reported through OnError; the
+// other listeners still get the event. cancel stops the calls; it may be
+// called more than once.
+func (e *Engine) Subscribe(fn func(Event)) (cancel func()) {
+	return e.listeners.add(fn)
+}
+
+// emit delivers events that have committed, in the order they were queued.
+// The listener list is read once, so a listener that subscribes or cancels
+// changes only later deliveries.
+func (e *Engine) emit(events []Event) {
+	if len(events) == 0 {
+		return
+	}
+	fns := e.listeners.snapshot()
+	for _, ev := range events {
+		for _, l := range fns {
+			e.deliver(l.fn, ev)
+		}
+	}
+}
+
+func (e *Engine) deliver(fn func(Event), ev Event) {
+	defer func() {
+		if r := recover(); r != nil {
+			e.report("an event listener panicked", fmt.Errorf("%v", r))
+		}
+	}()
+	fn(ev)
+}
