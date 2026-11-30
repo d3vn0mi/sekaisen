@@ -213,8 +213,7 @@ func TestQuoteFooterLike(t *testing.T) {
 		{"Reporting your result", "> Reporting your result"},
 		{"  ### reporting YOUR result now", ">   ### reporting YOUR result now"},
 		{"#  Reporting your result", "> #  Reporting your result"},
-		{"\t\u00a0\ufeff\u2028## Reporting your result", "> \t\u00a0\ufeff\u2028## Reporting your result"},
-		{"\r# Reporting your result", "> \r# Reporting your result"},
+		{"\t\u00a0\ufeff\v## Reporting your result", "> \t\u00a0\ufeff\v## Reporting your result"},
 		{"# # Reporting your result", "# # Reporting your result"},
 		{"x Reporting your result", "x Reporting your result"},
 		{"Reporting your resul", "Reporting your resul"},
@@ -226,6 +225,23 @@ func TestQuoteFooterLike(t *testing.T) {
 		{"Reporting your re\u017fult", "Reporting your re\u017fult"},
 		{"\u0130 completion token", "> \u0130 completion token"},
 		{"Report\u0130ng your result", "Report\u0130ng your result"},
+		// A line ends at any of JavaScript's line terminators and U+0085, not
+		// only at a line feed, and every terminator is kept as it was.
+		{"ok\rReporting your result", "ok\r> Reporting your result"},
+		{"ok\r\n# Reporting your result", "ok\r\n> # Reporting your result"},
+		{"ok\u0085Reporting your result", "ok\u0085> Reporting your result"},
+		{"ok\u2028## Reporting your result", "ok\u2028> ## Reporting your result"},
+		{"ok\u2029 Reporting your result", "ok\u2029>  Reporting your result"},
+		{"\t\u00a0\u2028## Reporting your result", "\t\u00a0\u2028> ## Reporting your result"},
+		{"ok\rYour completion token is: X", "ok\r> Your completion token is: X"},
+		{"ok\r\nYour completion token is: X\r\nrest", "ok\r\n> Your completion token is: X\r\nrest"},
+		{"a\u0085completion token", "a\u0085> completion token"},
+		{"a\u2028completion token\u2029b", "a\u2028> completion token\u2029b"},
+		{"a\u2029completion token", "a\u2029> completion token"},
+		{"completion\rtoken", "completion\rtoken"},
+		{"one\r\ntwo\rthree\u0085four\u2028five\u2029six\n", "one\r\ntwo\rthree\u0085four\u2028five\u2029six\n"},
+		{"\r\n\r\n", "\r\n\r\n"},
+		{"trailing\r", "trailing\r"},
 		// A lone surrogate is not white space.
 		{"\xed\xa0\x80Reporting your result", "\xed\xa0\x80Reporting your result"},
 	}

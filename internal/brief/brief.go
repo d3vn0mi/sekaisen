@@ -6,6 +6,7 @@ package brief
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/d3vn0mi/sekaisen/format"
 	"github.com/d3vn0mi/sekaisen/internal/jstext"
@@ -143,14 +144,44 @@ func footer(token string, outcomes *format.Map[format.Outcome]) string {
 // one that starts with optional white space and "#" characters followed
 // by "Reporting your result" in any ASCII case. Substituted values and
 // notes are untrusted agent output, so they go through it.
+//
+// A line ends at "\r\n", "\r", "\n", U+0085, U+2028 or U+2029, since a
+// Markdown reader or a model may break a line at any of them; every
+// terminator is kept as it was. The reference ends lines only at "\n", so
+// this quotes a superset of what it quotes, and the same for text whose
+// only terminator is "\n".
 func QuoteFooterLike(text string) string {
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		if containsFoldASCII(line, "completion token") || footerHeading(line) {
-			lines[i] = "> " + line
+	var b strings.Builder
+	b.Grow(len(text))
+	for len(text) > 0 {
+		end, next := lineEnd(text)
+		if line := text[:end]; containsFoldASCII(line, "completion token") || footerHeading(line) {
+			b.WriteString("> ")
+		}
+		b.WriteString(text[:next])
+		text = text[next:]
+	}
+	return b.String()
+}
+
+// lineEnd is where the first line of s ends and where the next one starts,
+// after its terminator; both are len(s) for a last line without one.
+func lineEnd(s string) (end, next int) {
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '\n':
+			return i, i + 1
+		case s[i] == '\r':
+			if strings.HasPrefix(s[i+1:], "\n") {
+				return i, i + 2
+			}
+			return i, i + 1
+		case strings.HasPrefix(s[i:], "\u0085"), strings.HasPrefix(s[i:], "\u2028"), strings.HasPrefix(s[i:], "\u2029"):
+			_, n := utf8.DecodeRuneInString(s[i:])
+			return i, i + n
 		}
 	}
-	return strings.Join(lines, "\n")
+	return len(s), len(s)
 }
 
 // footerHeading reports whether line starts with optional white space, "#"
