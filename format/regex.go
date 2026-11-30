@@ -10,6 +10,8 @@ import (
 
 	"github.com/dlclark/regexp2"
 	"github.com/dlclark/regexp2/syntax"
+
+	"github.com/d3vn0mi/sekaisen/internal/jstext"
 )
 
 // patternTimeout bounds one match of a schema pattern against one string.
@@ -60,14 +62,10 @@ func (p *pattern) match(s string) (bool, error) {
 }
 
 // utf16Units is s as JavaScript sees it: one rune per UTF-16 code unit, so a
-// character outside the Basic Multilingual Plane becomes its two surrogates.
+// character outside the Basic Multilingual Plane becomes its two surrogates
+// and a lone surrogate stays itself.
 func utf16Units(s string) []rune {
-	units := utf16.Encode([]rune(s))
-	out := make([]rune, len(units))
-	for i, u := range units {
-		out[i] = rune(u)
-	}
-	return out
+	return jstext.Units(s)
 }
 
 // hasNestedQuantifiers refuses a quantified group that itself contains a

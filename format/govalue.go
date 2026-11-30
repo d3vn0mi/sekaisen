@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // plainValue converts v, at pointer path, to the decoded set the validator
@@ -26,15 +27,38 @@ import (
 // text), is an error, as is a value that holds itself. A value already in
 // the decoded set is returned as it is.
 func plainValue(v any, path string) (any, error) {
-	p := plainer{}
-	return p.value(v, path)
+	p := plainer{root: path}
+	return p.value(v)
 }
 
 // plainer converts one value. done holds each container already converted,
 // so a value that holds another one many times converts it once; nil while
-// converting marks a container in progress.
+// converting marks a container in progress. The pointer to the value being
+// converted is root followed by segs, joined only for an error, so a deeply
+// nested value does not build a path at every level.
 type plainer struct {
 	done map[container]any
+	root string
+	segs []string
+}
+
+// path is the pointer to the value being converted.
+func (p *plainer) path() string {
+	var b strings.Builder
+	b.WriteString(p.root)
+	for _, s := range p.segs {
+		b.WriteByte('/')
+		b.WriteString(s)
+	}
+	return b.String()
+}
+
+// item converts v, the member seg of the value being converted.
+func (p *plainer) item(v any, seg string) (any, error) {
+	p.segs = append(p.segs, seg)
+	res, err := p.value(v)
+	p.segs = p.segs[:len(p.segs)-1]
+	return res, err
 }
 
 // container identifies a slice, map or Object by its type, its first
@@ -50,7 +74,7 @@ var errHoldsItself = errors.New("value holds itself")
 // jsonNumber is the grammar of a JSON number.
 var jsonNumber = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
 
-func (p *plainer) value(v any, path string) (any, error) {
+func (p *plainer) value(v any) (any, error) {
 	switch x := v.(type) {
 	case nil, bool, float64, string:
 		return v, nil
@@ -58,7 +82,7 @@ func (p *plainer) value(v any, path string) (any, error) {
 		// ParseFloat alone is looser than JSON: it takes "+1", "NaN",
 		// "Inf" and hex floats, which encoding/json refuses to write.
 		if !jsonNumber.MatchString(string(x)) {
-			return nil, fmt.Errorf("%s: json.Number %q is not a number", path, string(x))
+			return nil, fmt.Errorf("%s: json.Number %q is not a number", p.path(), string(x))
 		}
 		// The grammar admits only finite text; past the float64 range it
 		// rounds to an infinity, as JavaScript's Number does.
@@ -68,9 +92,9 @@ func (p *plainer) value(v any, path string) (any, error) {
 		if x == nil {
 			return v, nil
 		}
-		return p.once(v, x.Len(), path, func() (any, error) { return p.object(x, path) })
+		return p.once(v, x.Len(), func() (any, error) { return p.object(x) })
 	case []byte:
-		return nil, fmt.Errorf("%s: unsupported value of Go type %T", path, v)
+		return nil, fmt.Errorf("%s: unsupported value of Go type %T", p.path(), v)
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
@@ -94,21 +118,21 @@ func (p *plainer) value(v any, path string) (any, error) {
 		if rv.Type().Elem().Kind() == reflect.Uint8 {
 			break
 		}
-		return p.once(v, rv.Len(), path, func() (any, error) { return p.list(rv, path) })
+		return p.once(v, rv.Len(), func() (any, error) { return p.list(rv) })
 	case reflect.Array:
-		return p.list(rv, path)
+		return p.list(rv)
 	case reflect.Map:
 		if rv.Type().Key().Kind() != reflect.String {
 			break
 		}
-		return p.once(v, rv.Len(), path, func() (any, error) { return p.mapping(rv, path) })
+		return p.once(v, rv.Len(), func() (any, error) { return p.mapping(rv) })
 	}
-	return nil, fmt.Errorf("%s: unsupported value of Go type %T", path, v)
+	return nil, fmt.Errorf("%s: unsupported value of Go type %T", p.path(), v)
 }
 
 // once converts the container v with convert, or returns what an earlier
 // conversion of it gave.
-func (p *plainer) once(v any, n int, path string, convert func() (any, error)) (any, error) {
+func (p *plainer) once(v any, n int, convert func() (any, error)) (any, error) {
 	rv := reflect.ValueOf(v)
 	if n == 0 || rv.IsNil() {
 		return convert()
@@ -116,7 +140,7 @@ func (p *plainer) once(v any, n int, path string, convert func() (any, error)) (
 	key := container{t: rv.Type(), ptr: rv.Pointer(), n: n}
 	if res, seen := p.done[key]; seen {
 		if res == nil {
-			return nil, fmt.Errorf("%s: %w", path, errHoldsItself)
+			return nil, fmt.Errorf("%s: %w", p.path(), errHoldsItself)
 		}
 		return res, nil
 	}
@@ -134,7 +158,7 @@ func (p *plainer) once(v any, n int, path string, convert func() (any, error)) (
 
 // list converts a slice or array. A []any whose items need no change is
 // returned as it is.
-func (p *plainer) list(rv reflect.Value, path string) (any, error) {
+func (p *plainer) list(rv reflect.Value) (any, error) {
 	same, isAny := rv.Interface().([]any)
 	if isAny && same == nil {
 		return same, nil
@@ -143,7 +167,7 @@ func (p *plainer) list(rv reflect.Value, path string) (any, error) {
 	changed := !isAny
 	for i := range out {
 		item := rv.Index(i).Interface()
-		v, err := p.value(item, path+"/"+strconv.Itoa(i))
+		v, err := p.item(item, strconv.Itoa(i))
 		if err != nil {
 			return nil, err
 		}
@@ -156,11 +180,11 @@ func (p *plainer) list(rv reflect.Value, path string) (any, error) {
 	return out, nil
 }
 
-func (p *plainer) object(o *Object, path string) (any, error) {
+func (p *plainer) object(o *Object) (any, error) {
 	var out *Object
 	for i, k := range o.keys {
 		item := o.vals[k]
-		v, err := p.value(item, path+"/"+escapeSegment(k))
+		v, err := p.item(item, escapeSegment(k))
 		if err != nil {
 			return nil, err
 		}
@@ -180,7 +204,7 @@ func (p *plainer) object(o *Object, path string) (any, error) {
 	return out, nil
 }
 
-func (p *plainer) mapping(rv reflect.Value, path string) (any, error) {
+func (p *plainer) mapping(rv reflect.Value) (any, error) {
 	keys := make([]string, 0, rv.Len())
 	byName := make(map[string]reflect.Value, rv.Len())
 	for it := rv.MapRange(); it.Next(); {
@@ -191,7 +215,7 @@ func (p *plainer) mapping(rv reflect.Value, path string) (any, error) {
 	slices.Sort(keys)
 	out := NewObject()
 	for _, k := range keys {
-		v, err := p.value(byName[k].Interface(), path+"/"+escapeSegment(k))
+		v, err := p.item(byName[k].Interface(), escapeSegment(k))
 		if err != nil {
 			return nil, err
 		}

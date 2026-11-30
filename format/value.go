@@ -13,8 +13,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/d3vn0mi/sekaisen/internal/jstext"
 )
 
 // A decoded YAML value is one of: nil, bool, float64, string, []any or
@@ -538,12 +541,15 @@ func appendNumber(b []byte, f float64) []byte {
 }
 
 // appendString writes s as a JSON string the way JSON.stringify does: only
-// the quote, the backslash and control characters are escaped. Bytes that
-// are not UTF-8 are written as U+FFFD.
+// the quote, the backslash, control characters and lone surrogates are
+// escaped. A lone surrogate is read from its three-byte form (see
+// jstext.DecodeRune); other bytes that are not UTF-8 are written as U+FFFD.
 func appendString(b []byte, s string) []byte {
 	const hex = "0123456789abcdef"
 	b = append(b, '"')
-	for _, r := range s {
+	for len(s) > 0 {
+		r, n := jstext.DecodeRune(s)
+		s = s[n:]
 		switch r {
 		case '"':
 			b = append(b, '\\', '"')
@@ -560,10 +566,13 @@ func appendString(b []byte, s string) []byte {
 		case '\t':
 			b = append(b, '\\', 't')
 		default:
-			if r < 0x20 {
+			switch {
+			case r < 0x20:
 				b = append(b, '\\', 'u', '0', '0', hex[r>>4], hex[r&0xf])
-			} else {
-				b = append(b, string(r)...)
+			case r >= 0xD800 && r <= 0xDFFF:
+				b = append(b, '\\', 'u', hex[r>>12], hex[r>>8&0xf], hex[r>>4&0xf], hex[r&0xf])
+			default:
+				b = utf8.AppendRune(b, r)
 			}
 		}
 	}
