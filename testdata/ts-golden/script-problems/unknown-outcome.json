@@ -1,0 +1,16 @@
+[
+  "stages.draft[0]: unknown outcome \"maybe\"; declared: drafted, blocked",
+  "stages.draft[1]: unknown outcome 3; declared: drafted, blocked",
+  "stages.draft[2]: unknown outcome null; declared: drafted, blocked",
+  "stages.draft[3]: unknown ending \"exploded\"; one of no_result, lost, timeout, usage_limited, turn_error",
+  "stages.draft[4]: unknown ending \"ok\"; one of no_result, lost, timeout, usage_limited, turn_error",
+  "stages.draft[5]: draft is an agent stage; use outcome, progress or ending",
+  "stages.draft[6]: progress takes a note, a non-empty string",
+  "stages.draft[7]: progress takes a note, a non-empty string",
+  "stages.draft[8]: a visit must be a mapping",
+  "stages.review[0]: unknown outcome \"maybe\"; declared: approve, reject",
+  "stages.review[1]: unknown outcome [\"approve\"]; declared: approve, reject",
+  "stages.review[2]: review is a gate; use resolve, or ending: timeout",
+  "stages.review[3]: a gate's only ending is timeout",
+  "stages.review[4]: review is a gate; use resolve, or ending: timeout"
+]

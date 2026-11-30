@@ -1,0 +1,8 @@
+# Sections of the wrong shape.
+inputs: { topic: rust }
+stages:
+  draft: { outcome: drafted }
+  review: []
+actions: { demo.publish: ok }
+checks: [ demo.ready ]
+facts: 3

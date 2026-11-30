@@ -1,0 +1,10 @@
+[
+  "stages.nope: no stage named nope",
+  "stages.publish: publish is an action stage; script its action under actions",
+  "stages.done: a end stage is not scripted",
+  "actions.demo.publish[0]: \"maybe\" is neither ok nor fail",
+  "actions.demo.publish[2]: true is neither ok nor fail",
+  "actions.demo.other: no action stage runs demo.other",
+  "checks.demo.ready: no check stage runs demo.ready",
+  "facts.demo.done: no gate polls demo.done"
+]

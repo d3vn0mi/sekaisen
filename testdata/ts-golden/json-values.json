@@ -1,0 +1,326 @@
+[
+  {
+    "case": "integer-like keys come first, in numeric order",
+    "text": "{\"b\":1,\"2\":2,\"10\":3}",
+    "stringify": "{\"2\":2,\"10\":3,\"b\":1}",
+    "bytes": 20
+  },
+  {
+    "case": "array-index keys end at 4294967294",
+    "text": "{\"b\":1,\"4294967295\":2,\"4294967294\":3,\"01\":4,\"-1\":5,\"1.5\":6,\"0\":7}",
+    "stringify": "{\"0\":7,\"4294967294\":3,\"b\":1,\"4294967295\":2,\"01\":4,\"-1\":5,\"1.5\":6}",
+    "bytes": 65
+  },
+  {
+    "case": "integer-like keys in a nested object",
+    "text": "{\"z\":{\"9\":0,\"y\":1,\"8\":2},\"1\":[{\"b\":0,\"0\":1}]}",
+    "stringify": "{\"1\":[{\"0\":1,\"b\":0}],\"z\":{\"8\":2,\"9\":0,\"y\":1}}",
+    "bytes": 45
+  },
+  {
+    "case": "duplicate keys: the last value at the first position",
+    "text": "{\"a\":1,\"b\":2,\"a\":3}",
+    "stringify": "{\"a\":3,\"b\":2}",
+    "bytes": 13
+  },
+  {
+    "case": "a __proto__ key is an ordinary key",
+    "text": "{\"__proto__\":1,\"a\":{\"__proto__\":[]}}",
+    "stringify": "{\"__proto__\":1,\"a\":{\"__proto__\":[]}}",
+    "bytes": 36
+  },
+  {
+    "case": "the empty key",
+    "text": "{\"\":\"\",\"a\":\"\"}",
+    "stringify": "{\"\":\"\",\"a\":\"\"}",
+    "bytes": 14
+  },
+  {
+    "case": "< > & stay as they are",
+    "text": "\"<>&\"",
+    "stringify": "\"<>&\"",
+    "bytes": 5
+  },
+  {
+    "case": "escaped < > & are written plain",
+    "text": "\"\\u003c\\u003e\\u0026\"",
+    "stringify": "\"<>&\"",
+    "bytes": 5
+  },
+  {
+    "case": "U+2028 and U+2029 written raw in the text",
+    "text": "\"a b c\"",
+    "stringify": "\"a b c\"",
+    "bytes": 11
+  },
+  {
+    "case": "U+2028 and U+2029 escaped in the text",
+    "text": "\"a\\u2028b\\u2029c\"",
+    "stringify": "\"a b c\"",
+    "bytes": 11
+  },
+  {
+    "case": "an escaped lone high surrogate",
+    "text": "\"\\ud800\"",
+    "stringify": "\"\\ud800\"",
+    "bytes": 8
+  },
+  {
+    "case": "an escaped lone low surrogate",
+    "text": "\"x\\udc00y\"",
+    "stringify": "\"x\\udc00y\"",
+    "bytes": 10
+  },
+  {
+    "case": "a high surrogate followed by a letter",
+    "text": "\"\\ud83dx\"",
+    "stringify": "\"\\ud83dx\"",
+    "bytes": 9
+  },
+  {
+    "case": "an escaped surrogate pair",
+    "text": "\"\\ud83d\\ude00\"",
+    "stringify": "\"😀\"",
+    "bytes": 6
+  },
+  {
+    "case": "an escaped pair in the wrong order",
+    "text": "\"\\ude00\\ud83d\"",
+    "stringify": "\"\\ude00\\ud83d\"",
+    "bytes": 14
+  },
+  {
+    "case": "a raw astral character",
+    "text": "\"😀\"",
+    "stringify": "\"😀\"",
+    "bytes": 6
+  },
+  {
+    "case": "a lone surrogate in a key",
+    "text": "{\"\\udfff\":1,\"\\ud800\\udc00\":2}",
+    "stringify": "{\"\\udfff\":1,\"𐀀\":2}",
+    "bytes": 21
+  },
+  {
+    "case": "control characters",
+    "text": "\"\\u0000\\u0001\\u001f\\b\\f\\n\\r\\t\\u007f\"",
+    "stringify": "\"\\u0000\\u0001\\u001f\\b\\f\\n\\r\\t\"",
+    "bytes": 31
+  },
+  {
+    "case": "an escaped solidus, quote and backslash",
+    "text": "\"\\/\\\"\\\\\"",
+    "stringify": "\"/\\\"\\\\\"",
+    "bytes": 7
+  },
+  {
+    "case": "escaped non-ASCII letters",
+    "text": "\"\\u00e9\\u20ac\\u00A0\"",
+    "stringify": "\"é€ \"",
+    "bytes": 9
+  },
+  {
+    "case": "raw non-ASCII letters",
+    "text": "\"é€ü\"",
+    "stringify": "\"é€ü\"",
+    "bytes": 9
+  },
+  {
+    "case": "minus zero",
+    "text": "-0",
+    "stringify": "0",
+    "bytes": 1
+  },
+  {
+    "case": "minus zero with a fraction",
+    "text": "-0.0",
+    "stringify": "0",
+    "bytes": 1
+  },
+  {
+    "case": "minus zero in an array",
+    "text": "[-0,0,-0e5]",
+    "stringify": "[0,0,0]",
+    "bytes": 7
+  },
+  {
+    "case": "zero",
+    "text": "0",
+    "stringify": "0",
+    "bytes": 1
+  },
+  {
+    "case": "1e21 switches to exponent form",
+    "text": "1e21",
+    "stringify": "1e+21",
+    "bytes": 5
+  },
+  {
+    "case": "1e20 is still written out",
+    "text": "1e20",
+    "stringify": "100000000000000000000",
+    "bytes": 21
+  },
+  {
+    "case": "a 21-digit integer",
+    "text": "123456789012345678901",
+    "stringify": "123456789012345680000",
+    "bytes": 21
+  },
+  {
+    "case": "2^53 + 1 rounds",
+    "text": "9007199254740993",
+    "stringify": "9007199254740992",
+    "bytes": 16
+  },
+  {
+    "case": "1e-7 is written in exponent form",
+    "text": "1e-7",
+    "stringify": "1e-7",
+    "bytes": 4
+  },
+  {
+    "case": "1e-6 is written out",
+    "text": "1e-6",
+    "stringify": "0.000001",
+    "bytes": 8
+  },
+  {
+    "case": "0.000001 is written out",
+    "text": "0.000001",
+    "stringify": "0.000001",
+    "bytes": 8
+  },
+  {
+    "case": "0.1",
+    "text": "0.1",
+    "stringify": "0.1",
+    "bytes": 3
+  },
+  {
+    "case": "0.1 + 0.2",
+    "text": "0.30000000000000004",
+    "stringify": "0.30000000000000004",
+    "bytes": 19
+  },
+  {
+    "case": "a fraction that is an integer",
+    "text": "1.0",
+    "stringify": "1",
+    "bytes": 1
+  },
+  {
+    "case": "an exponent that makes an integer",
+    "text": "1E2",
+    "stringify": "100",
+    "bytes": 3
+  },
+  {
+    "case": "a negative small number",
+    "text": "-1.25e-10",
+    "stringify": "-1.25e-10",
+    "bytes": 9
+  },
+  {
+    "case": "many digits with a negative exponent",
+    "text": "12345678901234567890e-30",
+    "stringify": "1.2345678901234568e-11",
+    "bytes": 22
+  },
+  {
+    "case": "a large exponent",
+    "text": "1.5e300",
+    "stringify": "1.5e+300",
+    "bytes": 8
+  },
+  {
+    "case": "the smallest denormal",
+    "text": "5e-324",
+    "stringify": "5e-324",
+    "bytes": 6
+  },
+  {
+    "case": "below the smallest denormal: zero",
+    "text": "2e-400",
+    "stringify": "0",
+    "bytes": 1
+  },
+  {
+    "case": "the largest double",
+    "text": "1.7976931348623157e308",
+    "stringify": "1.7976931348623157e+308",
+    "bytes": 23
+  },
+  {
+    "case": "past the largest double: Infinity, written as null",
+    "text": "1E400",
+    "stringify": "null",
+    "bytes": 4
+  },
+  {
+    "case": "past the largest negative double",
+    "text": "[-1E400]",
+    "stringify": "[null]",
+    "bytes": 6
+  },
+  {
+    "case": "true",
+    "text": "true",
+    "stringify": "true",
+    "bytes": 4
+  },
+  {
+    "case": "false",
+    "text": "false",
+    "stringify": "false",
+    "bytes": 5
+  },
+  {
+    "case": "null",
+    "text": "null",
+    "stringify": "null",
+    "bytes": 4
+  },
+  {
+    "case": "an empty object",
+    "text": "{}",
+    "stringify": "{}",
+    "bytes": 2
+  },
+  {
+    "case": "an empty array",
+    "text": "[]",
+    "stringify": "[]",
+    "bytes": 2
+  },
+  {
+    "case": "whitespace around and inside",
+    "text": " \t\n\r[ 1 , {\"a\" : 2} ,\n\"b\" ]\n",
+    "stringify": "[1,{\"a\":2},\"b\"]",
+    "bytes": 15
+  },
+  {
+    "case": "an array nested 64 deep",
+    "text": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+    "stringify": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+    "bytes": 128
+  },
+  {
+    "case": "an array nested 200 deep",
+    "text": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+    "stringify": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+    "bytes": 401
+  },
+  {
+    "case": "an object nested 100 deep",
+    "text": "{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":null}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}",
+    "stringify": "{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":null}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}",
+    "bytes": 604
+  },
+  {
+    "case": "mixed nesting",
+    "text": "{\"b\":[1,{\"2\":null,\"a\":\"x\"}],\"1\":true,\"c\":{\"d\":[[],{}]}}",
+    "stringify": "{\"1\":true,\"b\":[1,{\"2\":null,\"a\":\"x\"}],\"c\":{\"d\":[[],{}]}}",
+    "bytes": 55
+  }
+]

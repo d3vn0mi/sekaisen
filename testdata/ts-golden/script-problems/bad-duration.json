@@ -1,0 +1,9 @@
+[
+  "stages.draft[0]: after: invalid duration: \"soon\"",
+  "stages.draft[1]: after: invalid duration: 90",
+  "stages.draft[2]: after: invalid duration: \"1.5h\"",
+  "stages.draft[3]: resets: invalid duration: \"forever\"",
+  "stages.draft[4]: resets: invalid duration: 0",
+  "stages.review[0]: after: invalid duration: \"-1m\"",
+  "cancel: after: invalid duration: \"soon\""
+]

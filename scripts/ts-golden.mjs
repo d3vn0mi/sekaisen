@@ -22,8 +22,18 @@ if (!existsSync(path.join(dist, "index.js"))) {
   process.exit(1);
 }
 const load = (rel) => import(pathToFileURL(path.join(dist, rel)).href);
-const { createRegistry, loadDefinitionSync, renderMermaid, runChecks } =
-  await load("index.js");
+const {
+  createRegistry,
+  loadDefinitionSync,
+  parseScript,
+  renderMermaid,
+  runChecks,
+  simulate,
+} = await load("index.js");
+const { ScriptError } = await load("simulate/script.js");
+const { FakeAdapter } = await load("adapter/fake.js");
+const { BRIEF_FOOTER } = await load("engine/brief.js");
+const { parseReset } = await load("engine/classify.js");
 const { edgeId, edgesOf } = await load("checks/edges.js");
 const {
   GuardSyntaxError,
@@ -825,6 +835,13 @@ function walk(dir) {
 /** { source, name, file } for every pipeline; `skipped` lists every other file and why. */
 const pipelines = [];
 const skipped = [];
+/** { source, name, pipeline, script } for every run script, simulated below. */
+const simulations = [];
+/** Broken scripts, each read against BROKEN_SCRIPT_DEF. */
+const brokenScripts = [];
+/** Hand-written input tables, each recorded row by row in the golden of the same name. */
+const INPUT_TABLES = ["resets.json", "json-values.json"];
+const tables = [];
 
 const casesDir = path.join(root, "conformance/cases");
 for (const file of walk(casesDir)) {
@@ -839,8 +856,16 @@ for (const file of walk(casesDir)) {
       name: path.basename(path.dirname(file)),
       file,
     });
-  } else if (base === "script.yaml") {
-    skipped.push([r, "the case's run script, not a definition"]);
+  } else if (
+    base === "script.yaml" &&
+    path.dirname(path.dirname(file)) === casesDir
+  ) {
+    simulations.push({
+      source: "conformance",
+      name: path.basename(path.dirname(file)),
+      pipeline: path.join(path.dirname(file), "pipeline.yaml"),
+      script: file,
+    });
   } else if (base === "expected.jsonl") {
     skipped.push([r, "the case's expected transition log, not a definition"]);
   } else if (r.includes("/briefs/")) {
@@ -863,7 +888,13 @@ for (const file of walk(defsDir)) {
   } else if (r.includes("/briefs/")) {
     skipped.push([r, "a brief, read through its pipeline"]);
   } else if (r.includes("/scripts/") && base.endsWith(".yaml")) {
-    skipped.push([r, "a simulate script, not a definition"]);
+    const fixture = path.dirname(path.dirname(file));
+    simulations.push({
+      source: "fixtures",
+      name: `${rel(fixture).slice(rel(defsDir).length + 1)}/${base.slice(0, -".yaml".length)}`,
+      pipeline: path.join(fixture, "pipeline.yaml"),
+      script: file,
+    });
   } else if (base.endsWith(".mmd")) {
     skipped.push([
       r,
@@ -884,6 +915,13 @@ for (const file of walk(negativeDir)) {
       name: rel(path.dirname(file)).slice(rel(negativeDir).length + 1),
       file,
     });
+  } else if (
+    r.startsWith(`${rel(negativeDir)}/scripts/`) &&
+    base.endsWith(".yaml")
+  ) {
+    brokenScripts.push({ name: base.slice(0, -".yaml".length), file });
+  } else if (INPUT_TABLES.includes(path.relative(negativeDir, file))) {
+    tables.push(file);
   } else if (r.startsWith(`${rel(negativeDir)}/shared/`)) {
     skipped.push([
       r,
@@ -1085,6 +1123,195 @@ emitted.set(
     .map((g) => ({ kind: "guard", message: g.error })),
 );
 
+// --- simulations -----------------------------------------------------------------
+
+/** A run id or stage-run id as the TypeScript engine draws them (Crockford base 32). */
+const RAW_ID = /\b[rs]_[0-9A-HJKMNP-TV-Z]{12}\b/g;
+const hasRawId = (text) => text.match(RAW_ID) !== null;
+const TOKEN_LINE = BRIEF_FOOTER.split("\n").find((l) => l.includes("{token}"));
+const [TOKEN_PREFIX, TOKEN_SUFFIX] = TOKEN_LINE.split("{token}");
+
+/**
+ * Replaces each id with `r_<n>` or `s_<n>`, numbered per prefix in the order
+ * the ids are first met. One per simulation, shared by its files.
+ */
+function idNormaliser() {
+  const ids = new Map();
+  const next = { r: 0, s: 0 };
+  return (text) =>
+    text.replace(RAW_ID, (raw) => {
+      if (!ids.has(raw)) ids.set(raw, `${raw[0]}_${++next[raw[0]]}`);
+      return ids.get(raw);
+    });
+}
+
+/** The message with its one completion token replaced by `<token>`. */
+function maskToken(message, where) {
+  const lines = message
+    .split("\n")
+    .filter((l) => l.startsWith(TOKEN_PREFIX) && l.endsWith(TOKEN_SUFFIX));
+  if (lines.length !== 1) {
+    console.error(`ts-golden: ${where}: ${lines.length} token lines`);
+    process.exit(1);
+  }
+  const token = lines[0].slice(
+    TOKEN_PREFIX.length,
+    lines[0].length - TOKEN_SUFFIX.length,
+  );
+  return message.replaceAll(token, "<token>");
+}
+
+/** Every string value of a flat record passed through `f`, key order kept. */
+const mapStrings = (record, f) =>
+  Object.fromEntries(
+    Object.entries(record).map(([k, v]) => [
+      k,
+      typeof v === "string" ? f(v) : v,
+    ]),
+  );
+
+// Every startTurn call the simulator's harness receives, resends included.
+// The simulator subclasses FakeAdapter and calls super.startTurn, so this
+// wrapper sees each call.
+let turnCalls;
+const fakeStartTurn = FakeAdapter.prototype.startTurn;
+FakeAdapter.prototype.startTurn = function (p) {
+  turnCalls?.push({
+    agent: p.agent,
+    sessionKey: p.sessionKey,
+    message: p.message,
+    capMs: p.capMs,
+    idempotencyKey: p.idempotencyKey,
+  });
+  return fakeStartTurn.call(this, p);
+};
+
+const simulated = [];
+for (const s of simulations) {
+  const id = `${s.source}/${s.name}`;
+  const dir = path.join(out, "simulate", s.source, s.name);
+  mkdirSync(dir, { recursive: true });
+  const loaded = loadDefinitionSync(s.pipeline);
+  const script = parseScript(readFileSync(s.script, "utf8"), loaded.def);
+  turnCalls = [];
+  let stored;
+  const result = await simulate(loaded, script, {
+    inspect: (store, runId) => {
+      stored = store.tx((t) => ({
+        run: t.getRun(runId),
+        rows: t.transitions(runId),
+      }));
+    },
+  });
+  const calls = turnCalls;
+  turnCalls = undefined;
+
+  const norm = idNormaliser();
+  const start = stored.run.createdAt;
+  const transitions = stored.rows.map(({ detail: _detail, ...row }) =>
+    mapStrings({ ...row, at: row.at - start }, norm),
+  );
+  const messages = calls.map((c, i) =>
+    mapStrings(
+      { ...c, message: maskToken(c.message, `${id} turn ${i + 1}`) },
+      norm,
+    ),
+  );
+  const files = {
+    "result.json": json(result),
+    "transitions.json": json(transitions),
+    "messages.json": json(messages),
+  };
+  for (const [name, text] of Object.entries(files)) {
+    if (hasRawId(text)) {
+      console.error(`ts-golden: ${id}/${name} still holds a raw id`);
+      process.exit(1);
+    }
+    writeFileSync(path.join(dir, name), text);
+  }
+  simulated.push({
+    id,
+    pipeline: rel(s.pipeline),
+    script: rel(s.script),
+    status: result.status,
+    log: result.log.length,
+    transitions: transitions.length,
+    messages: messages.length,
+    problems: result.problems.length,
+    notes: result.notes.length,
+  });
+}
+FakeAdapter.prototype.startTurn = fakeStartTurn;
+
+// --- broken scripts ----------------------------------------------------------------
+
+const BROKEN_SCRIPT_DEF = path.join(defsDir, "fix-loop/pipeline.yaml");
+const brokenDef = loadDefinitionSync(BROKEN_SCRIPT_DEF).def;
+mkdirSync(path.join(out, "script-problems"), { recursive: true });
+const scriptProblems = [];
+for (const b of brokenScripts) {
+  let problems;
+  try {
+    parseScript(readFileSync(b.file, "utf8"), brokenDef);
+  } catch (e) {
+    if (!(e instanceof ScriptError)) throw e;
+    problems = e.problems;
+  }
+  if (problems === undefined) {
+    console.error(`ts-golden: ${rel(b.file)} is a valid script`);
+    process.exit(1);
+  }
+  writeFileSync(
+    path.join(out, "script-problems", `${b.name}.json`),
+    json(problems),
+  );
+  scriptProblems.push({
+    name: b.name,
+    file: rel(b.file),
+    problems: problems.length,
+  });
+}
+
+// --- input tables ------------------------------------------------------------------
+
+if (tables.length !== INPUT_TABLES.length) {
+  console.error(`ts-golden: missing input tables (${INPUT_TABLES.join(", ")})`);
+  process.exit(1);
+}
+const table = (name) =>
+  JSON.parse(readFileSync(path.join(negativeDir, name), "utf8"));
+const iso = (ms, where) => {
+  if (!Number.isFinite(ms)) {
+    console.error(`ts-golden: ${where}: ${ms} is not an instant`);
+    process.exit(1);
+  }
+  return new Date(ms).toISOString();
+};
+
+const resets = table("resets.json").map((r) => {
+  const now = Date.parse(r.now);
+  const at = parseReset(r.error, now);
+  return {
+    case: r.case,
+    error: r.error,
+    now: iso(now, r.case),
+    reset: iso(at, r.case),
+    afterMs: at - now,
+  };
+});
+writeFileSync(path.join(out, "resets.json"), json(resets));
+
+const jsonValues = table("json-values.json").map((r) => {
+  const stringify = JSON.stringify(JSON.parse(r.text));
+  return {
+    case: r.case,
+    text: r.text,
+    stringify,
+    bytes: Buffer.byteLength(stringify, "utf8"),
+  };
+});
+writeFileSync(path.join(out, "json-values.json"), json(jsonValues));
+
 // --- message coverage ------------------------------------------------------------
 
 const coverage = MESSAGES.map((m) => {
@@ -1138,7 +1365,9 @@ const count = (source) =>
 const readme = `# TypeScript goldens
 
 What the TypeScript reference build says about every conformance pipeline, every test fixture and
-the hand-written broken definitions in \`testdata/ts-golden-src/\`. The Go packages are checked against these files word for word. **Do not edit them by hand**: change the
+the hand-written broken definitions in \`testdata/ts-golden-src/\`; how it simulates every
+conformance case and fixture script; and what it answers for a set of broken scripts, reset
+phrases and JSON texts. The Go packages are checked against these files word for word. **Do not edit them by hand**: change the
 TypeScript reference or the generator and regenerate.
 
 ## Regenerate
@@ -1152,7 +1381,8 @@ The script deletes this folder and writes it again. It is deterministic: a sorte
 timestamps, no machine paths. Running it twice gives no diff.
 
 Its input \`testdata/ts-golden-src/\` is written by hand: one folder per broken definition, with
-neutral roles and \`demo.\` host names. \`briefs-escape/briefs/link.md\` is a symbolic link out of
+neutral roles and \`demo.\` host names; \`scripts/\`, the broken simulation scripts; and the input
+tables ${INPUT_TABLES.map((t) => `\`${t}\``).join(" and ")}. \`briefs-escape/briefs/link.md\` is a symbolic link out of
 its pipeline's folder; a checkout without symbolic links turns it into a plain file and changes
 that golden.
 
@@ -1215,6 +1445,57 @@ ${coverageTable}
 |--------|--------|----------|----------|------------|
 ${written.map((w) => `| \`${w.id}\` | \`${w.file}\` | ${w.problems} | ${w.findings} | ${w.taken.map((t) => `\`${t}\``).join(", ") || "none"} |`).join("\n")}
 
+## Simulations
+
+${simulated.length} simulations: every conformance case's \`script.yaml\` (${simulated.filter((s) => s.id.startsWith("conformance/")).length}) and every script under a
+fixture's \`scripts/\` (${simulated.filter((s) => s.id.startsWith("fixtures/")).length}), each run with \`simulate(loaded, parseScript(script, loaded.def))\` and no
+options. Each has a folder \`simulate/<source>/<name>/\` with:
+
+| File | What it holds |
+|------|---------------|
+| \`result.json\` | The whole \`SimulationResult\`, keys in TypeScript order: \`status\`, \`reachedEnd\`, \`log\`, \`coverage\`, \`problems\`, \`notes\`, \`elapsedMs\`. |
+| \`transitions.json\` | Every transition row of the run, oldest first, as the store returns it without \`detail\`: \`id\` (the store's sequence, from 1), \`runId\`, \`stageRunId\`, \`fromState\`, \`toState\`, \`event\`, \`outcome\`, \`actor\`, and \`at\` as milliseconds after the run was created. |
+| \`messages.json\` | Every \`startTurn\` call the harness received, in order, resends under a known key included: \`agent\`, \`sessionKey\`, \`message\`, \`capMs\`, \`idempotencyKey\` (\`tools\` is left out). The completion token is replaced by \`<token>\`, before ids are replaced. |
+
+The TypeScript engine draws ids at random (\`r_\` or \`s_\` and 12 Crockford base-32 characters).
+In \`transitions.json\` and \`messages.json\` each id is replaced by \`r_<n>\` or \`s_<n>\`, numbered per
+prefix in the order of first appearance: \`transitions.json\` read first, row by row and key by key,
+then \`messages.json\`, call by call and key by key, inside every string. \`result.json\` holds no id.
+Details are not recorded: the reasons they carry are messages, pinned by the engine's own tests.
+
+| Golden | Pipeline | Script | Status | Log lines | Turns sent | Problems | Notes |
+|--------|----------|--------|--------|-----------|------------|----------|-------|
+${simulated.map((s) => `| \`simulate/${s.id}\` | \`${s.pipeline}\` | \`${s.script}\` | ${s.status} | ${s.log} | ${s.messages} | ${s.problems} | ${s.notes} |`).join("\n")}
+
+## Script problems
+
+\`script-problems/<name>.json\` holds the \`problems\` of the \`ScriptError\` that
+\`parseScript(text, def)\` throws for \`testdata/ts-golden-src/scripts/<name>.yaml\`, in order, with
+\`def\` the definition of \`${rel(BROKEN_SCRIPT_DEF)}\` (the one the TypeScript script tests use).
+A problem starting \`yaml: \` quotes the YAML parser after that prefix; compare its prefix only.
+The generator fails when a broken script parses.
+
+| Golden | Script | Problems |
+|--------|--------|----------|
+${scriptProblems.map((p) => `| \`script-problems/${p.name}.json\` | \`${p.file}\` | ${p.problems} |`).join("\n")}
+
+## Reset phrases
+
+\`resets.json\` has ${resets.length} rows, one per row of \`testdata/ts-golden-src/resets.json\`, in order:
+\`case\`; \`error\`, the harness error; \`now\`, the input instant as \`toISOString()\`; \`reset\`,
+\`parseReset(error, now)\` (\`src/engine/classify.ts\`) as \`toISOString()\`; and \`afterMs\`, \`reset\`
+minus \`now\`. Zone rows read the time-zone data of the ICU bundled with Node, and ISO rows go
+through V8's \`Date.parse\` (it reads February 30 as March 2 and drops fraction digits past the
+third), so regenerating on another Node major can change them. \`Intl\` folds the case of a zone
+name, so the lower-case zone rows read the zone they name.
+
+## JSON values
+
+\`json-values.json\` has ${jsonValues.length} rows, one per row of \`testdata/ts-golden-src/json-values.json\`, in order:
+\`case\`; \`text\`, a JSON text; \`stringify\`, \`JSON.stringify(JSON.parse(text))\`; and \`bytes\`, the
+length of \`stringify\` in UTF-8. A lone surrogate is written as its \`\\uXXXX\` escape by
+\`JSON.stringify\`, so every \`stringify\` is well-formed UTF-16.
+
 ## Files read but not recorded
 
 Every other file under \`conformance/cases/\`, \`test/fixtures/defs/\` and \`testdata/ts-golden-src/\`:
@@ -1223,7 +1504,8 @@ Every other file under \`conformance/cases/\`, \`test/fixtures/defs/\` and \`tes
 |------|-----|
 ${skipped.map(([f, why]) => `| \`${f}\` | ${why} |`).join("\n")}
 
-Every \`pipeline.yaml\` in those folders and in \`testdata/ts-golden-src/\` is recorded. A shorthand field named \`__proto__\`, which the TypeScript loader drops
+Every \`pipeline.yaml\` in those folders and in \`testdata/ts-golden-src/\` is recorded, and so is every run
+script, broken script and input table named above. A shorthand field named \`__proto__\`, which the TypeScript loader drops
 from \`properties\`, would have to be: no source uses one.
 
 ## Author
@@ -1233,5 +1515,5 @@ d3vn0mi
 writeFileSync(path.join(out, "README.md"), readme);
 
 console.log(
-  `ts-golden: ${written.length} pipelines, ${guardEntries.length} guards -> ${rel(out)}`,
+  `ts-golden: ${written.length} pipelines, ${guardEntries.length} guards, ${simulated.length} simulations, ${scriptProblems.length} broken scripts, ${resets.length} resets, ${jsonValues.length} JSON values -> ${rel(out)}`,
 );

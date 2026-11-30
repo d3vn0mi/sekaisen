@@ -1,0 +1,12 @@
+# Durations that are not durations, wherever a script takes one.
+inputs: { topic: rust }
+stages:
+  draft:
+    - { outcome: drafted, after: soon }
+    - { outcome: drafted, after: 90 }
+    - { outcome: drafted, after: 1.5h }
+    - { ending: usage_limited, resets: forever }
+    - { ending: usage_limited, resets: 0 }
+  review:
+    - { resolve: approve, after: "-1m" }
+cancel: { after: soon }

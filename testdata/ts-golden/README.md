@@ -1,7 +1,9 @@
 # TypeScript goldens
 
 What the TypeScript reference build says about every conformance pipeline, every test fixture and
-the hand-written broken definitions in `testdata/ts-golden-src/`. The Go packages are checked against these files word for word. **Do not edit them by hand**: change the
+the hand-written broken definitions in `testdata/ts-golden-src/`; how it simulates every
+conformance case and fixture script; and what it answers for a set of broken scripts, reset
+phrases and JSON texts. The Go packages are checked against these files word for word. **Do not edit them by hand**: change the
 TypeScript reference or the generator and regenerate.
 
 ## Regenerate
@@ -15,7 +17,8 @@ The script deletes this folder and writes it again. It is deterministic: a sorte
 timestamps, no machine paths. Running it twice gives no diff.
 
 Its input `testdata/ts-golden-src/` is written by hand: one folder per broken definition, with
-neutral roles and `demo.` host names. `briefs-escape/briefs/link.md` is a symbolic link out of
+neutral roles and `demo.` host names; `scripts/`, the broken simulation scripts; and the input
+tables `resets.json` and `json-values.json`. `briefs-escape/briefs/link.md` is a symbolic link out of
 its pipeline's folder; a checkout without symbolic links turns it into a plain file and changes
 that golden.
 
@@ -221,6 +224,81 @@ A duration too long for a double (`negative/duration-overflow`) loads as `Infini
 | `negative/timing` | `testdata/ts-golden-src/timing/pipeline.yaml` | 0 | 5 | `long.ok` |
 | `negative/yaml-syntax` | `testdata/ts-golden-src/yaml-syntax/pipeline.yaml` | 1 | 1 | none |
 
+## Simulations
+
+11 simulations: every conformance case's `script.yaml` (9) and every script under a
+fixture's `scripts/` (2), each run with `simulate(loaded, parseScript(script, loaded.def))` and no
+options. Each has a folder `simulate/<source>/<name>/` with:
+
+| File | What it holds |
+|------|---------------|
+| `result.json` | The whole `SimulationResult`, keys in TypeScript order: `status`, `reachedEnd`, `log`, `coverage`, `problems`, `notes`, `elapsedMs`. |
+| `transitions.json` | Every transition row of the run, oldest first, as the store returns it without `detail`: `id` (the store's sequence, from 1), `runId`, `stageRunId`, `fromState`, `toState`, `event`, `outcome`, `actor`, and `at` as milliseconds after the run was created. |
+| `messages.json` | Every `startTurn` call the harness received, in order, resends under a known key included: `agent`, `sessionKey`, `message`, `capMs`, `idempotencyKey` (`tools` is left out). The completion token is replaced by `<token>`, before ids are replaced. |
+
+The TypeScript engine draws ids at random (`r_` or `s_` and 12 Crockford base-32 characters).
+In `transitions.json` and `messages.json` each id is replaced by `r_<n>` or `s_<n>`, numbered per
+prefix in the order of first appearance: `transitions.json` read first, row by row and key by key,
+then `messages.json`, call by call and key by key, inside every string. `result.json` holds no id.
+Details are not recorded: the reasons they carry are messages, pinned by the engine's own tests.
+
+| Golden | Pipeline | Script | Status | Log lines | Turns sent | Problems | Notes |
+|--------|----------|--------|--------|-----------|------------|----------|-------|
+| `simulate/conformance/cancel` | `conformance/cases/cancel/pipeline.yaml` | `conformance/cases/cancel/script.yaml` | canceled | 13 | 2 | 0 | 1 |
+| `simulate/conformance/cancel-at-gate` | `conformance/cases/cancel-at-gate/pipeline.yaml` | `conformance/cases/cancel-at-gate/script.yaml` | canceled | 9 | 1 | 0 | 1 |
+| `simulate/conformance/continuation` | `conformance/cases/continuation/pipeline.yaml` | `conformance/cases/continuation/script.yaml` | completed | 16 | 4 | 0 | 1 |
+| `simulate/conformance/fix-loop-cap` | `conformance/cases/fix-loop-cap/pipeline.yaml` | `conformance/cases/fix-loop-cap/script.yaml` | failed | 17 | 4 | 0 | 0 |
+| `simulate/conformance/gate-timeout` | `conformance/cases/gate-timeout/pipeline.yaml` | `conformance/cases/gate-timeout/script.yaml` | completed | 10 | 0 | 0 | 0 |
+| `simulate/conformance/happy` | `conformance/cases/happy/pipeline.yaml` | `conformance/cases/happy/script.yaml` | completed | 17 | 2 | 0 | 0 |
+| `simulate/conformance/lost-retry` | `conformance/cases/lost-retry/pipeline.yaml` | `conformance/cases/lost-retry/script.yaml` | failed | 15 | 4 | 0 | 0 |
+| `simulate/conformance/poll-gate` | `conformance/cases/poll-gate/pipeline.yaml` | `conformance/cases/poll-gate/script.yaml` | completed | 9 | 0 | 0 | 0 |
+| `simulate/conformance/usage-pause` | `conformance/cases/usage-pause/pipeline.yaml` | `conformance/cases/usage-pause/script.yaml` | completed | 11 | 4 | 0 | 0 |
+| `simulate/fixtures/fix-loop/happy` | `test/fixtures/defs/fix-loop/pipeline.yaml` | `test/fixtures/defs/fix-loop/scripts/happy.yaml` | completed | 12 | 2 | 0 | 0 |
+| `simulate/fixtures/fix-loop/stuck` | `test/fixtures/defs/fix-loop/pipeline.yaml` | `test/fixtures/defs/fix-loop/scripts/stuck.yaml` | failed | 29 | 6 | 0 | 0 |
+
+## Script problems
+
+`script-problems/<name>.json` holds the `problems` of the `ScriptError` that
+`parseScript(text, def)` throws for `testdata/ts-golden-src/scripts/<name>.yaml`, in order, with
+`def` the definition of `test/fixtures/defs/fix-loop/pipeline.yaml` (the one the TypeScript script tests use).
+A problem starting `yaml: ` quotes the YAML parser after that prefix; compare its prefix only.
+The generator fails when a broken script parses.
+
+| Golden | Script | Problems |
+|--------|--------|----------|
+| `script-problems/bad-duration.json` | `testdata/ts-golden-src/scripts/bad-duration.yaml` | 7 |
+| `script-problems/cancel-no-after.json` | `testdata/ts-golden-src/scripts/cancel-no-after.yaml` | 1 |
+| `script-problems/cancel-scalar.json` | `testdata/ts-golden-src/scripts/cancel-scalar.yaml` | 1 |
+| `script-problems/invalid-fields.json` | `testdata/ts-golden-src/scripts/invalid-fields.yaml` | 6 |
+| `script-problems/invalid-inputs.json` | `testdata/ts-golden-src/scripts/invalid-inputs.yaml` | 1 |
+| `script-problems/missing-inputs.json` | `testdata/ts-golden-src/scripts/missing-inputs.yaml` | 1 |
+| `script-problems/not-mapping.json` | `testdata/ts-golden-src/scripts/not-mapping.yaml` | 1 |
+| `script-problems/resets-without-usage-limited.json` | `testdata/ts-golden-src/scripts/resets-without-usage-limited.yaml` | 4 |
+| `script-problems/scalar.json` | `testdata/ts-golden-src/scripts/scalar.yaml` | 1 |
+| `script-problems/shapes.json` | `testdata/ts-golden-src/scripts/shapes.yaml` | 4 |
+| `script-problems/two-kinds.json` | `testdata/ts-golden-src/scripts/two-kinds.yaml` | 5 |
+| `script-problems/unknown-host.json` | `testdata/ts-golden-src/scripts/unknown-host.yaml` | 8 |
+| `script-problems/unknown-keys.json` | `testdata/ts-golden-src/scripts/unknown-keys.yaml` | 6 |
+| `script-problems/unknown-outcome.json` | `testdata/ts-golden-src/scripts/unknown-outcome.yaml` | 14 |
+| `script-problems/yaml-syntax.json` | `testdata/ts-golden-src/scripts/yaml-syntax.yaml` | 1 |
+
+## Reset phrases
+
+`resets.json` has 83 rows, one per row of `testdata/ts-golden-src/resets.json`, in order:
+`case`; `error`, the harness error; `now`, the input instant as `toISOString()`; `reset`,
+`parseReset(error, now)` (`src/engine/classify.ts`) as `toISOString()`; and `afterMs`, `reset`
+minus `now`. Zone rows read the time-zone data of the ICU bundled with Node, and ISO rows go
+through V8's `Date.parse` (it reads February 30 as March 2 and drops fraction digits past the
+third), so regenerating on another Node major can change them. `Intl` folds the case of a zone
+name, so the lower-case zone rows read the zone they name.
+
+## JSON values
+
+`json-values.json` has 54 rows, one per row of `testdata/ts-golden-src/json-values.json`, in order:
+`case`; `text`, a JSON text; `stringify`, `JSON.stringify(JSON.parse(text))`; and `bytes`, the
+length of `stringify` in UTF-8. A lone surrogate is written as its `\uXXXX` escape by
+`JSON.stringify`, so every `stringify` is well-formed UTF-16.
+
 ## Files read but not recorded
 
 Every other file under `conformance/cases/`, `test/fixtures/defs/` and `testdata/ts-golden-src/`:
@@ -230,38 +308,27 @@ Every other file under `conformance/cases/`, `test/fixtures/defs/` and `testdata
 | `conformance/cases/cancel/briefs/draft.md` | a brief, read through its pipeline |
 | `conformance/cases/cancel/briefs/publish.md` | a brief, read through its pipeline |
 | `conformance/cases/cancel/expected.jsonl` | the case's expected transition log, not a definition |
-| `conformance/cases/cancel/script.yaml` | the case's run script, not a definition |
 | `conformance/cases/cancel-at-gate/briefs/draft.md` | a brief, read through its pipeline |
 | `conformance/cases/cancel-at-gate/expected.jsonl` | the case's expected transition log, not a definition |
-| `conformance/cases/cancel-at-gate/script.yaml` | the case's run script, not a definition |
 | `conformance/cases/continuation/briefs/draft.md` | a brief, read through its pipeline |
 | `conformance/cases/continuation/expected.jsonl` | the case's expected transition log, not a definition |
-| `conformance/cases/continuation/script.yaml` | the case's run script, not a definition |
 | `conformance/cases/fix-loop-cap/briefs/check.md` | a brief, read through its pipeline |
 | `conformance/cases/fix-loop-cap/briefs/draft.md` | a brief, read through its pipeline |
 | `conformance/cases/fix-loop-cap/expected.jsonl` | the case's expected transition log, not a definition |
-| `conformance/cases/fix-loop-cap/script.yaml` | the case's run script, not a definition |
 | `conformance/cases/gate-timeout/expected.jsonl` | the case's expected transition log, not a definition |
-| `conformance/cases/gate-timeout/script.yaml` | the case's run script, not a definition |
 | `conformance/cases/happy/briefs/draft.md` | a brief, read through its pipeline |
 | `conformance/cases/happy/briefs/publish.md` | a brief, read through its pipeline |
 | `conformance/cases/happy/expected.jsonl` | the case's expected transition log, not a definition |
-| `conformance/cases/happy/script.yaml` | the case's run script, not a definition |
 | `conformance/cases/lost-retry/briefs/check.md` | a brief, read through its pipeline |
 | `conformance/cases/lost-retry/briefs/draft.md` | a brief, read through its pipeline |
 | `conformance/cases/lost-retry/expected.jsonl` | the case's expected transition log, not a definition |
-| `conformance/cases/lost-retry/script.yaml` | the case's run script, not a definition |
 | `conformance/cases/poll-gate/expected.jsonl` | the case's expected transition log, not a definition |
-| `conformance/cases/poll-gate/script.yaml` | the case's run script, not a definition |
 | `conformance/cases/usage-pause/briefs/draft.md` | a brief, read through its pipeline |
 | `conformance/cases/usage-pause/expected.jsonl` | the case's expected transition log, not a definition |
-| `conformance/cases/usage-pause/script.yaml` | the case's run script, not a definition |
 | `test/fixtures/defs/deploy-merge/briefs/step.md` | a brief, read through its pipeline |
 | `test/fixtures/defs/deploy-ungated/briefs/release.md` | a brief, read through its pipeline |
 | `test/fixtures/defs/fix-loop/briefs/check.md` | a brief, read through its pipeline |
 | `test/fixtures/defs/fix-loop/briefs/draft.md` | a brief, read through its pipeline |
-| `test/fixtures/defs/fix-loop/scripts/happy.yaml` | a simulate script, not a definition |
-| `test/fixtures/defs/fix-loop/scripts/stuck.yaml` | a simulate script, not a definition |
 | `test/fixtures/defs/review-loop/briefs/check.md` | a brief, read through its pipeline |
 | `test/fixtures/defs/review-loop/briefs/draft.md` | a brief, read through its pipeline |
 | `test/fixtures/defs/review-loop/expected.mmd` | a hand-checked render golden; mermaid.mmd of this fixture must equal it |
@@ -281,7 +348,8 @@ Every other file under `conformance/cases/`, `test/fixtures/defs/` and `testdata
 | `testdata/ts-golden-src/shared/outside.md` | a file outside every pipeline's folder, for a brief link |
 | `testdata/ts-golden-src/timing/briefs/a.md` | a brief or brief path, read through its pipeline |
 
-Every `pipeline.yaml` in those folders and in `testdata/ts-golden-src/` is recorded. A shorthand field named `__proto__`, which the TypeScript loader drops
+Every `pipeline.yaml` in those folders and in `testdata/ts-golden-src/` is recorded, and so is every run
+script, broken script and input table named above. A shorthand field named `__proto__`, which the TypeScript loader drops
 from `properties`, would have to be: no source uses one.
 
 ## Author

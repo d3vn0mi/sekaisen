@@ -1,0 +1,3 @@
+# cancel is a mapping with after.
+inputs: { topic: rust }
+cancel: 10m

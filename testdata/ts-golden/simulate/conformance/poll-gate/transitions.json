@@ -1,0 +1,101 @@
+[
+  {
+    "id": 1,
+    "runId": "r_1",
+    "stageRunId": null,
+    "fromState": null,
+    "toState": "working",
+    "event": "run_created",
+    "outcome": null,
+    "actor": "simulator",
+    "at": 0
+  },
+  {
+    "id": 2,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": null,
+    "toState": "submitted",
+    "event": "stage_submitted",
+    "outcome": null,
+    "actor": "simulator",
+    "at": 0
+  },
+  {
+    "id": 3,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "submitted",
+    "toState": "failed",
+    "event": "turn_error",
+    "outcome": null,
+    "actor": "engine",
+    "at": 0
+  },
+  {
+    "id": 4,
+    "runId": "r_1",
+    "stageRunId": "s_2",
+    "fromState": null,
+    "toState": "submitted",
+    "event": "stage_submitted",
+    "outcome": null,
+    "actor": "engine",
+    "at": 0
+  },
+  {
+    "id": 5,
+    "runId": "r_1",
+    "stageRunId": "s_2",
+    "fromState": "submitted",
+    "toState": "completed",
+    "event": "stage_completed",
+    "outcome": null,
+    "actor": "action:demo.open_request",
+    "at": 0
+  },
+  {
+    "id": 6,
+    "runId": "r_1",
+    "stageRunId": "s_3",
+    "fromState": null,
+    "toState": "submitted",
+    "event": "stage_submitted",
+    "outcome": null,
+    "actor": "engine",
+    "at": 0
+  },
+  {
+    "id": 7,
+    "runId": "r_1",
+    "stageRunId": "s_3",
+    "fromState": "submitted",
+    "toState": "working",
+    "event": "gate_opened",
+    "outcome": null,
+    "actor": "engine",
+    "at": 0
+  },
+  {
+    "id": 8,
+    "runId": "r_1",
+    "stageRunId": "s_3",
+    "fromState": "working",
+    "toState": "completed",
+    "event": "gate_passed",
+    "outcome": "merged",
+    "actor": "fact:demo.merged",
+    "at": 1200000
+  },
+  {
+    "id": 9,
+    "runId": "r_1",
+    "stageRunId": null,
+    "fromState": "working",
+    "toState": "completed",
+    "event": "run_ended",
+    "outcome": null,
+    "actor": "engine",
+    "at": 1200000
+  }
+]

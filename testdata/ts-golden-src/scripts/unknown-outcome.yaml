@@ -1,0 +1,19 @@
+# Outcomes and endings the stage does not have, and visits of the wrong kind.
+inputs: { topic: rust }
+stages:
+  draft:
+    - { outcome: maybe }
+    - { outcome: 3 }
+    - { outcome: null }
+    - { ending: exploded }
+    - { ending: ok }
+    - { resolve: approve }
+    - { progress: 3 }
+    - { progress: "  " }
+    - just a string
+  review:
+    - { resolve: maybe }
+    - { resolve: [approve] }
+    - { outcome: approve }
+    - { ending: lost }
+    - { progress: noted }

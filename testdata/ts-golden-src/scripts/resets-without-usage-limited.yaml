@@ -1,0 +1,10 @@
+# resets goes only with ending: usage_limited.
+inputs: { topic: rust }
+stages:
+  draft:
+    - { ending: lost, resets: 1h }
+    - { outcome: drafted, resets: 1h }
+    - { progress: noted, resets: 1h }
+    - { ending: usage_limited, resets: 1h }
+  review:
+    - { resolve: approve, resets: 1h }

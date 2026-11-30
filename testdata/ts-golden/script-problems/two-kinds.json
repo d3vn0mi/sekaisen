@@ -1,0 +1,7 @@
+[
+  "stages.draft[0]: a visit has exactly one of outcome, ending, progress or resolve",
+  "stages.draft[1]: a visit has exactly one of outcome, ending, progress or resolve",
+  "stages.draft[2]: a visit has exactly one of outcome, ending, progress or resolve",
+  "stages.draft[3]: a visit has exactly one of outcome, ending, progress or resolve",
+  "stages.review[0]: a visit has exactly one of outcome, ending, progress or resolve"
+]

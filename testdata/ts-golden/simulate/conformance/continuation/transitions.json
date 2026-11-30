@@ -1,0 +1,178 @@
+[
+  {
+    "id": 1,
+    "runId": "r_1",
+    "stageRunId": null,
+    "fromState": null,
+    "toState": "working",
+    "event": "run_created",
+    "outcome": null,
+    "actor": "simulator",
+    "at": 0
+  },
+  {
+    "id": 2,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": null,
+    "toState": "submitted",
+    "event": "stage_submitted",
+    "outcome": null,
+    "actor": "simulator",
+    "at": 0
+  },
+  {
+    "id": 3,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "submitted",
+    "toState": "working",
+    "event": "turn_started",
+    "outcome": null,
+    "actor": "engine",
+    "at": 0
+  },
+  {
+    "id": 4,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "working",
+    "toState": "working",
+    "event": "progress",
+    "outcome": null,
+    "actor": "agent:drafter",
+    "at": 480000
+  },
+  {
+    "id": 5,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "working",
+    "toState": "submitted",
+    "event": "continue",
+    "outcome": null,
+    "actor": "engine",
+    "at": 480000
+  },
+  {
+    "id": 6,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "submitted",
+    "toState": "working",
+    "event": "turn_started",
+    "outcome": null,
+    "actor": "engine",
+    "at": 480000
+  },
+  {
+    "id": 7,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "working",
+    "toState": "working",
+    "event": "progress",
+    "outcome": null,
+    "actor": "agent:drafter",
+    "at": 960000
+  },
+  {
+    "id": 8,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "working",
+    "toState": "submitted",
+    "event": "continue",
+    "outcome": null,
+    "actor": "engine",
+    "at": 960000
+  },
+  {
+    "id": 9,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "submitted",
+    "toState": "working",
+    "event": "turn_started",
+    "outcome": null,
+    "actor": "engine",
+    "at": 960000
+  },
+  {
+    "id": 10,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "working",
+    "toState": "failed",
+    "event": "timeout",
+    "outcome": null,
+    "actor": "engine",
+    "at": 1200000
+  },
+  {
+    "id": 11,
+    "runId": "r_1",
+    "stageRunId": "s_2",
+    "fromState": null,
+    "toState": "submitted",
+    "event": "stage_submitted",
+    "outcome": null,
+    "actor": "engine",
+    "at": 1200000
+  },
+  {
+    "id": 12,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "failed",
+    "toState": "failed",
+    "event": "abort_requested",
+    "outcome": null,
+    "actor": "engine",
+    "at": 1200000
+  },
+  {
+    "id": 13,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "failed",
+    "toState": "failed",
+    "event": "abort_settled",
+    "outcome": null,
+    "actor": "engine",
+    "at": 1200000
+  },
+  {
+    "id": 14,
+    "runId": "r_1",
+    "stageRunId": "s_2",
+    "fromState": "submitted",
+    "toState": "working",
+    "event": "turn_started",
+    "outcome": null,
+    "actor": "engine",
+    "at": 1200000
+  },
+  {
+    "id": 15,
+    "runId": "r_1",
+    "stageRunId": "s_2",
+    "fromState": "working",
+    "toState": "completed",
+    "event": "stage_completed",
+    "outcome": "drafted",
+    "actor": "agent:drafter",
+    "at": 1500000
+  },
+  {
+    "id": 16,
+    "runId": "r_1",
+    "stageRunId": null,
+    "fromState": "working",
+    "toState": "completed",
+    "event": "run_ended",
+    "outcome": null,
+    "actor": "engine",
+    "at": 1500000
+  }
+]

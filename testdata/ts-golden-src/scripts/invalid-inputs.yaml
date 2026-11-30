@@ -1,0 +1,4 @@
+# Inputs the definition's inputs schema refuses.
+inputs: { topic: 3, extra: true }
+stages:
+  draft: [ { outcome: drafted } ]

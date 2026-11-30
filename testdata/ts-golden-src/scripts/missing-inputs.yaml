@@ -1,0 +1,3 @@
+# No inputs at all: an empty object, which lacks the required topic.
+stages:
+  draft: [ { outcome: drafted } ]

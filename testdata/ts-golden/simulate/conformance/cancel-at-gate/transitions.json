@@ -1,0 +1,101 @@
+[
+  {
+    "id": 1,
+    "runId": "r_1",
+    "stageRunId": null,
+    "fromState": null,
+    "toState": "working",
+    "event": "run_created",
+    "outcome": null,
+    "actor": "simulator",
+    "at": 0
+  },
+  {
+    "id": 2,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": null,
+    "toState": "submitted",
+    "event": "stage_submitted",
+    "outcome": null,
+    "actor": "simulator",
+    "at": 0
+  },
+  {
+    "id": 3,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "submitted",
+    "toState": "working",
+    "event": "turn_started",
+    "outcome": null,
+    "actor": "engine",
+    "at": 0
+  },
+  {
+    "id": 4,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "working",
+    "toState": "completed",
+    "event": "stage_completed",
+    "outcome": "drafted",
+    "actor": "agent:drafter",
+    "at": 300000
+  },
+  {
+    "id": 5,
+    "runId": "r_1",
+    "stageRunId": "s_2",
+    "fromState": null,
+    "toState": "submitted",
+    "event": "stage_submitted",
+    "outcome": null,
+    "actor": "engine",
+    "at": 300000
+  },
+  {
+    "id": 6,
+    "runId": "r_1",
+    "stageRunId": "s_1",
+    "fromState": "completed",
+    "toState": "completed",
+    "event": "turn_ended",
+    "outcome": null,
+    "actor": "engine",
+    "at": 300000
+  },
+  {
+    "id": 7,
+    "runId": "r_1",
+    "stageRunId": "s_2",
+    "fromState": "submitted",
+    "toState": "input_required",
+    "event": "gate_opened",
+    "outcome": null,
+    "actor": "engine",
+    "at": 300000
+  },
+  {
+    "id": 8,
+    "runId": "r_1",
+    "stageRunId": "s_2",
+    "fromState": "input_required",
+    "toState": "canceled",
+    "event": "stage_canceled",
+    "outcome": null,
+    "actor": "simulator",
+    "at": 1800000
+  },
+  {
+    "id": 9,
+    "runId": "r_1",
+    "stageRunId": null,
+    "fromState": "input_required",
+    "toState": "canceled",
+    "event": "run_canceled",
+    "outcome": null,
+    "actor": "simulator",
+    "at": 1800000
+  }
+]

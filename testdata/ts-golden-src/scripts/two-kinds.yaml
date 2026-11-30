@@ -1,0 +1,10 @@
+# A visit has exactly one of outcome, ending, progress or resolve.
+inputs: { topic: rust }
+stages:
+  draft:
+    - { outcome: drafted, ending: lost }
+    - { progress: noted, outcome: drafted }
+    - { after: 1m }
+    - {}
+  review:
+    - { resolve: approve, ending: timeout }

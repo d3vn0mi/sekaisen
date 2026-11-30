@@ -1,0 +1,583 @@
+[
+  {
+    "case": "ISO instant",
+    "error": "You've hit your limit · resets 2026-11-22T18:00:00Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T18:00:00.000Z",
+    "afterMs": 21600000
+  },
+  {
+    "case": "ISO instant without seconds",
+    "error": "resets 2026-11-22T18:00Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T18:00:00.000Z",
+    "afterMs": 21600000
+  },
+  {
+    "case": "ISO instant with an offset",
+    "error": "resets 2026-11-23T01:30:00+02:00",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T23:30:00.000Z",
+    "afterMs": 41400000
+  },
+  {
+    "case": "ISO instant with a negative half-hour offset",
+    "error": "resets 2026-11-22T12:30:00-05:30",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T18:00:00.000Z",
+    "afterMs": 21600000
+  },
+  {
+    "case": "ISO instant with one fraction digit",
+    "error": "resets 2026-11-22T18:00:00.5Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T18:00:00.500Z",
+    "afterMs": 21600500
+  },
+  {
+    "case": "ISO instant with three fraction digits",
+    "error": "resets 2026-11-22T18:00:00.123Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T18:00:00.123Z",
+    "afterMs": 21600123
+  },
+  {
+    "case": "ISO instant with nine fraction digits",
+    "error": "resets 2026-11-22T18:00:00.123456789Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T18:00:00.123Z",
+    "afterMs": 21600123
+  },
+  {
+    "case": "ISO instant with four fraction digits, cut to three",
+    "error": "resets 2026-11-22T18:00:00.9999Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T18:00:00.999Z",
+    "afterMs": 21600999
+  },
+  {
+    "case": "ISO instant on February 30",
+    "error": "resets 2026-02-30T10:00:00Z",
+    "now": "2026-02-28T12:00:00.000Z",
+    "reset": "2026-03-02T10:00:00.000Z",
+    "afterMs": 165600000
+  },
+  {
+    "case": "ISO instant in month 13",
+    "error": "resets 2026-13-01T00:00:00Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "ISO instant at hour 24",
+    "error": "resets 2026-11-22T24:00:00Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-23T00:00:00.000Z",
+    "afterMs": 43200000
+  },
+  {
+    "case": "ISO instant at minute 60",
+    "error": "resets 2026-11-22T18:60:00Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "ISO instant without a zone",
+    "error": "resets 2026-11-22T18:00:00",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "ISO instant with a lower-case z",
+    "error": "resets 2026-11-22T18:00:00z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "ISO instant passed half an hour ago",
+    "error": "resets 2026-11-22T11:30:00Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T12:05:00.000Z",
+    "afterMs": 300000
+  },
+  {
+    "case": "ISO instant passed exactly an hour ago",
+    "error": "resets 2026-11-22T11:00:00Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T12:05:00.000Z",
+    "afterMs": 300000
+  },
+  {
+    "case": "ISO instant passed just over an hour ago",
+    "error": "resets 2026-11-22T10:59:59.999Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "ISO instant passed two hours ago",
+    "error": "resets 2026-11-22T10:00:00Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "ISO instant equal to now",
+    "error": "resets 2026-11-22T12:00:00Z",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T12:05:00.000Z",
+    "afterMs": 300000
+  },
+  {
+    "case": "time of day, later today, UTC",
+    "error": "You've hit your limit · resets 7pm",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T19:00:00.000Z",
+    "afterMs": 25200000
+  },
+  {
+    "case": "time of day, passed two hours ago: tomorrow",
+    "error": "You've hit your limit · resets 10am",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-23T10:00:00.000Z",
+    "afterMs": 79200000
+  },
+  {
+    "case": "time of day with minutes",
+    "error": "resets 12:30pm",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T12:30:00.000Z",
+    "afterMs": 1800000
+  },
+  {
+    "case": "time of day, midnight",
+    "error": "resets 12am",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-23T00:00:00.000Z",
+    "afterMs": 43200000
+  },
+  {
+    "case": "time of day equal to now",
+    "error": "resets 12pm",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T12:05:00.000Z",
+    "afterMs": 300000
+  },
+  {
+    "case": "time of day passed four seconds ago",
+    "error": "resets 12pm",
+    "now": "2026-11-22T12:00:04.000Z",
+    "reset": "2026-11-22T12:05:04.000Z",
+    "afterMs": 300000
+  },
+  {
+    "case": "time of day passed exactly an hour ago",
+    "error": "resets 11am",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T12:05:00.000Z",
+    "afterMs": 300000
+  },
+  {
+    "case": "time of day passed just over an hour ago",
+    "error": "resets 11am",
+    "now": "2026-11-22T12:00:00.001Z",
+    "reset": "2026-11-23T11:00:00.000Z",
+    "afterMs": 82799999
+  },
+  {
+    "case": "yesterday's time of day, just after midnight",
+    "error": "resets 11:59pm",
+    "now": "2026-11-23T00:20:00.000Z",
+    "reset": "2026-11-23T00:25:00.000Z",
+    "afterMs": 300000
+  },
+  {
+    "case": "time of day in upper case with a space",
+    "error": "resets 7 PM",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T19:00:00.000Z",
+    "afterMs": 25200000
+  },
+  {
+    "case": "time of day hour 13",
+    "error": "resets 13pm",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "time of day hour 0",
+    "error": "resets 0am",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "time of day minute 60",
+    "error": "resets 7:60pm",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "time of day in a named zone",
+    "error": "resets 7:30pm (Europe/Berlin)",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T18:30:00.000Z",
+    "afterMs": 23400000
+  },
+  {
+    "case": "time of day in a named zone, passed: tomorrow",
+    "error": "resets 11am (Europe/Berlin)",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-23T10:00:00.000Z",
+    "afterMs": 79200000
+  },
+  {
+    "case": "time of day in a named zone equal to now",
+    "error": "resets 1pm (Europe/Berlin)",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T12:05:00.000Z",
+    "afterMs": 300000
+  },
+  {
+    "case": "time of day in a named zone, now with milliseconds",
+    "error": "resets 1pm (Europe/Berlin)",
+    "now": "2026-11-22T12:00:00.750Z",
+    "reset": "2026-11-22T12:05:00.750Z",
+    "afterMs": 300000
+  },
+  {
+    "case": "time of day in a half-hour zone, now with milliseconds",
+    "error": "resets 7pm (Asia/Kolkata)",
+    "now": "2026-11-22T12:00:00.250Z",
+    "reset": "2026-11-22T13:30:00.000Z",
+    "afterMs": 5399750
+  },
+  {
+    "case": "time of day across a daylight-saving change",
+    "error": "resets 9am (America/New_York)",
+    "now": "2026-10-31T20:00:00.000Z",
+    "reset": "2026-11-01T14:00:00.000Z",
+    "afterMs": 64800000
+  },
+  {
+    "case": "time of day near New Year",
+    "error": "resets 12:05am",
+    "now": "2026-12-31T23:50:00.000Z",
+    "reset": "2027-01-01T00:05:00.000Z",
+    "afterMs": 900000
+  },
+  {
+    "case": "time of day in UTC named",
+    "error": "resets 9pm (UTC)",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T21:00:00.000Z",
+    "afterMs": 32400000
+  },
+  {
+    "case": "time of day in an Etc zone",
+    "error": "resets 9pm (Etc/GMT+5)",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-23T02:00:00.000Z",
+    "afterMs": 50400000
+  },
+  {
+    "case": "spring-forward gap, time of day, Berlin",
+    "error": "resets 2:30am (Europe/Berlin)",
+    "now": "2027-03-27T12:00:00.000Z",
+    "reset": "2027-03-28T01:30:00.000Z",
+    "afterMs": 48600000
+  },
+  {
+    "case": "spring-forward gap, date and time, Berlin",
+    "error": "resets Mar 28, 2:30am (Europe/Berlin)",
+    "now": "2027-03-27T12:00:00.000Z",
+    "reset": "2027-03-28T01:30:00.000Z",
+    "afterMs": 48600000
+  },
+  {
+    "case": "spring-forward gap, time of day, New York",
+    "error": "resets 2:30am (America/New_York)",
+    "now": "2027-03-13T17:00:00.000Z",
+    "reset": "2027-03-14T06:30:00.000Z",
+    "afterMs": 48600000
+  },
+  {
+    "case": "fall-back repeated hour, time of day, Berlin",
+    "error": "resets 2:30am (Europe/Berlin)",
+    "now": "2026-10-24T12:00:00.000Z",
+    "reset": "2026-10-25T01:30:00.000Z",
+    "afterMs": 48600000
+  },
+  {
+    "case": "fall-back repeated hour, time of day, New York",
+    "error": "resets 1:30am (America/New_York)",
+    "now": "2026-10-31T20:00:00.000Z",
+    "reset": "2026-11-01T05:30:00.000Z",
+    "afterMs": 34200000
+  },
+  {
+    "case": "fall-back repeated hour, date and time, New York",
+    "error": "resets Nov 1, 1:30am (America/New_York)",
+    "now": "2026-10-30T12:00:00.000Z",
+    "reset": "2026-11-01T05:30:00.000Z",
+    "afterMs": 149400000
+  },
+  {
+    "case": "date and time in a named zone",
+    "error": "Error: You've hit your weekly limit · resets Nov 1, 7pm (Europe/Berlin)",
+    "now": "2026-10-30T09:00:00.000Z",
+    "reset": "2026-11-01T18:00:00.000Z",
+    "afterMs": 205200000
+  },
+  {
+    "case": "date and time in summer time",
+    "error": "resets Jul 4, 6am (Europe/Berlin)",
+    "now": "2027-06-30T12:00:00.000Z",
+    "reset": "2027-07-04T04:00:00.000Z",
+    "afterMs": 316800000
+  },
+  {
+    "case": "date and time near New Year: next year",
+    "error": "resets Jan 2, 9:15am (UTC)",
+    "now": "2026-12-30T10:00:00.000Z",
+    "reset": "2027-01-02T09:15:00.000Z",
+    "afterMs": 256500000
+  },
+  {
+    "case": "date and time near New Year: last year, within the hour",
+    "error": "resets Dec 31, 11:30pm",
+    "now": "2027-01-01T00:10:00.000Z",
+    "reset": "2027-01-01T00:15:00.000Z",
+    "afterMs": 300000
+  },
+  {
+    "case": "date and time near New Year: last year, beyond the hour",
+    "error": "resets Dec 31, 11pm",
+    "now": "2027-01-01T00:30:00.000Z",
+    "reset": "2027-01-01T01:30:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "date and time near New Year, fourteen hours ahead of UTC",
+    "error": "resets Jan 1, 12:30am (Pacific/Kiritimati)",
+    "now": "2026-12-31T09:00:00.000Z",
+    "reset": "2026-12-31T10:30:00.000Z",
+    "afterMs": 5400000
+  },
+  {
+    "case": "date and time passed within the hour",
+    "error": "resets Nov 22, 12pm (UTC)",
+    "now": "2026-11-22T12:00:04.000Z",
+    "reset": "2026-11-22T12:05:04.000Z",
+    "afterMs": 300000
+  },
+  {
+    "case": "date and time with a long month name",
+    "error": "resets September 1, 7pm",
+    "now": "2026-08-30T12:00:00.000Z",
+    "reset": "2026-09-01T19:00:00.000Z",
+    "afterMs": 198000000
+  },
+  {
+    "case": "date and time with a dotted month and no comma",
+    "error": "resets Nov. 1 7pm",
+    "now": "2026-10-30T12:00:00.000Z",
+    "reset": "2026-11-01T19:00:00.000Z",
+    "afterMs": 198000000
+  },
+  {
+    "case": "date and time on February 29, a leap year ahead",
+    "error": "resets Feb 29, 7pm",
+    "now": "2027-11-22T12:00:00.000Z",
+    "reset": "2028-02-29T19:00:00.000Z",
+    "afterMs": 8578800000
+  },
+  {
+    "case": "date and time on a day the month never has",
+    "error": "resets Nov 31, 7pm",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "date and time on February 30",
+    "error": "resets Feb 30, 7pm",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "date and time on day 0",
+    "error": "resets Nov 0, 7pm",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "date and time with an unknown month",
+    "error": "resets Foo 3, 7pm",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "an unknown zone",
+    "error": "resets 7pm (Mars/Olympus)",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "an unknown zone in a date and time",
+    "error": "resets Nov 30, 7pm (Mars/Olympus)",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "a lower-case zone",
+    "error": "resets 7:30pm (europe/berlin)",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T18:30:00.000Z",
+    "afterMs": 23400000
+  },
+  {
+    "case": "UTC in lower case",
+    "error": "resets 9pm (utc)",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T21:00:00.000Z",
+    "afterMs": 32400000
+  },
+  {
+    "case": "trailing full stop",
+    "error": "You've hit your limit · resets 7pm.",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T19:00:00.000Z",
+    "afterMs": 25200000
+  },
+  {
+    "case": "trailing punctuation run",
+    "error": "resets 7pm (Europe/Berlin);,.",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T18:00:00.000Z",
+    "afterMs": 21600000
+  },
+  {
+    "case": "trailing spaces",
+    "error": "resets 7pm   ",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T19:00:00.000Z",
+    "afterMs": 25200000
+  },
+  {
+    "case": "trailing words",
+    "error": "You've hit your limit · resets 7pm, try again later",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "trailing words after a zone",
+    "error": "resets 7pm (Europe/Berlin) today",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "carriage return ends the refusal line",
+    "error": "You've hit your limit · resets 7pm\r\nplease wait",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T19:00:00.000Z",
+    "afterMs": 25200000
+  },
+  {
+    "case": "carriage return inside the refusal line",
+    "error": "You've hit your limit · resets 7pm\rplease wait",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T19:00:00.000Z",
+    "afterMs": 25200000
+  },
+  {
+    "case": "U+2028 inside the refusal line",
+    "error": "You've hit your limit · resets 7pm please wait",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T19:00:00.000Z",
+    "afterMs": 25200000
+  },
+  {
+    "case": "U+2029 inside the refusal line",
+    "error": "You've hit your limit · resets 7pm please wait",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T19:00:00.000Z",
+    "afterMs": 25200000
+  },
+  {
+    "case": "U+2028 between resets and its time",
+    "error": "You've hit your limit · resets 7pm",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "the refusal line of a longer error",
+    "error": "turn failed\nYou've hit your usage limit · resets 9pm\nretrying never resets anything",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T21:00:00.000Z",
+    "afterMs": 32400000
+  },
+  {
+    "case": "a session limit",
+    "error": "You've hit your session limit · resets 9pm",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T21:00:00.000Z",
+    "afterMs": 32400000
+  },
+  {
+    "case": "a reset phrase on the line after the refusal",
+    "error": "You've hit your limit\nresets 7pm",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "a reset phrase without a refusal",
+    "error": "resets 7pm",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T19:00:00.000Z",
+    "afterMs": 25200000
+  },
+  {
+    "case": "a reset phrase that is no time",
+    "error": "You've hit your limit · resets soon",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "no reset phrase",
+    "error": "You've hit your limit",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "another error",
+    "error": "Error: the model is overloaded",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  },
+  {
+    "case": "an empty error",
+    "error": "",
+    "now": "2026-11-22T12:00:00.000Z",
+    "reset": "2026-11-22T13:00:00.000Z",
+    "afterMs": 3600000
+  }
+]

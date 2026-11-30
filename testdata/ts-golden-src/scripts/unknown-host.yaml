@@ -1,0 +1,9 @@
+# Stages, checks, actions and facts the definition does not have or does not script.
+inputs: { topic: rust }
+stages:
+  nope: [ { outcome: x } ]
+  publish: [ { outcome: next } ]
+  done: [ { outcome: next } ]
+actions: { demo.publish: [ maybe, ok, true ], demo.other: [ ok ] }
+checks: { demo.ready: [ yes ] }
+facts: { demo.done: [ true ] }

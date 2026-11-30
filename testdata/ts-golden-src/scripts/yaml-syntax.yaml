@@ -1,0 +1,3 @@
+# Not YAML: an unclosed flow sequence.
+inputs: { topic: rust }
+stages: [

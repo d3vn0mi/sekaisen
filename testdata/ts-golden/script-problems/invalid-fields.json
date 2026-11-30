@@ -1,0 +1,8 @@
+[
+  "stages.draft[0]: fields for outcome drafted are invalid: /summary: must be string. Declared fields: summary: string?",
+  "stages.draft[1]: fields must be an object; outcome drafted takes fields: summary: string?",
+  "stages.draft[2]: fields must be an object; outcome drafted takes fields: summary: string?",
+  "stages.draft[3]: outcome blocked declares no fields; pass {} or leave fields out",
+  "stages.draft[5]: fields go only with outcome",
+  "stages.draft[6]: fields go only with outcome"
+]

@@ -1,0 +1,11 @@
+# Keys the script format does not have: at the top, in a visit, in cancel.
+inputs: { topic: rust }
+stages:
+  draft:
+    - { outcome: drafted, colour: red }
+    - { ending: lost, retry: 2 }
+  review:
+    - { resolve: approve, by: operator }
+cancel: { after: 1m, by: me }
+extra: 1
+seed: 42

@@ -1,0 +1,6 @@
+[
+  "stages.draft: must be a list of visits",
+  "actions.demo.publish: must be a list",
+  "checks must be a mapping of names to lists",
+  "facts must be a mapping of names to lists"
+]

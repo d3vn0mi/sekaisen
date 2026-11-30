@@ -1,0 +1,11 @@
+# Fields the outcome's schema refuses, and fields where no outcome takes them.
+inputs: { topic: rust }
+stages:
+  draft:
+    - { outcome: drafted, fields: { summary: 3 } }
+    - { outcome: drafted, fields: [summary] }
+    - { outcome: drafted, fields: a summary }
+    - { outcome: blocked, fields: { reason: stuck } }
+    - { outcome: blocked, fields: {} }
+    - { progress: noted, fields: {} }
+    - { ending: lost, fields: { summary: x } }
