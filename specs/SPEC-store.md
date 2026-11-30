@@ -98,8 +98,9 @@ has is kept, under its Go name. Absent values: a zero `time.Time`, an empty stri
 JSON and pointers. A store maps each to NULL.
 
 - `Definition`: `PipelineID`, `Hash`, `Version`, `Source []byte` (the pipeline file), `Briefs
-  map[string]string`, `LoadedAt`. The engine pins a run by loading `Source` again with
-  `format.LoadBytes` over `Briefs` and checking the hash (see Decisions).
+  map[string][]byte` (each brief file's raw bytes, which need not be UTF-8), `LoadedAt`. The engine
+  pins a run by loading `Source` again with `format.LoadBytes` over `Briefs` and checking the hash
+  (see Decisions). The PostgreSQL store keeps briefs as `bytea`.
 - `Run`: `ID`, `PipelineID`, `DefHash`, `Inputs json.RawMessage`, `Status`, `CurrentStage`,
   `Priority`, `CreatedAt`, `UpdatedAt`, `EndedAt`, `Version int64`.
 - `StageRun`: identity (`ID`, `RunID`, `Stage`, `Attempt`, `Visit`, `RetryIndex`,

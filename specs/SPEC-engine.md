@@ -83,8 +83,9 @@ func HoldsLane(sr store.StageRun, now time.Time, caps adapter.Capabilities) bool
 A refusal of `Complete` or `Progress` is a `Result` with `OK` false, never an error; an error means
 the store failed. `StartRun`, `Cancel`, `ResolveGate` and `Status` return errors that wrap
 `ErrUnknownRun`, `ErrRunEnded`, `ErrGate` or `ErrInvalid`, with the reference's text. Events are
-delivered after their transaction commits, in commit order, on the goroutine that committed; a
-listener that panics is recovered and reported through `OnError`.
+delivered after their transaction commits, in order, on the goroutine that committed; the events
+of transactions committed at once by different goroutines may interleave. A listener that panics
+is recovered and reported through `OnError`.
 
 ## Layout
 
