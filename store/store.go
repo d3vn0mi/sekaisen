@@ -42,7 +42,9 @@ type Store interface {
 // Tx is one transaction. A method that finds nothing returns false (or a
 // zero count) and a nil error. There is no way to update or delete a
 // transition: the log only grows. A Tx is valid only inside the body InTx
-// runs it in: once InTx has returned, every method returns ErrTxDone.
+// runs it in: once InTx has returned, every method returns ErrTxDone. An
+// error from a method ends the transaction: the body returns it, and a store
+// may refuse every later call of that transaction.
 type Tx interface {
 	// PutDefinition records a definition version; a (pipeline, hash) already
 	// stored is left as it is.

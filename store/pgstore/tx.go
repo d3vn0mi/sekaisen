@@ -14,7 +14,10 @@ import (
 )
 
 // Tx is one transaction of a Store. It is valid only inside the body InTx
-// runs; afterwards every method returns store.ErrTxDone.
+// runs; afterwards every method returns store.ErrTxDone. An error from a
+// method ends the transaction, as PostgreSQL ends it on any failed
+// statement: the body must return the error, and every later call says an
+// earlier statement failed. Nothing of the transaction commits.
 type Tx struct {
 	s  *Store
 	tx pgx.Tx
@@ -55,6 +58,7 @@ const (
 	codeUniqueViolation      = "23505"
 	codeDeadlock             = "40P01"
 	codeSerializationFailure = "40001"
+	codeInFailedTransaction  = "25P02"
 )
 
 // inTx runs fn once in one READ COMMITTED transaction, named explicitly so a
@@ -140,6 +144,8 @@ func (tx *Tx) fail(ctx context.Context, op string, err error) error {
 			return fmt.Errorf("%w: %s: %s", store.ErrDuplicate, op, pgErr.Detail)
 		case codeDeadlock, codeSerializationFailure:
 			tx.conflict.Store(true)
+		case codeInFailedTransaction:
+			return fmt.Errorf("pgstore: %s: an earlier statement of the transaction failed, so the transaction has ended: %w", op, err)
 		}
 	}
 	switch {

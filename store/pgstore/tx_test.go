@@ -147,3 +147,23 @@ func TestTxOtherError(t *testing.T) {
 		t.Fatalf("InTx = %v, want an error naming insert run", err)
 	}
 }
+
+// A failed statement ends the PostgreSQL transaction. A body that goes on
+// gets an error saying so, naming the call it made, not a bare server error.
+func TestTxAfterFailedStatement(t *testing.T) {
+	s := open(t, newSchema(t), harnessA)
+	err := s.InTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		// A zero time is NULL, and a run's created_at is NOT NULL.
+		if _, err := tx.InsertRun(ctx, store.Run{ID: "r1", PipelineID: "demo", DefHash: "h1"}); err == nil {
+			t.Fatal("InsertRun without times succeeded")
+		}
+		_, _, err := tx.Run(ctx, "r1")
+		if err == nil || !strings.Contains(err.Error(), "read run") || !strings.Contains(err.Error(), "an earlier statement of the transaction failed") {
+			t.Errorf("Run after a failed statement = %v, want an error naming read run and the earlier failure", err)
+		}
+		return err
+	})
+	if err == nil {
+		t.Fatal("InTx committed")
+	}
+}
