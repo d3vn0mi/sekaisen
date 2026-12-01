@@ -211,14 +211,9 @@ func (rc *runc) rejectStageRun(sr store.StageRun, reason string) error {
 		object("reason", reason)); err != nil {
 		return err
 	}
-	run, ok, err := rc.tx.Run(rc.ctx, rc.run.ID)
-	if err != nil || !ok {
-		return err
-	}
-	if run.Status != store.RunWorking && run.Status != store.RunInputRequired {
+	if rc.run.Status != store.RunWorking && rc.run.Status != store.RunInputRequired {
 		return nil
 	}
-	rc.run = run
 	return rc.failRun("stage_rejected", engineActor, object("stage", sr.Stage, "reason", reason))
 }
 

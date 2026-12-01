@@ -28,15 +28,16 @@ func (c *txc) runOf(run store.Run) (*runc, error) {
 }
 
 // changeRun reads the run again, applies patch to the stored row and writes
-// it by compare-and-set. A run whose status is not the one rc saw changed
-// meanwhile, which is store.ErrConflict.
+// it by compare-and-set. A run whose version is not the one rc read changed
+// meanwhile, which is store.ErrConflict: what the body decided from the run
+// it read no longer holds, whatever the run's status is now.
 func (rc *runc) changeRun(patch func(r *store.Run)) error {
 	cur, ok, err := rc.tx.Run(rc.ctx, rc.run.ID)
 	if err != nil {
 		return err
 	}
-	if !ok || cur.Status != rc.run.Status {
-		return fmt.Errorf("run %s changed state during the transaction: %w", rc.run.ID, store.ErrConflict)
+	if !ok || cur.Version != rc.run.Version {
+		return fmt.Errorf("run %s changed during the transaction: %w", rc.run.ID, store.ErrConflict)
 	}
 	patch(&cur)
 	if err := rc.updateRun(&cur); err != nil {
@@ -255,27 +256,12 @@ func (rc *runc) endRunWith(stageID string, status store.RunStatus, actor, event 
 
 // failRun ends the run failed where it stands, with event saying why.
 func (rc *runc) failRun(event, actor string, detail *format.Object) error {
-	cur, ok, err := rc.tx.Run(rc.ctx, rc.run.ID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		cur = rc.run
-	}
-	return rc.endRunWith(cur.CurrentStage, store.RunFailed, actor, event, detail)
+	return rc.endRunWith(rc.run.CurrentStage, store.RunFailed, actor, event, detail)
 }
 
 // withRunStatus sets the run's status while it waits on its live stage
-// (working, or input_required on an operator gate). rc.run is the run as it
-// then is, so later writes compare against the new status.
+// (working, or input_required on an operator gate).
 func (rc *runc) withRunStatus(status store.RunStatus) error {
-	cur, ok, err := rc.tx.Run(rc.ctx, rc.run.ID)
-	if err != nil {
-		return err
-	}
-	if ok {
-		rc.run = cur
-	}
 	if rc.run.Status == status {
 		return nil
 	}

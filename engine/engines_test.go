@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -9,7 +10,9 @@ import (
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
+	"github.com/d3vn0mi/sekaisen/host"
 	"github.com/d3vn0mi/sekaisen/store"
+	"github.com/d3vn0mi/sekaisen/store/memstore"
 )
 
 // Two engines on one store, as several engine processes share one
@@ -96,5 +99,78 @@ func TestDispatchTwoEngines(t *testing.T) {
 	r.tick(t)
 	if sr := r.rows(t, id)[0]; sr.State != store.StateSubmitted || sr.TurnsUsed != 1 || sr.AbortRunID != "" || len(r.h.Aborted()) > 0 {
 		t.Errorf("continued row: %+v, aborted %v", sr, r.h.Aborted())
+	}
+}
+
+// faultRig is a rig whose store is a faultStore over a new memstore.
+func faultRig(t *testing.T, src string, setup func(reg *host.Registry), opts ...func(o *Options)) (*rig, *faultStore) {
+	t.Helper()
+	f := &faultStore{Store: memstore.New()}
+	r := newRig(t, src, setup, append([]func(o *Options){func(o *Options) { o.Store = f }}, opts...)...)
+	r.st = f
+	return r, f
+}
+
+// A body that decided from a run it read before another transaction
+// committed a change to it (a completion that moved the run on) loses:
+// the run's write compares against the version the body read, not only
+// its status, so a cancel cannot write back the stage it first saw.
+func TestStaleRunConflicts(t *testing.T) {
+	r, f := faultRig(t, cancellableSrc("draft", "undo"), undoing(func(context.Context, host.StageCtx, string) error { return nil }))
+	id := r.start(t, "flow", map[string]any{"topic": "x"})
+	stale := r.run(t, id)
+	mustComplete(t, r.e, id, "drafted", "", "publish")
+	run, srs, ts := snapshot(t, r.st, id)
+
+	f.set(func(f *faultStore) { f.staleRuns = map[string]store.Run{id: stale} })
+	err := r.e.commit(context.Background(), func(c *txc) error {
+		_, err := c.cancelRun(id, "op")
+		return err
+	})
+	if !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("cancel on a stale run: %v", err)
+	}
+	if run2, srs2, ts2 := snapshot(t, r.st, id); !reflect.DeepEqual(run2, run) || !reflect.DeepEqual(srs2, srs) || !reflect.DeepEqual(ts2, ts) {
+		t.Errorf("a write survived: run %+v", run2)
+	}
+}
+
+// The other bodies that write the run on what they read of it: resolving
+// a gate (which sets the run's status) and rejecting a stage run (which
+// fails the run) lose the same way on a run read before another write.
+func TestStaleRunConflictsEverywhere(t *testing.T) {
+	older := func(run store.Run) store.Run { run.Version--; return run }
+
+	r, f := faultRig(t, cancellableSrc("draft", "undo"), undoing(func(context.Context, host.StageCtx, string) error { return nil }))
+	id := r.start(t, "flow", map[string]any{"topic": "x"})
+	mustComplete(t, r.e, id, "drafted", "", "publish")
+	r.tick(t)
+	gate := r.live(t, id)
+	before, _, ts := snapshot(t, r.st, id)
+	f.set(func(f *faultStore) { f.staleRuns = map[string]store.Run{id: older(before)} })
+	err := r.e.commit(context.Background(), func(c *txc) error {
+		return c.resolveGate(GateAnswer{StageRunID: gate.ID, Outcome: "approve", By: "op"})
+	})
+	if !errors.Is(err, store.ErrConflict) {
+		t.Errorf("resolving on a stale run: %v", err)
+	}
+	if run, _, ts2 := snapshot(t, r.st, id); !reflect.DeepEqual(run, before) || len(ts2) != len(ts) {
+		t.Errorf("a write survived: run %+v", run)
+	}
+
+	r, f = faultRig(t, flowSrc("c", checkReady), nil)
+	id = r.start(t, "flow", nil)
+	before = r.run(t, id)
+	f.set(func(f *faultStore) { f.staleRuns = map[string]store.Run{id: older(before)} })
+	r.tick(t)
+	if errs := r.errs.got(); len(errs) != 1 || !strings.Contains(errs[0], "changed during the transaction") {
+		t.Errorf("reported: %q", errs)
+	}
+	if run, srs, _ := snapshot(t, r.st, id); !reflect.DeepEqual(run, before) || srs[0].State != store.StateSubmitted {
+		t.Errorf("a rejection on a stale run wrote: run %+v, stage run %+v", run, srs[0])
+	}
+	r.tick(t)
+	if run := r.run(t, id); run.Status != store.RunFailed {
+		t.Errorf("the next tick read again: run %+v", run)
 	}
 }

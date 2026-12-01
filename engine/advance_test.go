@@ -270,7 +270,7 @@ func TestRunStatusAndConflicts(t *testing.T) {
 		t.Fatalf("run %+v", run)
 	}
 
-	// A run whose status changed under the body is a conflict.
+	// A run that changed under the body is a conflict.
 	err = inRun(e, id, func(rc *runc) error {
 		r := rc.run
 		r.Status = store.RunWorking
@@ -279,7 +279,7 @@ func TestRunStatusAndConflicts(t *testing.T) {
 		}
 		return rc.endRun("done", store.RunCompleted, "test")
 	})
-	if !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "run "+id+" changed state during the transaction") {
+	if !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "run "+id+" changed during the transaction") {
 		t.Fatalf("endRun = %v", err)
 	}
 	if run, _, _ := snapshot(t, st, id); run.Status != store.RunInputRequired {

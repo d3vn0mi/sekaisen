@@ -28,6 +28,26 @@ type faultStore struct {
 	latestErr error
 	// tamper changes a definition as it is read back.
 	tamper func(d *store.Definition)
+	// loseRuns and loseStageRuns make the next so many compare-and-sets
+	// of a run or a stage run lose; loseStageRunID makes the next one of
+	// that stage run lose.
+	loseRuns, loseStageRuns int
+	loseStageRunID          string
+	// stale rows are served once, on the next read of their id, in place
+	// of the stored row: what a body reads before another transaction
+	// commits, under READ COMMITTED.
+	staleRuns      map[string]store.Run
+	staleStageRuns map[string]store.StageRun
+	staleGates     map[string]store.Gate
+}
+
+// serveStale is the stale row of id in rows, once.
+func serveStale[T any](f *faultStore, rows map[string]T, id string) (T, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	row, ok := rows[id]
+	delete(rows, id)
+	return row, ok
 }
 
 func (f *faultStore) set(fn func(f *faultStore)) {
@@ -54,7 +74,13 @@ type faultTx struct {
 
 func (t *faultTx) UpdateStageRun(ctx context.Context, sr *store.StageRun) (bool, error) {
 	t.f.mu.Lock()
-	lose := t.f.loseStageRun
+	lose := t.f.loseStageRun || t.f.loseStageRuns > 0 || t.f.loseStageRunID == sr.ID
+	if t.f.loseStageRuns > 0 {
+		t.f.loseStageRuns--
+	}
+	if t.f.loseStageRunID == sr.ID {
+		t.f.loseStageRunID = ""
+	}
 	t.f.mu.Unlock()
 	if lose {
 		return false, nil
@@ -64,12 +90,36 @@ func (t *faultTx) UpdateStageRun(ctx context.Context, sr *store.StageRun) (bool,
 
 func (t *faultTx) UpdateRun(ctx context.Context, r *store.Run) (bool, error) {
 	t.f.mu.Lock()
-	lose := t.f.loseRun
+	lose := t.f.loseRun || t.f.loseRuns > 0
+	if t.f.loseRuns > 0 {
+		t.f.loseRuns--
+	}
 	t.f.mu.Unlock()
 	if lose {
 		return false, nil
 	}
 	return t.Tx.UpdateRun(ctx, r)
+}
+
+func (t *faultTx) Run(ctx context.Context, id string) (store.Run, bool, error) {
+	if row, ok := serveStale(t.f, t.f.staleRuns, id); ok {
+		return row, true, nil
+	}
+	return t.Tx.Run(ctx, id)
+}
+
+func (t *faultTx) StageRun(ctx context.Context, id string) (store.StageRun, bool, error) {
+	if row, ok := serveStale(t.f, t.f.staleStageRuns, id); ok {
+		return row, true, nil
+	}
+	return t.Tx.StageRun(ctx, id)
+}
+
+func (t *faultTx) Gate(ctx context.Context, stageRunID string) (store.Gate, bool, error) {
+	if row, ok := serveStale(t.f, t.f.staleGates, stageRunID); ok {
+		return row, true, nil
+	}
+	return t.Tx.Gate(ctx, stageRunID)
 }
 
 func (t *faultTx) CountOutcome(ctx context.Context, runID, stage, outcome string) (int, error) {
