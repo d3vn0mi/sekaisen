@@ -292,3 +292,38 @@ func TestBatchConflictSkipsTheRow(t *testing.T) {
 		t.Errorf("the next tick records the wait: %+v", sr)
 	}
 }
+
+// A tick that read a poll gate open, then lost the race to a Cancel that
+// resolved it, writes neither the reminder nor the gate back: its body
+// compares the stage run it read, so the Cancel's resolution stands.
+func TestGateWritesNeedTheStageRun(t *testing.T) {
+	r, f := faultRig(t, heldSrc("poll: { fact: demo.ready, every: 1h }, timeout: 1h, "+goOutcome), func(reg *host.Registry) {
+		_ = reg.RegisterFact("demo.ready", func(context.Context, host.StageCtx) (bool, error) { return false, nil })
+	})
+	id := r.start(t, "held", nil)
+	r.tick(t)
+	r.advance(t, time.Hour)
+	sr := r.live(t, id)
+	staleRun, staleGate := r.run(t, id), r.gate(t, sr.ID)
+	cancel(t, r.e, id, "op")
+	_, _, ts := snapshot(t, r.st, id)
+
+	f.set(func(f *faultStore) {
+		f.staleRuns = map[string]store.Run{id: staleRun}
+		f.staleStageRuns = map[string]store.StageRun{sr.ID: sr}
+		f.staleGates = map[string]store.Gate{sr.ID: staleGate}
+	})
+	err := r.e.commit(context.Background(), func(c *txc) error {
+		_, err := c.stepStage(r.e.registered, sr)
+		return err
+	})
+	if !errors.Is(err, store.ErrConflict) {
+		t.Errorf("a reminder and a poll on a stale gate: %v", err)
+	}
+	if g := r.gate(t, sr.ID); g.ResolvedBy != "canceled:op" {
+		t.Errorf("the gate was written back: %+v", g)
+	}
+	if _, _, ts2 := snapshot(t, r.st, id); len(ts2) != len(ts) {
+		t.Errorf("a transition was written: %v", r.events(t, id))
+	}
+}

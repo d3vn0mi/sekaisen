@@ -52,7 +52,7 @@ func (rc *runc) stepGate(has lookup, sr store.StageRun, stage *format.GateStage)
 		return nil, rc.timeOutGate(sr, gate, stage.OnTimeout.Next, timeoutAt)
 	}
 	if !gate.RemindAt.IsZero() && !rc.now.Before(gate.RemindAt) {
-		if gate, err = rc.remind(sr, gate, stage); err != nil {
+		if gate, err = rc.remind(&sr, gate, stage); err != nil {
 			return nil, err
 		}
 	}
@@ -158,12 +158,18 @@ func (rc *runc) timeOutGate(sr store.StageRun, gate store.Gate, next string, tim
 // operator gate also emits GateReminder, numbered from 1 by counting the
 // stage run's reminders in the log; its GateOpened came only on entry. A
 // poll gate has nobody to remind, so the transition is the whole reminder.
-func (rc *runc) remind(sr store.StageRun, gate store.Gate, stage *format.GateStage) (store.Gate, error) {
+// The stage run is written by compare-and-set too, so the gate row and the
+// reminder stand only while it is as the body read it: a Cancel that
+// resolved the gate meanwhile wins.
+func (rc *runc) remind(sr *store.StageRun, gate store.Gate, stage *format.GateStage) (store.Gate, error) {
 	every := stage.OnTimeout.Remind
 	if every == 0 {
 		every = stage.Timeout
 	}
 	gate.RemindAt = rc.now.Add(every)
+	if err := rc.update(sr); err != nil {
+		return store.Gate{}, err
+	}
 	if err := rc.tx.PutGate(rc.ctx, gate); err != nil {
 		return store.Gate{}, err
 	}
@@ -171,7 +177,7 @@ func (rc *runc) remind(sr store.StageRun, gate store.Gate, stage *format.GateSta
 	if err != nil {
 		return store.Gate{}, err
 	}
-	if err := rc.appendTransition(stageTransition(sr, sr.State, sr.State, "gate_reminder", engineActor),
+	if err := rc.appendTransition(stageTransition(*sr, sr.State, sr.State, "gate_reminder", engineActor),
 		object("nextReminderAt", millis(gate.RemindAt))); err != nil {
 		return store.Gate{}, err
 	}
@@ -185,13 +191,11 @@ func (rc *runc) remind(sr store.StageRun, gate store.Gate, stage *format.GateSta
 }
 
 // reschedule sets sr to wake for the gate's next poll, reminder or
-// timeout.
+// timeout. It writes sr by compare-and-set even when the wake time is
+// unchanged: the gate row a poll wrote in the same transaction stands only
+// while the stage run is as the body read it.
 func (rc *runc) reschedule(sr *store.StageRun, gate store.Gate, stage *format.GateStage) error {
-	wake := nextWake(gate, stage, timeoutOf(*sr, stage))
-	if wake.Equal(sr.WakeAt) {
-		return nil
-	}
-	sr.WakeAt = wake
+	sr.WakeAt = nextWake(gate, stage, timeoutOf(*sr, stage))
 	return rc.update(sr)
 }
 
