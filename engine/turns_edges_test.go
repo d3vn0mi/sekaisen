@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -153,5 +154,42 @@ func TestHarnessEdgeAnswersRead(t *testing.T) {
 				t.Errorf("live: %+v", live)
 			}
 		})
+	}
+}
+
+// A turn whose row changed between the listing and its mark (a progress
+// note, a recorded wait) is still marked and read in that pass: the mark
+// re-reads the row and stamps the fresh one.
+func TestObserveMarkRereads(t *testing.T) {
+	r, f := faultRig(t, agentSrc(""), nil)
+	var changed string
+	for i := range tickBatch + 1 {
+		id := r.start(t, "draft", map[string]any{"topic": "x"})
+		if i == 0 {
+			r.dispatched(t, id, "fr_changed")
+			changed = r.live(t, id).ID
+		} else {
+			r.dispatched(t, id, "fr_x")
+		}
+	}
+	listed := readStageRun(t, r.st, changed)
+	edit(t, r.st, changed, func(sr *store.StageRun) { sr.ProgressNote = "noted after the listing" })
+	f.set(func(f *faultStore) { f.staleListed = map[string]store.StageRun{changed: listed} })
+	var mu sync.Mutex
+	var read []string
+	r.h.BeforeRead(func(_ context.Context, runID string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		read = append(read, runID)
+		return nil
+	})
+	r.tick(t)
+	if sr := readStageRun(t, r.st, changed); !sr.ObservedAt.Equal(t0) || sr.ProgressNote != "noted after the listing" {
+		t.Errorf("the changed row was not marked on its fresh copy: %+v", sr)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Contains(read, "fr_changed") {
+		t.Errorf("the changed row's turn was not read: %d reads", len(read))
 	}
 }

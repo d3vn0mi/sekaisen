@@ -19,8 +19,9 @@ import (
 // observeTurns is the first pass of a tick: every stage run with a turn in
 // flight, up to Concurrency at once. When more are in flight than one pass
 // reads, the least recently observed are taken, and marked, so every one is
-// read in turn. Each mark is its own transaction: a stage run that changed
-// since it was listed is left for the next pass. caps is nil when the
+// read in turn. Each mark is its own transaction, which reads the row
+// again and marks it as it is now; only a row that changes inside that
+// transaction is left for the next pass. caps is nil when the
 // harness's capabilities could not be read: deadlines are still enforced,
 // but no turn is read or aborted. One stage run that fails is reported and
 // does not hold up the others; only a store error reading or marking the
@@ -36,15 +37,21 @@ func (e *Engine) observeTurns(ctx context.Context, caps *adapter.Capabilities) e
 	}
 	if len(rows) > tickBatch {
 		marked := make([]store.StageRun, 0, tickBatch)
-		for _, sr := range rows[:tickBatch] {
+		for _, listed := range rows[:tickBatch] {
+			var sr store.StageRun
+			var found bool
 			err := e.commit(ctx, func(c *txc) error {
+				var err error
+				if sr, found, err = c.tx.StageRun(c.ctx, listed.ID); err != nil || !found {
+					return err
+				}
 				sr.ObservedAt = c.now
 				return c.update(&sr)
 			})
 			switch {
-			case err == nil:
+			case err == nil && found:
 				marked = append(marked, sr)
-			case !errors.Is(err, store.ErrConflict):
+			case err != nil && !errors.Is(err, store.ErrConflict):
 				return err
 			}
 		}
