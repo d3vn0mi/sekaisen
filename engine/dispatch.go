@@ -230,7 +230,11 @@ func (c *txc) recordStartError(p *prepared, text string) error {
 // recordTurn is step three: the stage run moves to working on the turn
 // adapterRunID. When it moved on while the harness was starting the turn,
 // an agent that already completed it keeps its turn, and any other turn is
-// to be aborted: recordTurn then returns the abort request.
+// to be aborted: recordTurn then returns the abort request. A stage run
+// that already holds this very turn under this dispatch, as when another
+// engine sent the same turn key meanwhile and recorded the answer first,
+// is left as it is, whatever happened to the turn since. One engine never
+// meets that: recording the dispatch clears the turn it held.
 func (c *txc) recordTurn(p *prepared, adapterRunID string) (*abortRequest, error) {
 	sr, ok, err := c.tx.StageRun(c.ctx, p.stageRunID)
 	if err != nil || !ok {
@@ -249,6 +253,9 @@ func (c *txc) recordTurn(p *prepared, adapterRunID string) (*abortRequest, error
 				deadline = a.Deadline
 			}
 		}
+	}
+	if sr.AdapterRunID == adapterRunID && sr.DispatchSeq == p.dispatchSeq {
+		return nil, nil
 	}
 	detail := object("adapterRunId", adapterRunID, "dispatchSeq", float64(p.dispatchSeq), "idempotencyKey", p.key)
 	if sr.State == store.StateSubmitted && sr.Attempt == p.attempt && sr.DispatchSeq == p.dispatchSeq {
