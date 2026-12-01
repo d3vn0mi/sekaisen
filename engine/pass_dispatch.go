@@ -18,8 +18,10 @@ import (
 // running down. A reservation is the exception. One whose lease is live
 // is another engine's, which may be inside its harness call: it counts,
 // and is otherwise left alone, no candidate. One whose lease lapsed or was
-// cleared reaches the scheduler as it is, a refusal of it is not recorded,
-// and the engine that takes it records a pause on it just before its call.
+// cleared reaches the scheduler as it is, and a refusal of it is not
+// recorded. A pause found on it just before its call is recorded only when
+// the pass made it; one taken over stays reserved, since a turn sent
+// before under its sequence may be live.
 // One whose deadline passed while nothing held it times out
 // and takes no lane. The scheduler decides the rest, and the dispatch of
 // every admitted one is recorded in the same transaction, under the
@@ -191,6 +193,10 @@ func (c *txc) reserveOne(p *dispatchWork, a agentSlot, secret []byte, caps adapt
 		return nil, err
 	}
 	t.providers = a.providers
+	// The row as the lock read it, before this pass recorded the dispatch:
+	// one that was a reservation already may have been sent under this
+	// sequence, by any engine.
+	t.fresh = !reservation(claimed)
 	return t, nil
 }
 
@@ -241,9 +247,10 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 	in := AdmitInput{Now: now, Capabilities: caps}
 	lanes := map[string]bool{}
 	// Every reservation counts, however far down the candidate pages it is,
-	// and also when a pause now holds it: only the engine holding it records
-	// the pause, just before its call. One another engine's live lease holds
-	// is no candidate: that engine may be inside its harness call.
+	// and also when a pause now holds it: only the engine holding it may
+	// record the pause, just before its call. One another engine's live
+	// lease holds is no candidate: that engine may be inside its harness
+	// call.
 	isReserved, held := map[string]bool{}, map[string]bool{}
 	for _, sr := range reserved {
 		s, ok, err := d.describe(sr)
@@ -301,7 +308,7 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 				continue
 			}
 			// A reservation is admitted as it is, and the recheck of the
-			// engine that takes it applies the pause.
+			// engine that takes it decides on the pause.
 			if reason, held := limits.PauseReason(sr, s.providers, lims, caps, now); held && !isReserved[sr.ID] {
 				p.waits = append(p.waits, waiting{sr: sr, reason: reason, paused: true})
 				continue

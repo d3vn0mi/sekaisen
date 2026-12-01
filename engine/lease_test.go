@@ -371,3 +371,112 @@ func TestAbandonedStartKeepsItsLease(t *testing.T) {
 		t.Errorf("x: %+v", sr)
 	}
 }
+
+// A pause found on a reservation taken over does not release it: the turn
+// may already be live in the harness under the same sequence, sent by a
+// call that was abandoned, answered with an error, or cut off by a ctx
+// that ended before a restart. The engine that takes it over finds the
+// pause, does not send, and keeps it reserved with its lease cleared, so
+// W, in X's session or lane and not held by the limit, waits, and X goes
+// out again under the same key once the pause ends.
+func TestPauseKeepsATakenReservation(t *testing.T) {
+	for _, c := range []struct {
+		mode, session string
+		lanes         int
+		reason        string
+	}{
+		{"abandoned", "    session: project\n", 2, scheduler.WIPReason("drafter")},
+		{"answered", "    session: project\n", 2, scheduler.WIPReason("drafter")},
+		{"ctx-ended-then-restart", "    session: project\n", 2, scheduler.WIPReason("drafter")},
+		{"abandoned-one-lane", "", 1, scheduler.LaneFull},
+	} {
+		t.Run(c.mode, func(t *testing.T) {
+			release := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			r := newRig(t, agentSrc(c.session), nil)
+			r.addPipeline(t, strings.Replace(agentSrc(c.session), "id: draft\n", "id: keyed\nproviders: { allow: [key-1] }\n", 1))
+			lanes(r, c.lanes)
+			project := map[string]any{"project": "p"}
+			x := r.start(t, "draft", project)
+			r.advance(t, time.Millisecond)
+			w := r.start(t, "keyed", project)
+			xKey := x + ":draft:1"
+			var mu sync.Mutex
+			live := map[string]string{} // turn key -> session: the turns the harness started
+			first := true
+			tickCtx, stop := context.WithCancel(context.Background())
+			defer stop()
+			hung := &scripted{Harness: r.h}
+			hung.start = func(ctx context.Context, p adapter.StartTurn) (string, error) {
+				mu.Lock()
+				live[p.IdempotencyKey] = p.SessionKey // the harness starts it
+				ambiguous := p.IdempotencyKey == xKey && first
+				first = false
+				mu.Unlock()
+				if ambiguous {
+					switch c.mode {
+					case "answered":
+					case "ctx-ended-then-restart":
+						stop()
+						<-release
+					default:
+						<-release // the answer never comes in time
+					}
+					return "", errStoreDown
+				}
+				return r.h.StartTurn(ctx, p)
+			}
+			const callTimeout = 50 * time.Millisecond
+			a := r.engine(t, r.h, func(o *Options) { o.Harness, o.CallTimeout = hung, callTimeout })
+			if err := a.Tick(tickCtx); err != nil && c.mode != "ctx-ended-then-restart" {
+				t.Fatal(err)
+			}
+			if c.mode == "ctx-ended-then-restart" {
+				a = r.engine(t, r.h, func(o *Options) { o.Harness, o.CallTimeout = hung, callTimeout })
+			}
+			putLimit(t, r.st, store.Limit{Scope: "provider", Key: "included", PausedUntil: t0.Add(time.Hour), Reason: "limit", SetAt: t0})
+			r.advance(t, leaseCalls*callTimeout+time.Millisecond)
+			for tick := range 2 {
+				if err := a.Tick(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if sr := r.live(t, x); !reservation(sr) || !sr.ReservedUntil.IsZero() || !sr.HeldSince.IsZero() || sr.DispatchSeq != 1 {
+					t.Errorf("tick %d: x released or still leased: %+v", tick, sr)
+				}
+				if sr := r.live(t, w); sr.State != store.StateSubmitted || sr.WaitReason != c.reason {
+					t.Errorf("tick %d: w %+v", tick, sr)
+				}
+			}
+			checkLive := func() {
+				t.Helper()
+				mu.Lock()
+				defer mu.Unlock()
+				sessions := map[string]int{}
+				for _, s := range live {
+					sessions[s]++
+				}
+				for s, n := range sessions {
+					if n > 1 {
+						t.Errorf("%d turns live in session %s", n, s)
+					}
+				}
+				if len(live) > c.lanes {
+					t.Errorf("%d turns live on %d lanes", len(live), c.lanes)
+				}
+			}
+			checkLive()
+
+			r.advance(t, time.Hour)
+			if err := a.Tick(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			checkLive()
+			if got := keys(r); !reflect.DeepEqual(got, []string{xKey}) {
+				t.Errorf("calls after the pause %q", got)
+			}
+			if sr := r.live(t, x); sr.State != store.StateWorking || sr.DispatchSeq != 1 {
+				t.Errorf("x after the pause: %+v", sr)
+			}
+		})
+	}
+}

@@ -27,9 +27,12 @@ import (
 // most one engine is in a harness call for a reservation at a time, and
 // only that one releases it: another engine leaves a live lease alone and
 // takes a lapsed or cleared one by setting it again under the dispatch
-// lock. A call that ends without a recorded turn clears the lease, so the
-// next pass of any one engine sends it again; recording the turn ends the
-// reservation. After a crash the reservation waits for its lease to lapse.
+// lock. A call the harness answered without a turn clears the lease, so
+// the next pass of any one engine sends it again; recording the turn ends
+// the reservation. After a crash the reservation waits for its lease to
+// lapse. A pause releases only a reservation never sent under its
+// sequence: a turn sent before may be live in the harness, whatever became
+// of the call.
 
 // leaseCalls is how many call timeouts a lease lasts: the holder renews it
 // just before its two calls, openSession and startTurn, each bounded by one
@@ -69,6 +72,11 @@ type prepared struct {
 	// row at another version was written since, by whoever, and this
 	// engine no longer holds it.
 	version int64
+	// fresh is set when this pass made the reservation: the row it claimed
+	// was no reservation, so the turn was never sent under this dispatch
+	// sequence. Only then does a pause found just before the call release
+	// it.
+	fresh bool
 }
 
 // send starts the turn p, whose dispatch the admission transaction
@@ -127,8 +135,14 @@ func (e *Engine) send(ctx context.Context, p *prepared, caps adapter.Capabilitie
 // engine still holds it, it still waits for the turn p, under p's
 // dispatch, and no pause holds it; the lease is then renewed for the call.
 // A row written since this engine's lease, by anyone, is no longer held
-// and is left as it is. A pause is recorded, as recordWait records it,
-// which releases the reservation: no other engine is in a call for it.
+// and is left as it is. A pause on a reservation this pass made is
+// recorded, as recordWait records it, which releases the reservation: no
+// turn was sent under its sequence. A reservation taken over (after an
+// abandoned call, a start error or a restart) may have a turn live in the
+// harness under the same sequence: it is not sent, it stays reserved, so
+// it keeps its lane and session slot for the rest of the pause, and only
+// this engine's lease is cleared, so the next pass of any one engine tries
+// again.
 func (c *txc) recheck(p *prepared, caps adapter.Capabilities, lease time.Duration) (store.StageRun, bool, error) {
 	sr, ok, err := c.tx.StageRun(c.ctx, p.stageRunID)
 	if err != nil || !ok || sr.Version != p.version || sr.State != store.StateSubmitted || sr.Attempt != p.attempt ||
@@ -140,7 +154,11 @@ func (c *txc) recheck(p *prepared, caps adapter.Capabilities, lease time.Duratio
 		return store.StageRun{}, false, err
 	}
 	if reason, held := limits.PauseReason(sr, p.providers, lims, caps, c.now); held {
-		return store.StageRun{}, false, c.writeWait(sr, reason, true)
+		if p.fresh {
+			return store.StageRun{}, false, c.writeWait(sr, reason, true)
+		}
+		sr.ReservedUntil = time.Time{}
+		return store.StageRun{}, false, c.update(&sr)
 	}
 	sr.ReservedUntil = c.now.Add(lease)
 	if err := c.update(&sr); err != nil {
