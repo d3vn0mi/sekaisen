@@ -1,0 +1,245 @@
+// Package pgstore is a PostgreSQL implementation of the store: a persistent
+// store several engine processes can share. A schema belongs to one program,
+// bound to one harness instance, so programs on one database upgrade and fail
+// separately.
+package pgstore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"runtime/debug"
+	"strconv"
+	"sync/atomic"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	// defaultSchema holds the tables when Options.Schema is empty.
+	defaultSchema = "sekaisen"
+	// channelSuffix follows the schema name in the NOTIFY channel; the two
+	// must fit PostgreSQL's 63-byte identifier, which bounds the schema name.
+	channelSuffix = "_transitions"
+	// minServerVersion is PostgreSQL 15, the oldest supported release.
+	minServerVersion = 150000
+
+	metaSchemaVersion = "schema_version"
+	metaEngineVersion = "engine_version"
+	metaHarness       = "harness"
+)
+
+var (
+	schemaPattern  = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,50}$`)
+	harnessPattern = regexp.MustCompile(`^[A-Za-z0-9_.@:-]{1,64}$`)
+)
+
+// Options configures Open.
+type Options struct {
+	// Schema holds sekaisen's tables; default "sekaisen". It must match
+	// [a-z_][a-z0-9_]{0,50}: with the "_transitions" suffix the channel name
+	// fits PostgreSQL's 63 bytes.
+	Schema string
+	// Harness names the harness instance the engines on this schema dispatch
+	// through, such as "openclaw@host-a". Required; 1 to 64 characters of
+	// [A-Za-z0-9_.@:-]. The first Open records it; a later Open with another
+	// name is refused.
+	Harness string
+}
+
+// Store is the PostgreSQL store of one schema. The pool stays the host's.
+type Store struct {
+	pool    *pgxpool.Pool
+	schema  string // quoted identifier
+	channel string
+	closed  atomic.Bool
+}
+
+// Open checks the server, creates or migrates the schema, and returns the
+// store. The pool stays the host's: Close does not close it. Open refuses a
+// database whose encoding is not UTF8, a server older than PostgreSQL 15, a
+// schema written by a newer sekaisen, and a schema bound to another harness.
+func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
+	if pool == nil {
+		return nil, errors.New("pgstore: Open needs a pool")
+	}
+	if o.Schema == "" {
+		o.Schema = defaultSchema
+	}
+	if !schemaPattern.MatchString(o.Schema) {
+		return nil, fmt.Errorf("pgstore: schema %q must match %s", o.Schema, schemaPattern)
+	}
+	if !harnessPattern.MatchString(o.Harness) {
+		return nil, fmt.Errorf("pgstore: harness %q must match %s", o.Harness, harnessPattern)
+	}
+	migrations, err := loadMigrations()
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return nil, fmt.Errorf("pgstore: open: begin: %w", err)
+	}
+	defer func() {
+		// After a commit, or on a lost connection, there is nothing left to undo.
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+	}()
+
+	if err := checkServer(ctx, tx); err != nil {
+		return nil, err
+	}
+	// One lock per schema name, held to the end of this transaction, so
+	// several Open calls end with the schema applied once.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('sekaisen:' || $1::text, 0))`, o.Schema); err != nil {
+		return nil, fmt.Errorf("pgstore: open: lock: %w", err)
+	}
+	quoted := pgx.Identifier{o.Schema}.Sanitize()
+	if _, err := tx.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+quoted); err != nil {
+		return nil, fmt.Errorf("pgstore: open: create schema: %w", err)
+	}
+
+	current, recorded, err := readMeta(ctx, tx, quoted)
+	if err != nil {
+		return nil, err
+	}
+	if latest := migrations[len(migrations)-1].version; current > latest {
+		return nil, fmt.Errorf("pgstore: schema %s is at version %d, written by a newer sekaisen than this one (version %d)", o.Schema, current, latest)
+	}
+	if current > 0 && recorded != o.Harness {
+		return nil, fmt.Errorf("pgstore: schema %s is bound to harness %q, not %q", o.Schema, recorded, o.Harness)
+	}
+	for _, m := range migrations {
+		if m.version <= current {
+			continue
+		}
+		if _, err := tx.Exec(ctx, m.render(o.Schema)); err != nil {
+			return nil, fmt.Errorf("pgstore: open: apply %s: %w", m.name, err)
+		}
+		current = m.version
+	}
+	if err := writeMeta(ctx, tx, quoted, current, o.Harness); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("pgstore: open: commit: %w", err)
+	}
+	return &Store{pool: pool, schema: quoted, channel: o.Schema + channelSuffix}, nil
+}
+
+// Channel is the NOTIFY channel of the schema: "<schema>_transitions".
+func (s *Store) Channel() string { return s.channel }
+
+// Close marks the store closed. The pool stays the host's, so it is not
+// closed. Closing twice is fine.
+func (s *Store) Close() error {
+	s.closed.Store(true)
+	return nil
+}
+
+// checkServer refuses a server older than PostgreSQL 15 and a database whose
+// encoding is not UTF8: the json columns keep text byte for byte only when
+// the server encoding is UTF8.
+func checkServer(ctx context.Context, tx pgx.Tx) error {
+	var num, enc string
+	if err := tx.QueryRow(ctx, `SELECT current_setting('server_version_num'), current_setting('server_encoding')`).Scan(&num, &enc); err != nil {
+		return fmt.Errorf("pgstore: open: read server settings: %w", err)
+	}
+	if err := checkVersionNum(num); err != nil {
+		return err
+	}
+	if enc != "UTF8" {
+		return fmt.Errorf("pgstore: the database encoding is %s, sekaisen needs UTF8", enc)
+	}
+	return nil
+}
+
+// checkVersionNum checks the server_version_num setting, such as "150020".
+func checkVersionNum(num string) error {
+	n, err := strconv.Atoi(num)
+	if err != nil {
+		return fmt.Errorf("pgstore: unreadable server_version_num %q", num)
+	}
+	if n < minServerVersion {
+		return fmt.Errorf("pgstore: PostgreSQL %d.%d is too old, sekaisen needs 15 or newer", n/10000, n%10000)
+	}
+	return nil
+}
+
+// readMeta returns the recorded schema version and harness name, or 0 and
+// "" for a schema without tables yet.
+func readMeta(ctx context.Context, tx pgx.Tx, quoted string) (version int, harness string, err error) {
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, quoted+".meta").Scan(&exists); err != nil {
+		return 0, "", fmt.Errorf("pgstore: open: look for meta: %w", err)
+	}
+	if !exists {
+		return 0, "", nil
+	}
+	rows, err := tx.Query(ctx, "SELECT key, value FROM "+quoted+".meta")
+	if err != nil {
+		return 0, "", fmt.Errorf("pgstore: open: read meta: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return 0, "", fmt.Errorf("pgstore: open: read meta: %w", err)
+		}
+		switch k {
+		case metaSchemaVersion:
+			if version, err = strconv.Atoi(v); err != nil {
+				return 0, "", fmt.Errorf("pgstore: recorded schema version %q is not a number", v)
+			}
+		case metaHarness:
+			harness = v
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, "", fmt.Errorf("pgstore: open: read meta: %w", err)
+	}
+	return version, harness, nil
+}
+
+// writeMeta records the schema version, the engine version and the harness.
+func writeMeta(ctx context.Context, tx pgx.Tx, quoted string, version int, harness string) error {
+	const upsert = ` ON CONFLICT (key) DO UPDATE SET value = excluded.value`
+	insert := "INSERT INTO " + quoted + ".meta (key, value) VALUES ($1, $2)" + upsert
+	for _, kv := range [][2]string{
+		{metaSchemaVersion, strconv.Itoa(version)},
+		{metaEngineVersion, engineVersion()},
+		{metaHarness, harness},
+	} {
+		if _, err := tx.Exec(ctx, insert, kv[0], kv[1]); err != nil {
+			return fmt.Errorf("pgstore: open: record %s: %w", kv[0], err)
+		}
+	}
+	return nil
+}
+
+// engineVersion is the sekaisen module version this binary was built with,
+// or "devel" when the build carries none.
+func engineVersion() string {
+	info, _ := debug.ReadBuildInfo()
+	return versionFrom(info)
+}
+
+// versionFrom finds the sekaisen module in a binary's build information,
+// whether it is the main module or a dependency of the host's.
+func versionFrom(info *debug.BuildInfo) string {
+	const mod = "github.com/d3vn0mi/sekaisen"
+	if info == nil {
+		return "devel"
+	}
+	if info.Main.Path == mod && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	for _, d := range info.Deps {
+		if d.Path == mod && d.Version != "" {
+			return d.Version
+		}
+	}
+	return "devel"
+}
