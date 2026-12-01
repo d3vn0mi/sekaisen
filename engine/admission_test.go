@@ -707,7 +707,8 @@ func TestPausedReservationReleasedByItsMaker(t *testing.T) {
 	if got := keys(r); !reflect.DeepEqual(got, []string{a + ":draft:1"}) {
 		t.Errorf("calls %q", got)
 	}
-	if w := r.live(t, b); reservation(w) || w.WaitReason != "paused:provider:included" || w.HeldSince.IsZero() || w.DispatchSeq != 1 {
+	if w := r.live(t, b); reservation(w) || w.WaitReason != "paused:provider:included" || w.HeldSince.IsZero() || w.DispatchSeq != 1 ||
+		!w.ReservedUntil.IsZero() {
 		t.Errorf("b: %+v", w)
 	}
 	r.tick(t)

@@ -89,6 +89,71 @@ func TestLiveLeaseLeftAlone(t *testing.T) {
 	}
 }
 
+// A pass leases every reservation it records, not only the one it is
+// calling for: engine B, ticking inside the call of the first of engine
+// A's two turns, leaves the second as it is, and A then sends it.
+func TestQueuedReservationLeased(t *testing.T) {
+	r := newRig(t, agentSrc(""), nil)
+	lanes(r, 2)
+	b := r.engine(t, r.h)
+	z := r.start(t, "draft", nil)
+	r.advance(t, time.Millisecond)
+	x := r.start(t, "draft", nil)
+	xID := r.live(t, x).ID
+	var once atomic.Bool
+	r.h.BeforeStart(func(context.Context, adapter.StartTurn) error {
+		if !once.CompareAndSwap(false, true) {
+			return nil
+		}
+		held := readStageRun(t, r.st, xID)
+		if !reservation(held) || !held.ReservedUntil.Equal(t0.Add(time.Millisecond+leaseCalls*DefaultCallTimeout)) {
+			t.Errorf("x inside the call of z: %+v", held)
+		}
+		if err := b.Tick(context.Background()); err != nil {
+			t.Error(err)
+		}
+		if got := readStageRun(t, r.st, xID); !reflect.DeepEqual(got, held) {
+			t.Errorf("B wrote x:\n got %+v\nwant %+v", got, held)
+		}
+		return nil
+	})
+	r.tick(t)
+	if got := keys(r); !reflect.DeepEqual(got, []string{z + ":draft:1", x + ":draft:1"}) {
+		t.Errorf("calls %q", got)
+	}
+	noReports(t, r)
+}
+
+// The lease is renewed just before each call, so it covers that call
+// however long the turns before it in the pass took: engine A's first call
+// outlasts a lease, and engine B, ticking inside A's second call, still
+// finds that reservation held.
+func TestLeaseRenewedBeforeTheCall(t *testing.T) {
+	r := newRig(t, agentSrc(""), nil)
+	lanes(r, 2)
+	b := r.engine(t, r.h)
+	z := r.start(t, "draft", nil)
+	r.advance(t, time.Millisecond)
+	x := r.start(t, "draft", nil)
+	r.h.BeforeStart(func(_ context.Context, p adapter.StartTurn) error {
+		switch p.IdempotencyKey {
+		case z + ":draft:1":
+			r.advance(t, leaseCalls*DefaultCallTimeout+time.Minute)
+		case x + ":draft:1":
+			r.h.BeforeStart(nil)
+			if err := b.Tick(context.Background()); err != nil {
+				t.Error(err)
+			}
+		}
+		return nil
+	})
+	r.tick(t)
+	if got := keys(r); !reflect.DeepEqual(got, []string{z + ":draft:1", x + ":draft:1"}) {
+		t.Errorf("calls %q", got)
+	}
+	noReports(t, r)
+}
+
 // A lapsed lease, as a stopped engine leaves it, is taken by exactly one
 // of two engines: the first to admit it sets its own lease, and the other,
 // ticking inside that call, leaves it.
