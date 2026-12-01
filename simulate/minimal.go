@@ -1,6 +1,7 @@
 package simulate
 
 import (
+	"context"
 	"errors"
 	"math"
 	"slices"
@@ -15,6 +16,10 @@ const (
 	minimalRefPrefix = "#/$defs/"
 	// maxVariants is the most schemas one conjunction of two yields.
 	maxVariants = 16
+	// maxMinimalSteps bounds one search for a minimal value, as
+	// format.MaxValidationSteps bounds a validation: every schema built
+	// and every value checked against one is a step.
+	maxMinimalSteps = format.MaxValidationSteps
 )
 
 var (
@@ -30,9 +35,11 @@ var (
 // oneOf branches (each joined with the keywords beside it, as a $ref
 // target is), then the types of a type list are tried in order until one
 // gives a value the whole schema accepts. It is an error, naming the
-// field, when none does (a pattern that "x" does not match, say).
-func minimalFields(schema *format.Schema) (any, error) {
-	value, err := build(schema, schema, "", 0)
+// field, when none does (a pattern that "x" does not match, say), when the
+// search takes more than maxMinimalSteps steps, and ctx's when it ends.
+func minimalFields(ctx context.Context, schema *format.Schema) (any, error) {
+	m := &search{ctx: ctx, root: schema}
+	value, err := m.build(schema, "", 0)
 	if err != nil {
 		return nil, err
 	}
@@ -48,12 +55,39 @@ func minimalFields(schema *format.Schema) (any, error) {
 
 type deeperFunc func(sub any, at string) (any, error)
 
-func build(s, root *format.Object, path string, depth int) (any, error) {
+// search is one search for a minimal value: its context, the schema whose
+// refs it resolves, the steps it took, and the error that stopped it.
+type search struct {
+	ctx     context.Context
+	root    *format.Object
+	steps   int
+	stopped error
+}
+
+// step counts one step of the search at path; past maxMinimalSteps, or
+// once ctx ends, it is the error that stops the whole search.
+func (m *search) step(path string) error {
+	if m.stopped != nil {
+		return m.stopped
+	}
+	if err := m.ctx.Err(); err != nil {
+		m.stopped = err
+	} else if m.steps++; m.steps > maxMinimalSteps {
+		m.stopped = errors.New(field(path) + ": minimal value search too large (over " + strconv.Itoa(maxMinimalSteps) + " steps)")
+	}
+	return m.stopped
+}
+
+func (m *search) build(s *format.Object, path string, depth int) (any, error) {
+	root := m.root
+	if err := m.step(path); err != nil {
+		return nil, err
+	}
 	if depth > minimalMaxDepth {
 		return nil, errors.New(field(path) + ": schema nesting deeper than " + strconv.Itoa(minimalMaxDepth))
 	}
 	deeper := func(sub any, at string) (any, error) {
-		return build(schemaOf(sub), root, at, depth+1)
+		return m.build(schemaOf(sub), at, depth+1)
 	}
 	if c, ok := s.Get("const"); ok {
 		return c, nil
@@ -73,11 +107,17 @@ func build(s, root *format.Object, path string, depth int) (any, error) {
 	}
 	for _, try := range alternatives {
 		value, err := try(deeper, path)
+		if m.stopped != nil {
+			return nil, m.stopped
+		}
 		if err != nil {
 			if !first.set {
 				first.set, first.err = true, err
 			}
 			continue
+		}
+		if err := m.step(path); err != nil {
+			return nil, err
 		}
 		ok, err := accepts(s, root, value)
 		if err != nil {

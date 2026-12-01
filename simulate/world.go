@@ -241,7 +241,7 @@ type visit struct {
 
 // visitOf is the stage's next visit: scripted, or the default (the first
 // outcome, at once, with the smallest fields its schema accepts).
-func (s *simulation) visitOf(stage string) (visit, error) {
+func (s *simulation) visitOf(ctx context.Context, stage string) (visit, error) {
 	if v, ok := nextOf(s, "stage:"+stage, entries(s.script.Stages, stage)); ok {
 		if v.Fields == nil {
 			v.Fields = format.NewObject()
@@ -263,7 +263,7 @@ func (s *simulation) visitOf(stage string) (visit, error) {
 	v.Outcome = agent.Outcomes.Keys()[0]
 	outcome, _ := agent.Outcomes.Get(v.Outcome)
 	if outcome.Fields != nil {
-		fields, err := minimalFields(outcome.Fields)
+		fields, err := minimalFields(ctx, outcome.Fields)
 		if err != nil {
 			return visit{}, errors.New(stage + ":" + v.Outcome + ": " + err.Error())
 		}

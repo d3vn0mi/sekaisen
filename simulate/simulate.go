@@ -203,7 +203,7 @@ func (s *simulation) take(ctx context.Context) error {
 			continue
 		}
 		row := rows[i]
-		v, err := s.visitOf(row.Stage)
+		v, err := s.visitOf(ctx, row.Stage)
 		if err != nil {
 			return err
 		}
@@ -226,7 +226,7 @@ func (s *simulation) take(ctx context.Context) error {
 			continue
 		}
 		s.gatesTaken[row.ID] = true
-		v, err := s.visitOf(row.Stage)
+		v, err := s.visitOf(ctx, row.Stage)
 		if err != nil {
 			return err
 		}

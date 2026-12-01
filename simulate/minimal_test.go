@@ -1,6 +1,7 @@
 package simulate
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -19,7 +20,7 @@ func schema(t *testing.T, text string) *format.Schema {
 // minimalJSON is the minimal value of the schema, written as JSON.
 func minimalJSON(t *testing.T, text string) string {
 	t.Helper()
-	v, err := minimalFields(schema(t, text))
+	v, err := minimalFields(context.Background(), schema(t, text))
 	if err != nil {
 		t.Fatalf("%s: %v", text, err)
 	}
@@ -101,14 +102,14 @@ func TestMinimalFieldsErrors(t *testing.T) {
 		{"every branch failing gives the first error", `{"anyOf":[{"type":"string","pattern":"^a"},{"type":"string","pattern":"^b"}]}`,
 			"the value: no minimal string matches pattern ^a"},
 	} {
-		_, err := minimalFields(schema(t, c.schema))
+		_, err := minimalFields(context.Background(), schema(t, c.schema))
 		if err == nil || !strings.HasPrefix(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
 		}
 	}
 	// Nesting past 64 levels is refused before the validator sees it.
 	deep := strings.Repeat(`{"type":"array","minItems":1,"items":`, 70) + `{}` + strings.Repeat(`}`, 70)
-	if _, err := minimalFields(schema(t, deep)); err == nil || !strings.Contains(err.Error(), "schema nesting deeper than 64") {
+	if _, err := minimalFields(context.Background(), schema(t, deep)); err == nil || !strings.Contains(err.Error(), "schema nesting deeper than 64") {
 		t.Errorf("deep: err = %v", err)
 	}
 }
