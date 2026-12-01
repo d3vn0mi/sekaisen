@@ -18,7 +18,8 @@ const (
 	maxVariants = 16
 	// maxMinimalSteps bounds one search for a minimal value, as
 	// format.MaxValidationSteps bounds a validation: every schema built
-	// and every value checked against one is a step.
+	// and every value checked against one is a step, and so is each
+	// character of a string and each item of an array it builds.
 	maxMinimalSteps = format.MaxValidationSteps
 )
 
@@ -85,18 +86,22 @@ func (m *search) tooLarge(path string) error {
 	return m.stopped
 }
 
-// sized is the lower bound key of s as a size, at least least; a size
-// past maxMinimalSteps stops the whole search before anything that large
-// is built, as building it would take that many steps or more.
+// sized is the lower bound key of s as a size, at least least, counted
+// against the search's steps before anything that size is built: one step
+// for each character of a string or item of an array, so sizes within the
+// bound one by one cannot multiply past it.
 func (m *search) sized(s *format.Object, key string, least int, path string) (int, error) {
-	v, ok := number(s, key)
-	if !ok {
-		return least, nil
+	n := least
+	if v, ok := number(s, key); ok {
+		if v > maxMinimalSteps {
+			return 0, m.tooLarge(path)
+		}
+		n = max(least, int(v))
 	}
-	if v > maxMinimalSteps {
+	if m.steps += n; m.steps > maxMinimalSteps {
 		return 0, m.tooLarge(path)
 	}
-	return max(least, int(v)), nil
+	return n, nil
 }
 
 func (m *search) build(s *format.Object, path string, depth int) (any, error) {
