@@ -83,7 +83,7 @@ func (c *txc) cancelRun(runID, actor string) (*abortRequest, error) {
 func (rc *runc) cancelLive(sr store.StageRun, actor string) (*abortRequest, error) {
 	var req *abortRequest
 	if sr.State == store.StateWorking && !sr.DispatchedAt.IsZero() && sr.AdapterRunID != "" {
-		req = &abortRequest{stageRunID: sr.ID, adapterRunID: sr.AdapterRunID}
+		req = &abortRequest{stageRunID: sr.ID, adapterRunID: sr.AdapterRunID, key: sr.IdempotencyKey}
 	}
 	from := sr.State
 	sr.EndedAt = rc.now

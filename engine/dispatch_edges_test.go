@@ -3,12 +3,15 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
 	"github.com/d3vn0mi/sekaisen/internal/fakeharness"
+	"github.com/d3vn0mi/sekaisen/internal/token"
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
@@ -269,4 +272,87 @@ func TestRecordTimeout(t *testing.T) {
 	if len(r.events(t, id)) != n {
 		t.Error("timed out twice")
 	}
+}
+
+// noToken fails when tok is in any of the run's rows, any transition or any
+// message reported through OnError.
+func noToken(t *testing.T, r *rig, runID, tok string) {
+	t.Helper()
+	run, srs, ts := snapshot(t, r.st, runID)
+	all := []string{fmt.Sprintf("%+v", run)}
+	for _, sr := range srs {
+		all = append(all, fmt.Sprintf("%+v", sr))
+	}
+	for _, tr := range ts {
+		all = append(all, fmt.Sprintf("%+v %s", tr, tr.Detail))
+	}
+	all = append(all, r.errs.got()...)
+	for _, s := range all {
+		if strings.Contains(s, tok) {
+			t.Fatalf("the token is in %q", s)
+		}
+	}
+}
+
+func TestHarnessErrorTexts(t *testing.T) {
+	t.Run("a start error echoing the message", func(t *testing.T) {
+		r := newRig(t, agentSrc(""), nil)
+		id := r.start(t, "draft", nil)
+		r.h.BeforeStart(func(_ context.Context, p adapter.StartTurn) error {
+			return errors.New("refused: " + p.Message)
+		})
+		r.tick(t)
+		r.tick(t)
+		tok := tokenIn(t, r.h.Calls()[0].Message)
+		noToken(t, r, id, tok)
+		live := r.live(t, id)
+		if !strings.Contains(live.StartError, tokenMark) {
+			t.Errorf("start error %q", live.StartError)
+		}
+		// Cleaned before it is compared, so the same error is logged once.
+		if got := startFailures(t, r, id); len(got) != 1 {
+			t.Errorf("failures %q", got)
+		}
+	})
+
+	t.Run("a long start error", func(t *testing.T) {
+		r := newRig(t, agentSrc(""), nil)
+		id := r.start(t, "draft", nil)
+		long := strings.Repeat("x", 1<<20)
+		r.h.BeforeStart(func(context.Context, adapter.StartTurn) error { return errors.New(long) })
+		r.tick(t)
+		r.tick(t)
+		live := r.live(t, id)
+		if live.StartError != strings.Repeat("x", maxErrorUnits)+"…" {
+			t.Errorf("start error of %d bytes", len(live.StartError))
+		}
+		if got := startFailures(t, r, id); len(got) != 1 || len(got[0]) > 2*maxErrorUnits {
+			t.Errorf("%d failures, the first of %d bytes", len(got), len(got[0]))
+		}
+	})
+
+	t.Run("an abort error echoing the token", func(t *testing.T) {
+		r := newRig(t, agentSrc(""), nil)
+		id := r.start(t, "draft", nil)
+		r.h.BeforeStart(func(context.Context, adapter.StartTurn) error {
+			setState(t, r.st, r.live(t, id).ID, store.StateCanceled)
+			return nil
+		})
+		tok := token.Derive(make([]byte, 32), id+":draft:1")
+		r.h.OnAbort(func(context.Context, string) (bool, error) { return false, errors.New("cannot abort " + tok) })
+		for range maxAbortAttempts {
+			r.tick(t)
+			r.advance(t, abortBackoffCap)
+		}
+		if tok != tokenIn(t, r.h.Calls()[0].Message) {
+			t.Fatal("the test's token is not the dispatched one")
+		}
+		noToken(t, r, id, tok)
+		if got := r.find(t, id, "abort_abandoned"); !strings.Contains(got, `"error":"cannot abort [token]"`) {
+			t.Errorf("abandoned: %s", got)
+		}
+		if got := r.errs.got(); len(got) != maxAbortAttempts || got[0] != "aborting turn fr_1: cannot abort [token]" {
+			t.Errorf("reports %q", got)
+		}
+	})
 }

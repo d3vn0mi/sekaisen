@@ -98,5 +98,5 @@ func (c *txc) recordTimeout(seen store.StageRun) (*abortRequest, error) {
 	if err := c.logAbort(failed, "abort_requested", c.actorName(), inFlight); err != nil {
 		return nil, err
 	}
-	return &abortRequest{stageRunID: sr.ID, adapterRunID: inFlight}, nil
+	return &abortRequest{stageRunID: sr.ID, adapterRunID: inFlight, key: sr.IdempotencyKey}, nil
 }

@@ -40,6 +40,9 @@ type prepared struct {
 	cap         time.Duration
 	// key is the turn key the harness deduplicates on.
 	key string
+	// token is the attempt's token, the message carries it; it is kept out
+	// of every error text the harness answers with.
+	token string
 }
 
 // dispatch starts a turn for a submitted agent stage run. A start that
@@ -60,7 +63,7 @@ func (e *Engine) dispatch(ctx context.Context, stageRunID string, caps adapter.C
 		return ctx.Err()
 	}
 	if err != nil {
-		return e.commit(ctx, func(c *txc) error { return c.recordStartError(p, errorText(err)) })
+		return e.commit(ctx, func(c *txc) error { return c.recordStartError(p, harnessText(errorText(err), p.token)) })
 	}
 	var req *abortRequest
 	if err := e.commit(ctx, func(c *txc) error {
@@ -173,7 +176,7 @@ func (c *txc) prepareTurn(secret []byte, stageRunID string, caps adapter.Capabil
 	return &prepared{
 		stageRunID: sr.ID, attempt: sr.Attempt, dispatchSeq: seq, agent: stage.Agent,
 		sessionKey: sessionKey(run.ID, inputs, stage), message: text, cap: turnCap,
-		key: token.TurnKey(sr.IdempotencyKey, seq),
+		key: token.TurnKey(sr.IdempotencyKey, seq), token: tok,
 	}, nil
 }
 
@@ -207,7 +210,8 @@ func (rc *runc) firstTurn(sr store.StageRun, stage *format.AgentStage, tok strin
 }
 
 // recordStartError records a turn that could not be started against the
-// stage run in the state it is now in. It is logged once, and again only
+// stage run in the state it is now in; text is the error as harnessText
+// keeps it, so it compares with the stored one. It is logged once, and again only
 // when its error changes, so a harness down for hours does not grow the
 // log every tick.
 func (c *txc) recordStartError(p *prepared, text string) error {
@@ -277,7 +281,7 @@ func (c *txc) recordTurn(p *prepared, adapterRunID string) (*abortRequest, error
 	if err := c.logAbort(sr, "abort_requested", engineActor, adapterRunID); err != nil {
 		return nil, err
 	}
-	return &abortRequest{stageRunID: sr.ID, adapterRunID: adapterRunID}, nil
+	return &abortRequest{stageRunID: sr.ID, adapterRunID: adapterRunID, key: sr.IdempotencyKey}, nil
 }
 
 // takeTurn records on sr the turn adapterRunID as started now.

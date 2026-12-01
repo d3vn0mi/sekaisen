@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
 	"github.com/d3vn0mi/sekaisen/internal/jstext"
+	"github.com/d3vn0mi/sekaisen/internal/token"
 )
 
 // Calls to the harness and to host functions run between transactions,
@@ -170,6 +172,35 @@ func clip(text string) string {
 		end += n
 	}
 	return text[:end] + "…"
+}
+
+// tokenMark stands in a harness error text for the attempt's token.
+const tokenMark = "[token]"
+
+// harnessText is the text of a harness error as the engine stores, logs or
+// reports it: the attempt's token, which a harness may echo back from the
+// message it was sent, replaced by tokenMark, then clipped. tok is empty
+// when there is no token to hide.
+func harnessText(text, tok string) string {
+	if tok != "" {
+		text = strings.ReplaceAll(text, tok, tokenMark)
+	}
+	return clip(text)
+}
+
+// harnessError is harnessText of err's text for the attempt whose
+// idempotency key is key.
+func (e *Engine) harnessError(err error, key string) string {
+	return harnessText(errorText(err), e.tokenOf(key))
+}
+
+// tokenOf is the token of the attempt whose idempotency key is key, or ""
+// on an engine that derives none.
+func (e *Engine) tokenOf(key string) string {
+	if e.secret == nil || key == "" {
+		return ""
+	}
+	return token.Derive(e.secret, key)
 }
 
 // capabilities are the harness's capabilities, read once. A read that

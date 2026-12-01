@@ -38,6 +38,9 @@ func abortBackoffAfter(failed int) time.Duration {
 type abortRequest struct {
 	stageRunID   string
 	adapterRunID string
+	// key is the attempt's idempotency key, which its token is derived
+	// from, so an error text echoing the token can be cleaned.
+	key string
 }
 
 // requestAbort records on sr a new abort request for the turn, due at
@@ -74,7 +77,7 @@ func (c *txc) settleAbort(req abortRequest, aborted bool, reason string) error {
 
 // failAbort counts a failed abort call: the next one waits out a doubling
 // backoff, and after maxAbortAttempts failures the request is given up and
-// logged.
+// logged. text is the call's error as harnessText keeps it.
 func (c *txc) failAbort(req abortRequest, text string) error {
 	sr, ok, err := c.tx.StageRun(c.ctx, req.stageRunID)
 	if err != nil || !ok || sr.AbortRunID != req.adapterRunID {
@@ -92,7 +95,7 @@ func (c *txc) failAbort(req abortRequest, text string) error {
 		return err
 	}
 	return c.logAbort(logged, "abort_abandoned", c.actorName(), req.adapterRunID,
-		"attempts", float64(sr.AbortAttempts), "error", clip(text))
+		"attempts", float64(sr.AbortAttempts), "error", text)
 }
 
 // flushAborts asks for the stored aborts that are due, earliest first, so
@@ -115,7 +118,7 @@ func (e *Engine) flushAborts(ctx context.Context, caps adapter.Capabilities) err
 		if sr.AbortRunID == "" {
 			continue
 		}
-		if err := e.abort(ctx, abortRequest{stageRunID: sr.ID, adapterRunID: sr.AbortRunID}, caps); err != nil {
+		if err := e.abort(ctx, abortRequest{stageRunID: sr.ID, adapterRunID: sr.AbortRunID, key: sr.IdempotencyKey}, caps); err != nil {
 			return err
 		}
 	}
@@ -145,7 +148,7 @@ func (e *Engine) abort(ctx context.Context, req abortRequest, caps adapter.Capab
 		return nil
 	}
 	if err != nil {
-		text := errorText(err)
+		text := e.harnessError(err, req.key)
 		e.report("aborting turn "+req.adapterRunID+": "+text, nil)
 		return e.commit(ctx, func(c *txc) error { return c.failAbort(req, text) })
 	}
