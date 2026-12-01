@@ -100,8 +100,17 @@ func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
 		return nil, fmt.Errorf("pgstore: open: lock: %w", err)
 	}
 	quoted := pgx.Identifier{o.Schema}.Sanitize()
-	if _, err := tx.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+quoted); err != nil {
-		return nil, fmt.Errorf("pgstore: open: create schema: %w", err)
+	// PostgreSQL checks the database's CREATE privilege before it looks for
+	// the schema, even with IF NOT EXISTS, so a schema an administrator
+	// created for the role is looked up first and only a missing one created.
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)`, o.Schema).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("pgstore: open: look for schema: %w", err)
+	}
+	if !exists {
+		if _, err := tx.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+quoted); err != nil {
+			return nil, fmt.Errorf("pgstore: open: create schema: %w", err)
+		}
 	}
 
 	if err := checkOwners(ctx, tx, o.Schema); err != nil {

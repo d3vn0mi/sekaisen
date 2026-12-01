@@ -408,3 +408,23 @@ func TestOpenRefusesTableOfAnotherRole(t *testing.T) {
 		t.Fatalf("Open = %v, want a refusal naming %s.planted and its owner %s", err, schema, other)
 	}
 }
+
+// A schema an administrator created for the role opens and migrates, though
+// the role may not create a schema in the database.
+func TestOpenProvisionedSchema(t *testing.T) {
+	ctx := context.Background()
+	role, pool := loginRole(t)
+	schema := newSchema(t)
+	if _, err := pgPool(t).Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()+" AUTHORIZATION "+pgx.Identifier{role}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	s := openOn(t, pool, schema, harnessA)
+	var version string
+	if err := pool.QueryRow(ctx, `SELECT value FROM `+pgx.Identifier{schema, "meta"}.Sanitize()+` WHERE key = 'schema_version'`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != "1" {
+		t.Fatalf("schema_version = %s", version)
+	}
+	seedRun(t, s, "r1")
+}
