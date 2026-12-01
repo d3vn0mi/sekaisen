@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,10 +33,6 @@ var stageAgents = map[string]string{"draft": "drafter", "publish": "publisher"}
 
 // The outcome the agent driver completes each agent stage with.
 var stageOutcomes = map[string]string{"draft": "drafted", "publish": "published"}
-
-// lostRace is how a tick reports a stage run whose write lost its
-// compare-and-set to another engine's transaction.
-var lostRace = regexp.MustCompile(`^stage run (s_\w+) changed during the transaction: store: conflicting transaction$`)
 
 // oneDefinition is a definitions source holding one loaded pipeline.
 type oneDefinition struct{ l *format.Loaded }
@@ -367,16 +362,11 @@ func (p *program) check(t *testing.T) map[string]store.StageRun {
 	if got := p.h.Aborted(); len(got) > 0 {
 		t.Errorf("%s harness aborted %v", p.name, got)
 	}
-	conflicts := map[string]int{}
+	// A race lost to another engine is read again on the next tick, never
+	// reported, so any report at all is a failure.
 	for _, msg := range p.errs.got() {
-		m := lostRace.FindStringSubmatch(msg)
-		if m == nil {
-			t.Errorf("%s reported: %q", p.name, msg)
-			continue
-		}
-		conflicts[attempts[m[1]]]++
+		t.Errorf("%s reported: %q", p.name, msg)
 	}
-	t.Logf("%s: lost races reported, by attempt: %v", p.name, conflicts)
 	return rows
 }
 
