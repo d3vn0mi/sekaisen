@@ -421,11 +421,10 @@ func (tx *Tx) ListLaneHolders(_ context.Context) ([]store.StageRun, error) {
 }
 
 // ListReserved lists every submitted stage run whose dispatch is recorded
-// and whose turn is not, and that no pause holds, oldest first.
+// and whose turn is not, and that waits for nothing, oldest first.
 func (tx *Tx) ListReserved(_ context.Context) ([]store.StageRun, error) {
 	return tx.oldestWhere(func(sr *store.StageRun) bool {
-		return sr.State == store.StateSubmitted && sr.DispatchSeq > 0 && sr.AdapterRunID == "" &&
-			!strings.HasPrefix(sr.WaitReason, "paused:")
+		return sr.State == store.StateSubmitted && sr.DispatchSeq > 0 && sr.AdapterRunID == "" && sr.WaitReason == ""
 	})
 }
 

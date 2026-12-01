@@ -101,8 +101,9 @@ type Tx interface {
 	ListLaneHolders(ctx context.Context) ([]StageRun, error)
 	// ListReserved lists every submitted stage run whose dispatch is
 	// recorded and whose turn is not: DispatchSeq above zero, no
-	// AdapterRunID and a wait reason that does not start with "paused:". A
-	// turn may be starting for it. Oldest first (CreatedAt, InsertSeq) and
+	// AdapterRunID and no wait reason. A turn may be starting for it.
+	// Recording a dispatch clears the wait reason, so a row refused or
+	// paused since is not listed. Oldest first (CreatedAt, InsertSeq) and
 	// unbounded.
 	ListReserved(ctx context.Context) ([]StageRun, error)
 	// LockDispatch takes the store's dispatch lock, held to the end of the

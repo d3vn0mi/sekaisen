@@ -104,13 +104,13 @@ func (tx *pgTx) ListLaneHolders(ctx context.Context) ([]store.StageRun, error) {
 }
 
 // ListReserved lists every submitted stage run whose dispatch is recorded
-// and whose turn is not, and that no pause holds, oldest first. A wait
-// reason is stored as bytes, and an empty one as NULL, which is not a pause.
+// and whose turn is not, and that waits for nothing, oldest first. An empty
+// wait reason is stored as NULL.
 func (tx *pgTx) ListReserved(ctx context.Context) ([]store.StageRun, error) {
 	return queryAll(ctx, tx, "list reserved", `
 		SELECT `+stageRunColumns+` FROM {{schema}}.stage_runs sr
 		 WHERE sr.state = 'submitted' AND sr.dispatch_seq > 0 AND sr.adapter_run_id IS NULL
-		   AND (sr.wait_reason IS NULL OR substring(sr.wait_reason from 1 for 7) <> 'paused:'::bytea)
+		   AND sr.wait_reason IS NULL
 		 ORDER BY sr.created_at, sr.insert_seq`, scanStageRun)
 }
 

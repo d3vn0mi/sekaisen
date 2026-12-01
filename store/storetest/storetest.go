@@ -725,13 +725,17 @@ func testReserved(t *testing.T, s store.Store) {
 		add("late", func(sr *store.StageRun) { dispatched(sr); sr.CreatedAt = ms(30) })
 		add("early", func(sr *store.StageRun) { dispatched(sr); sr.CreatedAt = ms(10) })
 		add("tie-b", func(sr *store.StageRun) { dispatched(sr); sr.CreatedAt = ms(20) })
-		add("tie-a", func(sr *store.StageRun) { dispatched(sr); sr.CreatedAt = ms(20); sr.WaitReason = "wip:a" })
+		add("tie-a", func(sr *store.StageRun) { dispatched(sr); sr.CreatedAt = ms(20) })
 		add("resent", func(sr *store.StageRun) {
 			dispatched(sr)
 			sr.CreatedAt = ms(40)
 			sr.DispatchSeq = 3
 			sr.StartError = "boom"
 		})
+		// A row with any wait reason waits, refused or paused, and is no
+		// reservation.
+		add("refused-wip", func(sr *store.StageRun) { dispatched(sr); sr.WaitReason = "wip:a" })
+		add("refused-lane", func(sr *store.StageRun) { dispatched(sr); sr.WaitReason = "lane_full" })
 		add("paused-word", func(sr *store.StageRun) { dispatched(sr); sr.WaitReason = "paused" })
 		add("working", func(sr *store.StageRun) { dispatched(sr); sr.State = store.StateWorking })
 		add("fresh", func(*store.StageRun) {})
@@ -740,7 +744,7 @@ func testReserved(t *testing.T, s store.Store) {
 		add("paused-unturned", func(sr *store.StageRun) { dispatched(sr); sr.WaitReason = "paused:provider:x" })
 		add("done", func(sr *store.StageRun) { dispatched(sr); sr.State = store.StateCompleted })
 		equal(t, "reserved", ids(val(tx.ListReserved(ctx)).must(t)),
-			[]string{"early", "tie-b", "tie-a", "late", "resent", "paused-word"})
+			[]string{"early", "tie-b", "tie-a", "late", "resent"})
 	})
 }
 

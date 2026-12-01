@@ -498,3 +498,33 @@ func TestWaitLeavesANewerReservation(t *testing.T) {
 		})
 	}
 }
+
+// A reservation a pause released, then refused when the pause ended, is
+// no reservation: its wait reason says it waits, so it is checked like any
+// other candidate and never sent into a session that is taken.
+func TestRefusedAfterAPauseIsChecked(t *testing.T) {
+	r := newRig(t, agentSrc("    session: project\n"), nil)
+	project := map[string]any{"project": "p"}
+	a := r.start(t, "draft", project)
+	r.advance(t, time.Millisecond)
+	b := r.start(t, "draft", project)
+	// b was reserved, then a pause held it just before its call: its
+	// dispatch is kept, and no turn is recorded. The pause has ended.
+	edit(t, r.st, r.live(t, b).ID, func(sr *store.StageRun) {
+		sr.DispatchSeq, sr.WaitReason, sr.HeldSince = 1, "paused:provider:included", t0
+	})
+	for tick := range 3 {
+		r.tick(t)
+		if got := keys(r); !reflect.DeepEqual(got, []string{a + ":draft:1"}) {
+			t.Fatalf("tick %d: calls %q", tick, got)
+		}
+		if w := r.live(t, b); w.State != store.StateSubmitted || w.WaitReason != scheduler.WIPReason("drafter") {
+			t.Fatalf("tick %d: b %+v", tick, w)
+		}
+	}
+	finish(t, r, a, "fr_1")
+	r.tick(t)
+	if w := r.live(t, b); w.State != store.StateWorking || w.DispatchSeq != 1 {
+		t.Errorf("b: %+v", w)
+	}
+}
