@@ -58,6 +58,9 @@ type Tx interface {
 	// LockDispatch takes the store's dispatch lock, held to the end of the transaction, so one
 	// dispatch pass at a time reads capacity and reserves turns (see SPEC-scheduler.md).
 	LockDispatch(ctx context.Context) error
+	// ListReserved lists submitted stage runs with a recorded dispatch, no turn and a wait reason
+	// that is not a pause; unbounded, ordered CreatedAt, InsertSeq.
+	ListReserved(ctx context.Context) ([]StageRun, error)
 
 	PutGate(ctx context.Context, g Gate) error
 	Gate(ctx context.Context, stageRunID string) (Gate, bool, error)
@@ -143,7 +146,7 @@ to `InsertSeq` (the order rows were inserted, as SQLite's `rowid`). Strings comp
 
 | Listing | Order |
 |---|---|
-| `ListStageRuns`, `ListWorking`, `ListLaneHolders`, `InFlightTurnIDs` | `CreatedAt`, `InsertSeq` |
+| `ListStageRuns`, `ListWorking`, `ListLaneHolders`, `ListReserved`, `InFlightTurnIDs` | `CreatedAt`, `InsertSeq` |
 | `ListStageRuns` with `InFlight` | `ObservedAt` with never-observed first (NULLS FIRST), then as above |
 | `ListStageRuns` with `WakeBy` / `AbortDueBy` | `WakeAt` / `AbortNextAt`, then as above |
 | `ListDispatchable` | run `Priority` descending, `CreatedAt`, stage run `ID` |

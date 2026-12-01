@@ -36,7 +36,7 @@ type Options struct {
 	TokenSecret    []byte         // at least 32 bytes; a random one when nil (dispatching only)
 	CallTimeout    time.Duration  // 30s when zero
 	Concurrency    int            // calls in flight in one tick pass; 4 when zero
-	Scheduler      Scheduler      // DefaultScheduler() when nil
+	Scheduler      Scheduler      // scheduler.Default() when nil (build step 4)
 	NewID          func(prefix string) string // "r" or "s"; random ids when nil
 	OnError        func(msg string, err error) // stderr, prefixed "sekaisen: ", when nil
 }
@@ -65,19 +65,8 @@ type Result struct { OK bool; Next string; Applied string; Error string } // App
 
 type Event interface{ isEvent() } // StageChanged, RunEnded, GateOpened, GateReminder
 
-type Scheduler interface{ Admit(in AdmitInput) []Verdict } // pure
-type AdmitInput struct {
-	Now          time.Time
-	Capabilities adapter.Capabilities
-	Working      []Slot      // agent stage runs working now
-	Holding      []Slot      // other agent stage runs that may still hold a lane
-	Candidates   []Candidate // in admission order; none is held by a pause
-}
-type Slot struct { StageRun store.StageRun; Agent, SessionKey string }
-type Candidate struct { Slot; Priority int }
-type Verdict struct { StageRunID string; Admit bool; Reason string } // one per candidate, in order
-func DefaultScheduler() Scheduler
-func HoldsLane(sr store.StageRun, now time.Time, caps adapter.Capabilities) bool
+// Since build step 4 the admission types live in package scheduler (SPEC-scheduler.md); engine
+// keeps aliases: Scheduler, AdmitInput, Slot, Candidate, Verdict, HoldsLane.
 ```
 
 A refusal of `Complete` or `Progress` is a `Result` with `OK` false, never an error; an error means
@@ -165,8 +154,9 @@ The pause is the engine's, not the scheduler's
   JavaScript patterns compile with `regexp2` in ECMAScript mode, so `.`, `$`, `\s` and `i` mean
   what they mean there. A reset equal to now is just past: five minutes.
 - The dispatch pass applies pauses before it asks the scheduler: a held candidate records
-  `paused:<scope>:<key>` and `HeldSince`, and is never offered to `Admit`; an admitted one is
-  checked against fresh limits again just before its turn starts. No scheduler can admit past a
+  `paused:<scope>:<key>` and `HeldSince`, and is never offered to `Admit`; since build step 4 the pauses, `Admit`
+  and the reservation of every admitted stage run are one transaction (`SPEC-scheduler.md`), so a
+  reserved stage run was not paused when it was reserved. No scheduler can admit past a
   pause.
 
 ## Admission
@@ -176,7 +166,8 @@ reference's admission order (run priority, then creation, then id). A refused ve
 the wait reason the engine records, such as `wip:<agent>` or `lane_full`. The dispatch pass pages
 candidates as the reference does (100 a page, at most 10 pages) and gives `Admit` what it needs
 for per-agent limits and lanes (`Working`, `Holding`, `HoldsLane`), so the step-4 scheduler, which
-adds those limits and fairness, needs no new input. `DefaultScheduler` admits every candidate in
+adds those limits and fairness, needs no new input. (Build step 4 adds `Reserved` to the input
+and makes the real rules the default; see `SPEC-scheduler.md`.) `DefaultScheduler` admitted every candidate in
 order (see Decisions).
 
 ## Values
@@ -254,8 +245,8 @@ Each engine rule of the umbrella, and the rulings it rests on, is pinned by a na
 - Brief, continuation and retry-note texts match the blocks quoted in `docs/format.md`, read from
   that file by the test.
 - The engine has no data race under `-race`, with `Complete` racing a tick.
-- `engine` imports `format`, `guard`, `host`, `adapter`, `store` and the module's `internal/`
-  helpers, and nothing that imports it.
+- `engine` imports `format`, `guard`, `host`, `adapter`, `store`, `scheduler` (from build step 4)
+  and the module's `internal/` helpers, and nothing that imports it.
 
 ## Out of Scope (Deferred)
 
@@ -264,7 +255,7 @@ engine and an API to lift a pause (after parity). `Harness.Deliver` stays uncall
 
 ## Decisions
 
-- The step-2 default admission admits every candidate in order; per-agent limits and the lane cap
+- The step-2 default admission admitted every candidate in order (replaced in build step 4); per-agent limits and the lane cap
   come with the step-4 scheduler, which needs no new input from the engine.
 - The validator's problem list is bounded by counting each problem as a validation step, with the
   text of `enum` and `const` values computed once; output changes only on extreme inputs.

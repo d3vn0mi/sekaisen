@@ -26,7 +26,14 @@ from the module; `engine` imports `scheduler` and keeps aliases, so no step-2 ca
 package scheduler // github.com/d3vn0mi/sekaisen/scheduler
 
 type Scheduler interface{ Admit(in AdmitInput) []Verdict } // pure
-type AdmitInput struct { Now time.Time; Capabilities adapter.Capabilities; Working, Holding []Slot; Candidates []Candidate }
+type AdmitInput struct {
+	Now          time.Time
+	Capabilities adapter.Capabilities
+	Working      []Slot      // agent stage runs working now
+	Holding      []Slot      // other agent stage runs that may still hold a lane (HoldsLane)
+	Reserved     []Slot      // agent stage runs reserved and not yet working (see below)
+	Candidates   []Candidate // in admission order; none is held by a pause
+}
 type Slot struct { StageRun store.StageRun; Agent, SessionKey string }
 type Candidate struct { Slot; Priority int }
 type Verdict struct { StageRunID string; Admit bool; Reason string }
@@ -37,7 +44,7 @@ type Options struct {
 	// 1 for an agent not named. Each value is at least 1.
 	WIP map[string]int
 }
-func New(o Options) (Scheduler, error) // an error names a value below 1
+func New(o Options) (Scheduler, error) // a value below 1: "wip for <agent> must be a positive integer"
 func Default() Scheduler               // New(Options{})
 
 const LaneFull = "lane_full"
@@ -60,9 +67,11 @@ Ported from the reference as written ([Scheduling](../docs/format.md#scheduling)
   `wip(agent)` stage runs on the same session key (`wip:<agent>`), or when the lanes taken reach
   `Capabilities.MaxConcurrent` (`lane_full`). A refused candidate does not stop later ones: another
   agent's candidate behind it is still admitted.
-- Lanes taken: the distinct stage runs of `Working` and `Holding` for which `HoldsLane` is true.
-  Sessions taken: the `Working` stage runs by (agent, session key). A candidate admitted earlier in
-  the same call takes a lane and a session slot at once.
+- Lanes taken: the distinct stage runs of `Working` and `Holding` for which `HoldsLane` is true,
+  plus the distinct `Reserved` stage runs not already among them. Sessions taken: the `Working` and
+  `Reserved` stage runs by (agent, session key). A candidate admitted earlier in the same call takes
+  a lane and a session slot at once; a candidate that is itself in `Reserved` already holds both,
+  so its own slot never refuses it and admitting it takes nothing more.
 - Only agent stage runs take a lane or count toward the work limit.
 
 ## Several engines on one schema
@@ -71,20 +80,25 @@ Admission reads capacity and then dispatches; two engines that read at the same 
 see a free session and both start a turn in it. Two rules close that:
 
 - **A reserved stage run counts.** A submitted stage run whose dispatch is recorded but whose turn
-  is not (`DispatchSeq > 0`, no `AdapterRunID`) is in flight: it takes a lane and its session slot,
-  like a working one, until its turn is recorded or its attempt ends. It reaches `Admit` in
-  `Working`, and, when it is itself a candidate again (a resend after a failed start or a restart),
-  its own slot never refuses it.
+  is not (`DispatchSeq > 0`, no `AdapterRunID`, a wait reason that is not a pause) may have a turn
+  starting: it takes a lane and its session slot until its turn is recorded, its attempt ends or a
+  pause holds it. The engine reads them with a new unbounded listing, `Tx.ListReserved(ctx)`
+  (ordered `CreatedAt`, `InsertSeq`), and passes them as `Reserved`, so a reservation far down the
+  candidate pages still counts. A stage run paused after a refused turn keeps its turn's
+  `AdapterRunID` and is never a reservation. A start that failed keeps its reservation until it is
+  sent again, because the harness may have started the turn anyway: the safe side of an ambiguous
+  answer (a difference from the reference, whose `holdsLane` ignores submitted rows).
 - **Admission is serialised.** The dispatch pass reads capacity, asks `Admit`, and records the
   dispatch of every admitted stage run (the first step of dispatch: the claim and the dispatch
   sequence) in **one transaction** that first takes the schema's dispatch lock,
   `Tx.LockDispatch(ctx)`. A second engine's pass waits for that transaction and then sees the
   reservations. The harness calls still happen after the commit, outside any transaction.
 
-`Tx.LockDispatch` is added to the store interface ([`SPEC-store.md`](SPEC-store.md)): held to the
-end of the transaction; the in-memory store, which serialises every transaction, treats it as a
-no-op; PostgreSQL takes `pg_advisory_xact_lock` on a key derived from the schema name and
-`dispatch`.
+`Tx.LockDispatch` and `Tx.ListReserved` are added to the store interface
+([`SPEC-store.md`](SPEC-store.md)). `LockDispatch` is held to the end of the transaction; the
+in-memory store, which serialises every transaction, treats it as a no-op; PostgreSQL takes
+`pg_advisory_xact_lock` on a key derived from the schema name and `dispatch`. Like `Open`'s lock,
+that key is database-wide: any role on the database can hold it and stall the schema's dispatch.
 
 ## Tests
 
@@ -92,7 +106,10 @@ no-op; PostgreSQL takes `pg_advisory_xact_lock` on a key derived from the schema
   agent and per session key, the `WIP` option, the lane cap with working and holding rows,
   `HoldsLane` (working, abort pending, completed inside and past the turn cap), admission order and
   fairness (a refused head does not block another agent), reasons and their order.
-- A reserved stage run counts toward its lane and session, and its own resend is admitted.
+- A reserved stage run counts toward its lane and session; its own resend is admitted and takes
+  nothing more; a reserved row behind other candidates in the same call does not block them twice.
+- `store/storetest`: `ListReserved` returns exactly the reserved rows (not a paused one, not one
+  with a turn, not a working one) in its order.
 - `engine`: with `Default()`, two runs whose stages share an agent and a run-scoped session each
   dispatch, a project-scoped session holds the second as `wip:<agent>` until the first completes;
   `MaxConcurrent: 1` holds the second as `lane_full`. The step-2 engine tests that relied on admit-all
@@ -104,12 +121,21 @@ no-op; PostgreSQL takes `pg_advisory_xact_lock` on a key derived from the schema
   harness hold two turns of that session at once or more than 2 turns in all (the fake harness
   records the high-water marks), and every run completes.
 - `simulate` uses `scheduler.Default()`; conformance stays 9/9 and every golden reproduces.
+- The step-3 several-engines and kill-and-restart tests pass unchanged, since the first step of
+  dispatch moves into the admission transaction.
 
 ## Success Criteria
 
 - The tests above pass with `-race`; conformance 9/9; goldens unchanged.
 - `scheduler` imports only `store` and `adapter` from the module; no cycle.
 - `CONSTRAINTS.md` numbers hold; `scheduler` package coverage recorded.
+
+## Differences from the reference (PR list)
+
+- An engine without a scheduler applies the rules; the step-2 Go default admitted everything.
+- A reserved stage run, a failed start included, holds a lane and its session slot.
+- Admission reads capacity under a lock and reserves in the same transaction; the reference read and
+  dispatched in one synchronous process.
 
 ## Out of Scope (Deferred)
 
