@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/internal/token"
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
@@ -176,6 +177,20 @@ func TestCompleteAdvances(t *testing.T) {
 		})
 		if got := r.complete(t, CompleteParams{Token: tok, Outcome: "blocked", Fields: raw(`{"reason":"r"}`)}); got != deny("the run is input_required") {
 			t.Errorf("result: %+v", got)
+		}
+	})
+	t.Run("a token of a stage that is not an agent's is refused", func(t *testing.T) {
+		r := loopRig(t)
+		r.addPipeline(t, heldSrc(`who: operator, timeout: 1h, `+goOutcome))
+		id := r.start(t, "held", nil)
+		r.tick(t)
+		edit(t, r.st, r.live(t, id).ID, func(sr *store.StageRun) { sr.TokenHash = token.Hash("gate-token") })
+		want := deny("this token does not belong to an agent stage")
+		if got := r.complete(t, CompleteParams{Token: "gate-token", Outcome: "go"}); got != want {
+			t.Errorf("complete: %+v", got)
+		}
+		if got := r.progress(t, ProgressParams{Token: "gate-token", Note: "n"}); got != want {
+			t.Errorf("progress: %+v", got)
 		}
 	})
 }
