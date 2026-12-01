@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync/atomic"
 	"testing"
 
 	"github.com/d3vn0mi/sekaisen/host"
@@ -231,5 +232,19 @@ func TestCancelRefusals(t *testing.T) {
 	}
 	if got := r.h.Aborted(); len(got) != 0 {
 		t.Errorf("aborted %v", got)
+	}
+
+	// Given a harness too, a completion-only engine never calls it: the
+	// abort request stays in the store for a dispatching engine.
+	var asked atomic.Int32
+	r.h.OnCapabilities(func(context.Context) error { asked.Add(1); return nil })
+	id = r.start(t, "flow", nil)
+	r.dispatched(t, id, "fr_2")
+	cancel(t, testEngine(t, r.st, func(o *Options) { o.Harness = r.h }), id, "api")
+	if row := r.rows(t, id)[0]; row.State != store.StateCanceled || row.AbortRunID != "fr_2" {
+		t.Errorf("row: %+v", row)
+	}
+	if got := r.h.Aborted(); len(got) != 0 || asked.Load() != 0 {
+		t.Errorf("aborted %v, capabilities read %d times", got, asked.Load())
 	}
 }

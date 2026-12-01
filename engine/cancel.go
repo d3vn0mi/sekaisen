@@ -13,8 +13,9 @@ import (
 // definition's on_cancel action, when it names one, is submitted to run
 // once. The live stage run keeps its token hash, so a later completion is
 // recognised and refused. A turn in flight is then asked to abort, where
-// the harness can; when the harness cannot be reached the request waits in
-// the store for the tick.
+// the harness can; when the harness cannot be reached, or the engine is
+// completion-only, the request waits in the store for a dispatching
+// engine's tick.
 //
 // The cancel action is a stage run of that action stage keyed
 // <run>:cancel instead of by its attempt. The key is unique, so the action
@@ -35,7 +36,9 @@ func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
 		var err error
 		req, err = c.cancelRun(runID, actor)
 		return err
-	}); err != nil || req == nil || e.harness == nil {
+	}); err != nil || req == nil || e.completionOnly || e.harness == nil {
+		// A completion-only engine never calls the harness, even one it
+		// was given: a dispatching engine's tick asks for the abort.
 		return err
 	}
 	caps, err := e.capabilities(ctx)
