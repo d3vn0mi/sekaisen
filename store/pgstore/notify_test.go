@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
@@ -81,4 +83,41 @@ func TestNotify(t *testing.T) {
 			t.Fatalf("notifications = %q, want only %q", got, want)
 		}
 	})
+}
+
+// The limit of Transitions is a parameter, so every limit runs the one
+// prepared statement rather than adding one per value to the connection's
+// cache.
+func TestTransitionsLimitIsParameter(t *testing.T) {
+	cfg := pgPool(t).Config()
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	s := openOn(t, pool, newSchema(t), harnessA)
+	ctx := testCtx(t)
+	for limit := 1; limit <= 3; limit++ {
+		err := s.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			if _, err := appendTransition(ctx, tx, "r1", "e"); err != nil {
+				return err
+			}
+			got, err := tx.Transitions(ctx, "r1", limit)
+			if err == nil && len(got) != limit {
+				t.Errorf("Transitions(%d) gave %d rows", limit, len(got))
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE '%.transitions WHERE run_id = $1 ORDER BY id DESC LIMIT%' AND statement NOT LIKE '%pg_prepared_statements%'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("%d prepared statements for the limited listing, want 1", n)
+	}
 }

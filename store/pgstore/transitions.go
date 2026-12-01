@@ -2,7 +2,6 @@ package pgstore
 
 import (
 	"context"
-	"strconv"
 
 	"github.com/d3vn0mi/sekaisen/store"
 )
@@ -50,13 +49,14 @@ func (tx *Tx) Transitions(ctx context.Context, runID string, limit int) ([]store
 	if limit < 0 {
 		return nil, errLimit
 	}
-	q := `SELECT ` + transitionColumns + ` FROM {{schema}}.transitions WHERE run_id = $1 ORDER BY id`
-	if limit > 0 {
-		q = `SELECT ` + transitionColumns + ` FROM (
-			SELECT ` + transitionColumns + ` FROM {{schema}}.transitions WHERE run_id = $1 ORDER BY id DESC LIMIT ` + strconv.Itoa(limit) + `
-		) last ORDER BY id`
+	if limit == 0 {
+		return queryAll(ctx, tx, "list transitions", `
+			SELECT `+transitionColumns+` FROM {{schema}}.transitions WHERE run_id = $1 ORDER BY id`, scanTransition, runID)
 	}
-	return queryAll(ctx, tx, "list transitions", q, scanTransition, runID)
+	return queryAll(ctx, tx, "list transitions", `
+		SELECT `+transitionColumns+` FROM (
+			SELECT `+transitionColumns+` FROM {{schema}}.transitions WHERE run_id = $1 ORDER BY id DESC LIMIT $2
+		) last ORDER BY id`, scanTransition, runID, limit)
 }
 
 // LastTransition is the newest transition of the stage run with the event.
