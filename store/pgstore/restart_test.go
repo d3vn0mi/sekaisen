@@ -526,7 +526,18 @@ func restartAt(t *testing.T, def *format.Loaded, point int, baseline []step) {
 		}
 	}
 	if !recorded {
-		// The child's reservation is sent again once its lease lapses.
+		// The child's reservation is sent again only once its lease
+		// lapses: a tick inside the lease leaves it as it is.
+		held := readHistory(t, st2, runID).srs[0]
+		if !held.ReservedUntil.After(time.Now()) {
+			t.Fatalf("after the kill: draft#1 leased until %v, want a live lease", held.ReservedUntil)
+		}
+		if err := e.Tick(ctx); err != nil {
+			t.Fatalf("tick inside the lease: %v", err)
+		}
+		if got := readHistory(t, st2, runID).srs[0]; len(h.Calls()) != 0 || got.Version != held.Version {
+			t.Fatalf("a tick inside the child's lease sent %d turns, draft#1 version %d, want %d", len(h.Calls()), got.Version, held.Version)
+		}
 		clock.set(childLease + time.Minute)
 	}
 	if err := finish(ctx, e, st2, h, runID); err != nil {
