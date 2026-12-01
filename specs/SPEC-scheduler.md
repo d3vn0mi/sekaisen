@@ -84,14 +84,17 @@ see a free session and both start a turn in it. Two rules close that:
   a lane and its session slot until its turn is recorded, its attempt ends, or the engine sending
   it records a wait (a pause found just before the call). Recording a reservation clears the wait
   reason; a refused or paused row has one, so it is an ordinary candidate, not a reservation.
-  **A reservation is a lease.** Recording it (a first dispatch or a resend) stamps the stage run's
-  `ReservedAt` under the dispatch lock. Only the engine holding the lease (the one that stamped it
-  in this pass) sends it, or records a pause on it just before the call, which releases it. Any
-  other engine leaves a live lease alone (no resend, no wait); once `ReservedAt + 3 × CallTimeout`
-  has passed, the maker's calls are abandoned, and the next engine to read it re-stamps it under
-  the lock and resends. A scheduler's refusal of a reserved candidate is not recorded. After a crash
-  a reservation is resent once its lease lapses. Engines on different hosts need clocks within a
-  call timeout of each other. The engine reads them with a new unbounded listing, `Tx.ListReserved(ctx)`
+  **A reservation is a lease.** The invariant: at most one engine is in a harness call for a
+  reservation at any time, and only that engine may release it. Recording a reservation (a first
+  dispatch or a resend) sets the stage run's `ReservedUntil` under the dispatch lock to the
+  holder's now plus three of its call timeouts; just before its call the holder renews it as a
+  compare-and-set on the row's version (and skips the row if it changed). Only the holder sends it
+  or records a pause on it, which releases it. A call that ends without a recorded turn (a failed
+  start, a pause found just before it) clears `ReservedUntil`, so the next pass of any one engine
+  resends it. Another engine leaves a live lease alone (no resend, no wait) and takes a lapsed or
+  cleared one by re-stamping it under the lock. A scheduler's refusal of a reserved candidate is
+  not recorded. After a crash a reservation is resent once its lease lapses. Engines on different
+  hosts need clocks within a call timeout of each other. The engine reads them with a new unbounded listing, `Tx.ListReserved(ctx)`
   (ordered `CreatedAt`, `InsertSeq`), and passes them as `Reserved`, so a reservation far down the
   candidate pages still counts. A stage run paused after a refused turn keeps its turn's
   `AdapterRunID` and a `paused:` reason, and is never a reservation. A start that failed keeps its reservation until it is
