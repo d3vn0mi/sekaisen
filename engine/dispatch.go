@@ -47,6 +47,10 @@ type prepared struct {
 	token string
 	// providers are the provider policy of the run's definition.
 	providers format.Providers
+	// own is set when this pass made the reservation: the row was no
+	// reservation before the pass recorded its dispatch. Only then does a
+	// pause found just before the call release it.
+	own bool
 }
 
 // send starts the turn p, whose dispatch the admission transaction
@@ -92,7 +96,10 @@ func (e *Engine) send(ctx context.Context, p *prepared, caps adapter.Capabilitie
 
 // recheck is the stage run of p as it is now, with ok true when it still
 // waits for the turn p, under p's dispatch, and no pause holds it. A pause
-// that does is recorded, as recordWait records it.
+// that does is recorded, as recordWait records it, when this pass made the
+// reservation. Any other reservation is left as it is and not sent: the
+// engine that made it may be inside its harness call, and a pause would
+// free its lane and session slot before that turn is recorded.
 func (c *txc) recheck(p *prepared, caps adapter.Capabilities) (store.StageRun, bool, error) {
 	sr, ok, err := c.tx.StageRun(c.ctx, p.stageRunID)
 	if err != nil || !ok || sr.State != store.StateSubmitted || sr.Attempt != p.attempt ||
@@ -104,6 +111,9 @@ func (c *txc) recheck(p *prepared, caps adapter.Capabilities) (store.StageRun, b
 		return store.StageRun{}, false, err
 	}
 	if reason, held := limits.PauseReason(sr, p.providers, lims, caps, c.now); held {
+		if !p.own {
+			return store.StageRun{}, false, nil
+		}
 		return store.StageRun{}, false, c.writeWait(sr, reason, true)
 	}
 	return sr, true, nil

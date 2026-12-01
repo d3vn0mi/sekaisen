@@ -16,8 +16,9 @@ import (
 // a turn, in admission order. A pause holds a stage run before the
 // scheduler sees it: it records why it waits, and its deadline stops
 // running down. A reservation is the exception: it reaches the scheduler
-// as it is, and the pause is recorded by the engine sending it, just
-// before its call. One whose deadline passed while nothing held it times out
+// as it is, a refusal of it is not recorded, and a pause is recorded on it,
+// just before its call, only by the engine whose pass made it; any other
+// engine leaves it reserved and does not send it. One whose deadline passed while nothing held it times out
 // and takes no lane. The scheduler decides the rest, and the dispatch of
 // every admitted one is recorded in the same transaction, under the
 // store's dispatch lock, so another engine's pass sees those reservations
@@ -163,7 +164,8 @@ func (c *txc) reserve(p *dispatchWork, secret []byte, caps adapter.Capabilities)
 // past its deadline once a hold is released (left in p's expired), or
 // rejected for a brief that can never be rendered.
 func (c *txc) reserveOne(p *dispatchWork, a agentSlot, secret []byte, caps adapter.Capabilities) (*prepared, error) {
-	if _, ok, err := c.tx.ClaimStageRun(c.ctx, a.slot.StageRun.ID); err != nil || !ok {
+	claimed, ok, err := c.tx.ClaimStageRun(c.ctx, a.slot.StageRun.ID)
+	if err != nil || !ok {
 		return nil, err
 	}
 	sr, ok, err := c.recordAdmit(a.slot.StageRun)
@@ -179,7 +181,16 @@ func (c *txc) reserveOne(p *dispatchWork, a agentSlot, secret []byte, caps adapt
 		return nil, err
 	}
 	t.providers = a.providers
+	// A row that was a reservation already is another engine's, or one a
+	// stopped engine left, even when this pass records its dispatch again.
+	t.own = !reservation(claimed)
 	return t, nil
+}
+
+// reservation reports whether sr is reserved: submitted, with a dispatch
+// recorded, no turn and no wait reason.
+func reservation(sr store.StageRun) bool {
+	return sr.State == store.StateSubmitted && sr.DispatchSeq > 0 && sr.AdapterRunID == "" && sr.WaitReason == ""
 }
 
 // readDispatch reads what the agent pass works on and asks the scheduler.
@@ -218,8 +229,8 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 	lanes := map[string]bool{}
 	// Every reservation counts, however far down the candidate pages it is,
 	// and also when a pause now holds it: another engine may be inside its
-	// harness call, and only the engine about to send it records the pause,
-	// just before the call.
+	// harness call, and only the engine whose pass made it records the
+	// pause, just before the call.
 	isReserved := map[string]bool{}
 	for _, sr := range reserved {
 		s, ok, err := d.describe(sr)
@@ -275,8 +286,8 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 			if !ok {
 				continue
 			}
-			// A reservation is admitted as it is, and its sender's recheck
-			// applies the pause.
+			// A reservation is admitted as it is, and the recheck of the
+			// engine that made it applies the pause.
 			if reason, held := limits.PauseReason(sr, s.providers, lims, caps, now); held && !isReserved[sr.ID] {
 				p.waits = append(p.waits, waiting{sr: sr, reason: reason, paused: true})
 				continue
@@ -309,9 +320,14 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 			continue
 		}
 		seen[v.StageRunID] = true
-		if v.Admit {
+		switch {
+		case v.Admit:
 			p.admitted = append(p.admitted, s)
-		} else {
+		case isReserved[v.StageRunID]:
+			// A refused reservation is neither sent nor released: a wait
+			// would free its lane while another engine may be inside its
+			// harness call. It stays reserved.
+		default:
 			// A scheduler's refusal is an ordinary wait, never a pause,
 			// whatever its reason says.
 			p.waits = append(p.waits, waiting{sr: s.slot.StageRun, reason: v.Reason})
