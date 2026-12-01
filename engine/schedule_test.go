@@ -339,19 +339,18 @@ func TestWaitBookkeeping(t *testing.T) {
 	})
 	var got store.StageRun
 	var ok bool
-	never := func(store.StageRun) (string, bool, error) { return "", false, nil }
-	body(func(c *txc) (err error) { got, ok, err = c.recordAdmit(seen, never); return err })
+	body(func(c *txc) (err error) { got, ok, err = c.recordAdmit(seen); return err })
 	if !ok || got.WaitReason != "" || !got.HeldSince.IsZero() || !got.DeadlineAt.Equal(t0.Add(2500*time.Millisecond)) ||
 		!reflect.DeepEqual(got, readStageRun(t, r.st, seen.ID)) {
 		t.Errorf("admitted: %+v", got)
 	}
 	// Admitting a row with nothing to clear writes nothing.
-	body(func(c *txc) (err error) { got, ok, err = c.recordAdmit(seen, never); return err })
+	body(func(c *txc) (err error) { got, ok, err = c.recordAdmit(seen); return err })
 	if !ok || got.Version != readStageRun(t, r.st, seen.ID).Version {
 		t.Errorf("again: %+v", got)
 	}
 	setState(t, r.st, seen.ID, store.StateCanceled)
-	body(func(c *txc) (err error) { _, ok, err = c.recordAdmit(seen, never); return err })
+	body(func(c *txc) (err error) { _, ok, err = c.recordAdmit(seen); return err })
 	if ok {
 		t.Error("admitted a canceled row")
 	}

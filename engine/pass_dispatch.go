@@ -16,9 +16,11 @@ import (
 // a turn, in admission order. A pause holds a stage run before the
 // scheduler sees it: it records why it waits, and its deadline stops
 // running down. One whose deadline passed while nothing held it times out
-// and takes no lane. The scheduler decides the rest; a refused one records
-// why it waits, and an admitted one is checked against the pauses again
-// and dispatched, one at a time.
+// and takes no lane. The scheduler decides the rest, and the dispatch of
+// every admitted one is recorded in the same transaction, under the
+// store's dispatch lock, so another engine's pass sees those reservations
+// before it decides. The turns are then started one at a time, outside
+// any transaction; a refused stage run records why it waits.
 
 // candidatePages is how many pages of tickBatch submitted stage runs one
 // pass may look at, so a deep queue of refused ones at the head cannot
@@ -52,17 +54,42 @@ type dispatchWork struct {
 }
 
 // dispatchAgents is the agent pass. What one stage run could not do is
-// reported and does not stop the others; the error is the store's, met
-// planning or recording the waits, or ctx's once it ends.
+// reported and does not stop the others: an error met reserving one rolls
+// the pass's transaction back, and the pass is made again without it, so
+// the others are still reserved and it waits for the next tick. The error
+// is the store's, met reading or recording the waits, or ctx's once it
+// ends.
 func (e *Engine) dispatchAgents(ctx context.Context, caps adapter.Capabilities) error {
-	var p dispatchWork
-	now := instant(e.clock.Now())
-	if err := e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		var err error
-		p, err = readDispatch(ctx, tx, e.pins, e.scheduler, caps, now)
-		return err
-	}); err != nil {
-		return err
+	var (
+		p      dispatchWork
+		turns  []*prepared
+		skip   = map[string]bool{}
+		failed []error
+	)
+	for {
+		var at string
+		err := e.commit(ctx, func(c *txc) error {
+			if err := c.tx.LockDispatch(c.ctx); err != nil {
+				return err
+			}
+			var err error
+			if p, err = readDispatch(c.ctx, c.tx, e.pins, e.scheduler, caps, c.now); err != nil {
+				return err
+			}
+			turns, at, err = c.reserve(&p, e.secret, caps, skip)
+			return err
+		})
+		if err == nil {
+			break
+		}
+		if at == "" || ctx.Err() != nil || len(skip) >= candidatePages*tickBatch {
+			return err
+		}
+		skip[at] = true
+		failed = append(failed, err)
+	}
+	for _, err := range failed {
+		e.reportFailure(err)
 	}
 	for _, msg := range p.problems {
 		e.report(msg, nil)
@@ -90,11 +117,11 @@ func (e *Engine) dispatchAgents(ctx context.Context, caps adapter.Capabilities) 
 			return err
 		}
 	}
-	for _, a := range p.admitted {
+	for _, t := range turns {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := e.admit(ctx, a, caps); err != nil {
+		if err := e.send(ctx, t, caps); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -104,32 +131,50 @@ func (e *Engine) dispatchAgents(ctx context.Context, caps adapter.Capabilities) 
 	return nil
 }
 
-// admit takes an admitted stage run off its wait and dispatches it. A turn
-// started earlier in the pass may have hit a usage limit, so the pauses are
-// read again first.
-func (e *Engine) admit(ctx context.Context, a agentSlot, caps adapter.Capabilities) error {
-	var (
-		sr store.StageRun
-		ok bool
-	)
-	if err := e.commit(ctx, func(c *txc) error {
-		var err error
-		sr, ok, err = c.recordAdmit(a.slot.StageRun, func(row store.StageRun) (string, bool, error) {
-			lims, err := c.tx.Limits(c.ctx, c.now)
-			if err != nil {
-				return "", false, err
-			}
-			reason, held := limits.PauseReason(row, a.providers, lims, caps, c.now)
-			return reason, held, nil
-		})
-		return err
-	}); err != nil || !ok {
-		return err
+// reserve records the dispatch of every admitted stage run of p not in
+// skip, in the pass's transaction, and returns the turns to start. On an
+// error it also returns the stage run it met the error on.
+func (c *txc) reserve(p *dispatchWork, secret []byte, caps adapter.Capabilities, skip map[string]bool) ([]*prepared, string, error) {
+	var turns []*prepared
+	for _, a := range p.admitted {
+		id := a.slot.StageRun.ID
+		if skip[id] {
+			continue
+		}
+		t, err := c.reserveOne(p, a, secret, caps)
+		if err != nil {
+			return nil, id, err
+		}
+		if t != nil {
+			turns = append(turns, t)
+		}
 	}
-	if deadlinePassed(sr, instant(e.clock.Now())) {
-		return e.timeOut(ctx, sr, &caps, "")
+	return turns, "", nil
+}
+
+// reserveOne claims an admitted stage run, takes it off its wait and
+// records its dispatch. Nil is a stage run with no turn to start: claimed
+// by another transaction, no longer the submitted attempt the pass read,
+// past its deadline once a hold is released (left in p's expired), or
+// rejected for a brief that can never be rendered.
+func (c *txc) reserveOne(p *dispatchWork, a agentSlot, secret []byte, caps adapter.Capabilities) (*prepared, error) {
+	if _, ok, err := c.tx.ClaimStageRun(c.ctx, a.slot.StageRun.ID); err != nil || !ok {
+		return nil, err
 	}
-	return e.dispatch(ctx, sr.ID, caps)
+	sr, ok, err := c.recordAdmit(a.slot.StageRun)
+	if err != nil || !ok {
+		return nil, err
+	}
+	if deadlinePassed(sr, c.now) {
+		p.expired = append(p.expired, sr)
+		return nil, nil
+	}
+	t, err := c.prepareTurn(secret, sr, caps)
+	if err != nil || t == nil {
+		return nil, err
+	}
+	t.providers = a.providers
+	return t, nil
 }
 
 // readDispatch reads what the agent pass works on and asks the scheduler.
@@ -141,7 +186,7 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 	if err != nil {
 		return p, err
 	}
-	d := &describer{ctx: ctx, tx: tx, pins: pins, runs: map[string]store.Run{}, work: &p}
+	d := &describer{ctx: ctx, tx: tx, pins: pins, runs: map[string]store.Run{}, slots: map[string]described{}, work: &p}
 	working, err := tx.ListWorking(ctx)
 	if err != nil {
 		return p, err
@@ -170,6 +215,29 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 				lanes[sr.ID] = true
 			}
 		}
+	}
+	// A reservation a pause now holds is released: no turn starts for it
+	// until the pause ends. Every other one counts, however far down the
+	// candidate pages it is.
+	reserved, err := tx.ListReserved(ctx)
+	if err != nil {
+		return p, err
+	}
+	isReserved := map[string]bool{}
+	for _, sr := range reserved {
+		s, ok, err := d.describe(sr)
+		if err != nil {
+			return p, err
+		}
+		if !ok {
+			continue
+		}
+		if _, held := limits.PauseReason(sr, s.providers, lims, caps, now); held {
+			continue
+		}
+		in.Reserved = append(in.Reserved, s.slot)
+		isReserved[sr.ID] = true
+		lanes[sr.ID] = true
 	}
 	free := caps.MaxConcurrent - len(lanes)
 
@@ -203,9 +271,10 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 			in.Candidates = append(in.Candidates, Candidate{Slot: s.slot, Priority: s.priority})
 		}
 		verdicts = sched.Admit(copyInput(in))
+		// A reserved stage run admitted takes no lane it did not hold.
 		admitted := 0
 		for _, v := range verdicts {
-			if v.Admit {
+			if v.Admit && !isReserved[v.StageRunID] {
 				admitted++
 			}
 		}
@@ -238,24 +307,43 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 func copyInput(in AdmitInput) AdmitInput {
 	in.Working = slices.Clone(in.Working)
 	in.Holding = slices.Clone(in.Holding)
+	in.Reserved = slices.Clone(in.Reserved)
 	in.Candidates = slices.Clone(in.Candidates)
 	return in
 }
 
 // describer describes the agent stage runs of one pass, reading each run
-// once.
+// once and describing each stage run once: a reserved one is listed again
+// among the candidates.
 type describer struct {
-	ctx  context.Context
-	tx   store.Tx
-	pins *pins
-	runs map[string]store.Run
-	work *dispatchWork
+	ctx   context.Context
+	tx    store.Tx
+	pins  *pins
+	runs  map[string]store.Run
+	slots map[string]described
+	work  *dispatchWork
+}
+
+type described struct {
+	slot agentSlot
+	ok   bool
 }
 
 // describe is the slot of an agent stage run, with ok false for any other
 // stage run, or one whose run or definition cannot be read (named in the
 // pass's problems). The error is the store's.
 func (d *describer) describe(sr store.StageRun) (agentSlot, bool, error) {
+	if s, ok := d.slots[sr.ID]; ok {
+		return s.slot, s.ok, nil
+	}
+	s, ok, err := d.slotOf(sr)
+	if err == nil {
+		d.slots[sr.ID] = described{s, ok}
+	}
+	return s, ok, err
+}
+
+func (d *describer) slotOf(sr store.StageRun) (agentSlot, bool, error) {
 	run, ok := d.runs[sr.RunID]
 	if !ok {
 		var err error
@@ -324,22 +412,13 @@ func (c *txc) writeWait(sr store.StageRun, reason string, paused bool) error {
 }
 
 // recordAdmit takes an admitted stage run off its wait: it clears the
-// reason and releases a hold, moving the deadline on by the time held.
-// paused is asked first, with the row as it now is: a pause it names holds
-// the row instead, as recordWait does. It returns the row as it now is,
-// with ok false when it is held or is no longer the submitted attempt seen
-// was.
-func (c *txc) recordAdmit(seen store.StageRun, paused func(sr store.StageRun) (string, bool, error)) (store.StageRun, bool, error) {
+// reason and releases a hold, moving the deadline on by the time held. It
+// returns the row as it now is, with ok false when it is no longer the
+// submitted attempt seen was.
+func (c *txc) recordAdmit(seen store.StageRun) (store.StageRun, bool, error) {
 	sr, ok, err := c.submittedNow(seen)
 	if err != nil || !ok {
 		return store.StageRun{}, false, err
-	}
-	reason, held, err := paused(sr)
-	if err != nil {
-		return store.StageRun{}, false, err
-	}
-	if held {
-		return store.StageRun{}, false, c.writeWait(sr, reason, true)
 	}
 	was := sr
 	release(&sr, c.now)

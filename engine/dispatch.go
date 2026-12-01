@@ -9,15 +9,17 @@ import (
 	"github.com/d3vn0mi/sekaisen/adapter"
 	"github.com/d3vn0mi/sekaisen/format"
 	"github.com/d3vn0mi/sekaisen/internal/brief"
+	"github.com/d3vn0mi/sekaisen/internal/limits"
 	"github.com/d3vn0mi/sekaisen/internal/token"
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
 // A turn is dispatched in three steps, so a crash at any point is
-// recoverable: record the dispatch (its sequence and the token hash), call
-// the harness outside any transaction, then record the turn. A dispatch
-// recorded without its turn is sent again under the same turn key, so a
-// harness that did accept it drops the duplicate.
+// recoverable: record the dispatch (its sequence and the token hash), in
+// the agent pass's admission transaction, call the harness outside any
+// transaction, then record the turn. A dispatch recorded without its turn
+// is sent again under the same turn key, so a harness that did accept it
+// drops the duplicate.
 
 // completionTools are the tools a dispatched turn needs to report back.
 var completionTools = []string{"stage_complete", "stage_progress"}
@@ -43,20 +45,32 @@ type prepared struct {
 	// token is the attempt's token, the message carries it; it is kept out
 	// of every error text the harness answers with.
 	token string
+	// providers are the provider policy of the run's definition.
+	providers format.Providers
 }
 
-// dispatch starts a turn for a submitted agent stage run. A start that
-// fails is recorded on the row, which keeps its dispatch sequence, so the
-// next tick sends the same message under the same key. A call abandoned
-// because ctx ended records nothing. The error is the store's.
-func (e *Engine) dispatch(ctx context.Context, stageRunID string, caps adapter.Capabilities) error {
-	var p *prepared
+// send starts the turn p, whose dispatch the admission transaction
+// recorded. A turn started earlier in the pass may have hit a usage limit,
+// so the pauses are read again first: a pause holds the stage run instead,
+// and so does a deadline passed meanwhile, or a stage run that moved on. A
+// start that fails is recorded on the row, which keeps its dispatch
+// sequence, so the next tick sends the same message under the same key. A
+// call abandoned because ctx ended records nothing. The error is the
+// store's.
+func (e *Engine) send(ctx context.Context, p *prepared, caps adapter.Capabilities) error {
+	var (
+		sr store.StageRun
+		ok bool
+	)
 	if err := e.commit(ctx, func(c *txc) error {
 		var err error
-		p, err = c.prepareTurn(e.secret, stageRunID, caps)
+		sr, ok, err = c.recheck(p, caps)
 		return err
-	}); err != nil || p == nil {
+	}); err != nil || !ok {
 		return err
+	}
+	if deadlinePassed(sr, instant(e.clock.Now())) {
+		return e.timeOut(ctx, sr, &caps, "")
 	}
 	runID, err := e.startTurn(ctx, p)
 	if ctx.Err() != nil {
@@ -74,6 +88,25 @@ func (e *Engine) dispatch(ctx context.Context, stageRunID string, caps adapter.C
 		return err
 	}
 	return e.abort(ctx, *req, caps)
+}
+
+// recheck is the stage run of p as it is now, with ok true when it still
+// waits for the turn p, under p's dispatch, and no pause holds it. A pause
+// that does is recorded, as recordWait records it.
+func (c *txc) recheck(p *prepared, caps adapter.Capabilities) (store.StageRun, bool, error) {
+	sr, ok, err := c.tx.StageRun(c.ctx, p.stageRunID)
+	if err != nil || !ok || sr.State != store.StateSubmitted || sr.Attempt != p.attempt ||
+		sr.DispatchSeq != p.dispatchSeq || sr.AdapterRunID != "" {
+		return store.StageRun{}, false, err
+	}
+	lims, err := c.tx.Limits(c.ctx, c.now)
+	if err != nil {
+		return store.StageRun{}, false, err
+	}
+	if reason, held := limits.PauseReason(sr, p.providers, lims, caps, c.now); held {
+		return store.StageRun{}, false, c.writeWait(sr, reason, true)
+	}
+	return sr, true, nil
 }
 
 // startTurn is step two: the session opened and the turn started, each
@@ -97,17 +130,13 @@ func (e *Engine) startTurn(ctx context.Context, p *prepared) (string, error) {
 	return clip(runID), err
 }
 
-// prepareTurn is step one: it claims the stage run and records the
-// dispatch, returning the turn to start, or nil when there is none. The
-// token is derived from the attempt, so a resent message is the same one
-// and a later turn carries the first turn's token. Store errors come back,
-// and the row is tried again on the next tick; only a brief that can never
-// be rendered rejects the stage run.
-func (c *txc) prepareTurn(secret []byte, stageRunID string, caps adapter.Capabilities) (*prepared, error) {
-	sr, ok, err := c.tx.ClaimStageRun(c.ctx, stageRunID)
-	if err != nil || !ok || sr.State != store.StateSubmitted {
-		return nil, err
-	}
+// prepareTurn is step one: it records the dispatch of sr, a submitted
+// stage run the transaction claimed and read, returning the turn to start,
+// or nil when there is none. The token is derived from the attempt, so a
+// resent message is the same one and a later turn carries the first turn's
+// token. Store errors come back, and the row is tried again on the next
+// tick; only a brief that can never be rendered rejects the stage run.
+func (c *txc) prepareTurn(secret []byte, sr store.StageRun, caps adapter.Capabilities) (*prepared, error) {
 	run, ok, err := c.tx.Run(c.ctx, sr.RunID)
 	if err != nil || !ok || run.Status != store.RunWorking {
 		return nil, err

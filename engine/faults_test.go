@@ -33,6 +33,9 @@ type faultStore struct {
 	// that stage run lose.
 	loseRuns, loseStageRuns int
 	loseStageRunID          string
+	// alwaysLoseStageRunID makes every compare-and-set of that stage run
+	// lose, for as long as it is set.
+	alwaysLoseStageRunID string
 	// failStageRunID makes the next write of that stage run fail with
 	// failStageRun, as a store error would.
 	failStageRunID string
@@ -52,6 +55,11 @@ type faultStore struct {
 	// while set; listFailures counts the listings they failed.
 	inFlightErr, dispatchableErr error
 	listFailures                 int
+	// lockErr fails every LockDispatch while set; locks counts the
+	// transactions that took the dispatch lock, and reserved the
+	// transactions that listed the reserved stage runs after taking it.
+	lockErr         error
+	locks, reserved int
 	// writes are the stage-run and gate writes of each committed
 	// transaction that made any, in order, as "stage_run <id>" and
 	// "gate <id>".
@@ -92,6 +100,8 @@ type faultTx struct {
 	store.Tx
 	f      *faultStore
 	writes []string
+	// locked is set once the transaction took the dispatch lock.
+	locked bool
 }
 
 func (t *faultTx) PutGate(ctx context.Context, g store.Gate) error {
@@ -116,6 +126,29 @@ func (t *faultTx) ListDispatchable(ctx context.Context, limit, offset int) ([]st
 	return t.Tx.ListDispatchable(ctx, limit, offset)
 }
 
+func (t *faultTx) LockDispatch(ctx context.Context) error {
+	t.f.mu.Lock()
+	err := t.f.lockErr
+	if err == nil {
+		t.locked = true
+		t.f.locks++
+	}
+	t.f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return t.Tx.LockDispatch(ctx)
+}
+
+func (t *faultTx) ListReserved(ctx context.Context) ([]store.StageRun, error) {
+	if t.locked {
+		t.f.mu.Lock()
+		t.f.reserved++
+		t.f.mu.Unlock()
+	}
+	return t.Tx.ListReserved(ctx)
+}
+
 func (t *faultTx) ListStageRuns(ctx context.Context, f store.StageRunFilter) ([]store.StageRun, error) {
 	if f.InFlight {
 		if err := t.f.listErr(&t.f.inFlightErr); err != nil {
@@ -133,7 +166,7 @@ func (t *faultTx) ListStageRuns(ctx context.Context, f store.StageRunFilter) ([]
 
 func (t *faultTx) UpdateStageRun(ctx context.Context, sr *store.StageRun) (bool, error) {
 	t.f.mu.Lock()
-	lose := t.f.loseStageRun || t.f.loseStageRuns > 0 || t.f.loseStageRunID == sr.ID
+	lose := t.f.loseStageRun || t.f.loseStageRuns > 0 || t.f.loseStageRunID == sr.ID || t.f.alwaysLoseStageRunID == sr.ID
 	if t.f.loseStageRuns > 0 {
 		t.f.loseStageRuns--
 	}
