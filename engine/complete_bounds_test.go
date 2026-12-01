@@ -32,3 +32,35 @@ func TestCompleteFieldsTextBound(t *testing.T) {
 		t.Errorf("1 MiB exactly: %+v", got)
 	}
 }
+
+// The caller a harness names is clipped before any use, as every other
+// text a harness hands the engine is: in a refusal, and in the actor of a
+// logged refusal.
+func TestCallerClipped(t *testing.T) {
+	big := strings.Repeat("a", 1<<20)
+	clipped := strings.Repeat("a", maxErrorUnits) + "…"
+	r := loopRig(t)
+	id, tok := r.started(t)
+	if got := r.complete(t, CompleteParams{Token: tok, Outcome: "drafted", CallerAgent: big}); got != deny("this stage belongs to agent drafter, not "+clipped) {
+		t.Errorf("complete: %.80q", got.Error)
+	}
+	if got := r.progress(t, ProgressParams{Token: tok, Note: "n", CallerAgent: big}); got != deny("this stage belongs to agent drafter, not "+clipped) {
+		t.Errorf("progress: %.80q", got.Error)
+	}
+	reconcile(t, r.restarted(t, nil))
+	r.complete(t, CompleteParams{Token: tok, Outcome: "drafted", CallerAgent: big})
+	r.progress(t, ProgressParams{Token: tok, Note: "n", CallerAgent: big})
+	_, _, ts := snapshot(t, r.st, id)
+	n := 0
+	for _, tr := range ts {
+		if tr.Event == "completion_refused" || tr.Event == "progress_refused" {
+			n++
+			if tr.Actor != "agent:"+clipped {
+				t.Errorf("%s actor: %d bytes", tr.Event, len(tr.Actor))
+			}
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d refusals logged", n)
+	}
+}

@@ -20,7 +20,8 @@ type CompleteParams struct {
 	// Outcome is one of the stage's declared outcomes.
 	Outcome string
 	// CallerAgent is the agent the harness says is calling, checked against
-	// the stage's agent; empty when the harness does not say.
+	// the stage's agent; empty when the harness does not say. It is clipped
+	// to 1,000 UTF-16 code units before any use.
 	CallerAgent string
 	// Fields is the outcome's fields as JSON text; nil when not given,
 	// which is read as {}.
@@ -80,6 +81,7 @@ func deny(text string) Result { return Result{Error: text} }
 // checked (a schema the validator refuses, or a validation that cannot
 // finish); the stage is then unchanged.
 func (e *Engine) Complete(ctx context.Context, p CompleteParams) (Result, error) {
+	p.CallerAgent = clip(p.CallerAgent)
 	if p.Token == "" {
 		return deny("token is required"), nil
 	}
@@ -116,6 +118,7 @@ func (e *Engine) Complete(ctx context.Context, p CompleteParams) (Result, error)
 // progress_refused), and a completed attempt refuses it. Refusals and
 // errors are as for Complete.
 func (e *Engine) Progress(ctx context.Context, p ProgressParams) (Result, error) {
+	p.CallerAgent = clip(p.CallerAgent)
 	if p.Token == "" {
 		return deny("token is required"), nil
 	}
