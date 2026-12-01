@@ -135,7 +135,9 @@ func (e *Engine) send(ctx context.Context, p *prepared, caps adapter.Capabilitie
 // engine still holds it, it still waits for the turn p, under p's
 // dispatch, and no pause holds it; the lease is then renewed for the call.
 // A row written since this engine's lease, by anyone, is no longer held
-// and is left as it is. A pause on a reservation this pass made is
+// and is left as it is: every write moves the version on, so the version
+// alone tells a cancel, a recorded turn or another engine's take-over. A
+// pause on a reservation this pass made is
 // recorded, as recordWait records it, which releases the reservation: no
 // turn was sent under its sequence. A reservation taken over (after an
 // abandoned call, a start error or a restart) may have a turn live in the
@@ -145,8 +147,7 @@ func (e *Engine) send(ctx context.Context, p *prepared, caps adapter.Capabilitie
 // again.
 func (c *txc) recheck(p *prepared, caps adapter.Capabilities, lease time.Duration) (store.StageRun, bool, error) {
 	sr, ok, err := c.tx.StageRun(c.ctx, p.stageRunID)
-	if err != nil || !ok || sr.Version != p.version || sr.State != store.StateSubmitted || sr.Attempt != p.attempt ||
-		sr.DispatchSeq != p.dispatchSeq || sr.AdapterRunID != "" {
+	if err != nil || !ok || sr.Version != p.version {
 		return store.StageRun{}, false, err
 	}
 	lims, err := c.tx.Limits(c.ctx, c.now)
