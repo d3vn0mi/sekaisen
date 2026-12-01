@@ -76,8 +76,11 @@ func TestHarnessStringsBounded(t *testing.T) {
 		lims, err = tx.Limits(ctx, instant(r.clock.Now()))
 		return err
 	})
-	if len(lims) != 1 || !clipped(lims[0].Key) {
-		t.Errorf("limits: %d, key of %d units", len(lims), jstext.UnitLen(lims[0].Key))
+	if len(lims) != 1 {
+		t.Fatalf("limits: %d, want 1", len(lims))
+	}
+	if !clipped(lims[0].Key) {
+		t.Errorf("limit key of %d units is not clipped", jstext.UnitLen(lims[0].Key))
 	}
 
 	// A token the harness echoes across the cut is hidden before the cut,
@@ -97,8 +100,11 @@ func TestHarnessStringsBounded(t *testing.T) {
 		lims, err = tx.Limits(ctx, instant(r.clock.Now()))
 		return err
 	})
-	if len(lims) != 1 || strings.Contains(lims[0].Reason, tok[:16]) {
-		t.Errorf("limits %d, reason %q", len(lims), lims[0].Reason)
+	if len(lims) != 1 {
+		t.Fatalf("limits: %d, want 1", len(lims))
+	}
+	if strings.Contains(lims[0].Reason, tok[:16]) {
+		t.Errorf("limit reason %q", lims[0].Reason)
 	}
 	if got := r.find(t, id, "usage_limited"); strings.Contains(got, tok[:16]) {
 		t.Errorf("usage_limited: %s", got)
