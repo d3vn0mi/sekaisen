@@ -38,6 +38,17 @@ func TestMain(m *testing.M) {
 
 func run(m *testing.M) int {
 	ctx := context.Background()
+	if os.Getenv(childPointEnv) != "" {
+		// A child engine of the restart test runs on the parent's server and
+		// starts or stops no container of its own.
+		if reason := connect(ctx, os.Getenv(childDSNEnv)); reason != "" {
+			fmt.Fprintln(os.Stderr, "restart child:", reason)
+			return 1
+		}
+		code := m.Run()
+		adminPool.Close()
+		return code
+	}
 	reason := startContainer(ctx)
 	if reason != "" {
 		if os.Getenv("SEKAISEN_PG_REQUIRED") == "1" {
@@ -79,6 +90,13 @@ func startContainer(ctx context.Context) string {
 	if err != nil {
 		return "connection string: " + err.Error()
 	}
+	return connect(ctx, conn)
+}
+
+// connect sets adminConfig and adminPool from the connection string and
+// returns why it could not.
+func connect(ctx context.Context, conn string) string {
+	var err error
 	adminConfig, err = pgxpool.ParseConfig(conn)
 	if err != nil {
 		return "parse connection string: " + err.Error()

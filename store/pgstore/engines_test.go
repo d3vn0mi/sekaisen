@@ -215,8 +215,14 @@ type history struct {
 
 func (p *program) history(t *testing.T, id string) history {
 	t.Helper()
+	return readHistory(t, p.stores[0], id)
+}
+
+// readHistory reads the run id with every stage run and transition it has.
+func readHistory(t *testing.T, st store.Store, id string) history {
+	t.Helper()
 	var h history
-	err := p.stores[0].InTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+	err := st.InTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
 		var err error
 		if h.run, _, err = tx.Run(ctx, id); err != nil {
 			return err
