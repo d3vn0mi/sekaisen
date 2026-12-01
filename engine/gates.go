@@ -191,9 +191,11 @@ func (rc *runc) remind(sr *store.StageRun, gate store.Gate, stage *format.GateSt
 }
 
 // reschedule sets sr to wake for the gate's next poll, reminder or
-// timeout. It writes sr by compare-and-set even when the wake time is
-// unchanged: the gate row a poll wrote in the same transaction stands only
-// while the stage run is as the body read it.
+// timeout, from the gate's fields as the caller set them, and writes sr by
+// compare-and-set even when the wake time is unchanged: the gate row the
+// caller writes next stands only while the stage run is as the body read
+// it. The stage run is written before the gate, as every gate body does,
+// so two bodies never take the two rows in opposite order.
 func (rc *runc) reschedule(sr *store.StageRun, gate store.Gate, stage *format.GateStage) error {
 	sr.WakeAt = nextWake(gate, stage, timeoutOf(*sr, stage))
 	return rc.update(sr)
@@ -234,10 +236,10 @@ func outcomesOf(g store.Gate) []string {
 func (rc *runc) recordFact(sr store.StageRun, gate store.Gate, stage *format.GateStage, fact string, holds bool) error {
 	if !holds {
 		gate.PollAt, gate.PollFailures = rc.now.Add(stage.Poll.Every), 0
-		if err := rc.tx.PutGate(rc.ctx, gate); err != nil {
+		if err := rc.reschedule(&sr, gate, stage); err != nil {
 			return err
 		}
-		return rc.reschedule(&sr, gate, stage)
+		return rc.tx.PutGate(rc.ctx, gate)
 	}
 	keys := stage.Outcomes.Keys()
 	if len(keys) == 0 {
@@ -280,16 +282,17 @@ func (rc *runc) recordFactError(sr store.StageRun, gate store.Gate, stage *forma
 	changed := text != gate.PollError
 	gate.PollAt = rc.now.Add(stage.Poll.Every * time.Duration(backoff))
 	gate.PollFailures, gate.PollError = failures, text
+	if err := rc.reschedule(&sr, gate, stage); err != nil {
+		return err
+	}
 	if err := rc.tx.PutGate(rc.ctx, gate); err != nil {
 		return err
 	}
 	if failures == 1 || changed {
-		if err := rc.appendTransition(stageTransition(sr, sr.State, sr.State, "poll_error", engineActor),
-			object("fact", fact, "error", text, "failures", float64(failures), "nextPollAt", millis(gate.PollAt))); err != nil {
-			return err
-		}
+		return rc.appendTransition(stageTransition(sr, sr.State, sr.State, "poll_error", engineActor),
+			object("fact", fact, "error", text, "failures", float64(failures), "nextPollAt", millis(gate.PollAt)))
 	}
-	return rc.reschedule(&sr, gate, stage)
+	return nil
 }
 
 // maxNoteBytes is the most a gate resolution's note may hold, in UTF-8

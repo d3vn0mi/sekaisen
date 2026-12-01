@@ -39,6 +39,14 @@ type faultStore struct {
 	staleRuns      map[string]store.Run
 	staleStageRuns map[string]store.StageRun
 	staleGates     map[string]store.Gate
+	// staleListed rows stand in a listing of stage runs, once, for the
+	// stored row of their id: a listing taken before another transaction
+	// committed.
+	staleListed map[string]store.StageRun
+	// writes are the stage-run and gate writes of each committed
+	// transaction that made any, in order, as "stage_run <id>" and
+	// "gate <id>".
+	writes [][]string
 }
 
 // serveStale is the stale row of id in rows, once.
@@ -58,18 +66,38 @@ func (f *faultStore) set(fn func(f *faultStore)) {
 
 func (f *faultStore) InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error) error {
 	return f.Store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		if err := fn(ctx, &faultTx{Tx: tx, f: f}); err != nil {
+		ft := &faultTx{Tx: tx, f: f}
+		if err := fn(ctx, ft); err != nil {
 			return err
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.commitErr == nil && len(ft.writes) > 0 {
+			f.writes = append(f.writes, ft.writes)
+		}
 		return f.commitErr
 	})
 }
 
 type faultTx struct {
 	store.Tx
-	f *faultStore
+	f      *faultStore
+	writes []string
+}
+
+func (t *faultTx) PutGate(ctx context.Context, g store.Gate) error {
+	t.writes = append(t.writes, "gate "+g.StageRunID)
+	return t.Tx.PutGate(ctx, g)
+}
+
+func (t *faultTx) ListStageRuns(ctx context.Context, f store.StageRunFilter) ([]store.StageRun, error) {
+	rows, err := t.Tx.ListStageRuns(ctx, f)
+	for i, sr := range rows {
+		if old, ok := serveStale(t.f, t.f.staleListed, sr.ID); ok {
+			rows[i] = old
+		}
+	}
+	return rows, err
 }
 
 func (t *faultTx) UpdateStageRun(ctx context.Context, sr *store.StageRun) (bool, error) {
@@ -85,6 +113,7 @@ func (t *faultTx) UpdateStageRun(ctx context.Context, sr *store.StageRun) (bool,
 	if lose {
 		return false, nil
 	}
+	t.writes = append(t.writes, "stage_run "+sr.ID)
 	return t.Tx.UpdateStageRun(ctx, sr)
 }
 
