@@ -114,7 +114,8 @@ order, all at once. A YAML syntax error is `yaml: ` and the parser's own text, a
   Details are not compared; the reasons they carry are messages, pinned by the engine's tables.
 - Two runs of one simulation give identical results under `-race`.
 - `simulate` imports `engine`, `checks`, `store`, `store/memstore`, `format`, `internal/brief`,
-  `internal/fields` and `internal/fakeharness` from the module.
+  `internal/fields`, `internal/fakeharness`, `internal/jstext`, and `host` and `adapter` for
+  the engine's options, from the module.
 
 ## Out of Scope (Deferred)
 
