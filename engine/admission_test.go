@@ -186,6 +186,19 @@ func TestAdmissionPartialFailure(t *testing.T) {
 		dispatched(t, r, ids[0], ids[1], ids[2])
 	})
 
+	t.Run("the row left out takes no lane", func(t *testing.T) {
+		r, f, ids := three(t)
+		lanes(r, 2)
+		failed := r.live(t, ids[0])
+		f.set(func(f *faultStore) { f.failStageRunID, f.failStageRun = failed.ID, errStoreDown })
+		r.tick(t)
+		reportedOnce(t, r)
+		dispatched(t, r, ids[1], ids[2])
+		if sr := r.live(t, ids[0]); sr.DispatchSeq != 0 || sr.WaitReason != "" {
+			t.Errorf("the row left out: %+v", sr)
+		}
+	})
+
 	t.Run("a failure with no stage run to leave out", func(t *testing.T) {
 		r, f, ids := three(t)
 		f.set(func(f *faultStore) { f.dispatchableErr = errStoreDown })

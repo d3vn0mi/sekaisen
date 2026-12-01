@@ -57,10 +57,11 @@ type dispatchWork struct {
 
 // dispatchAgents is the agent pass. What one stage run could not do is
 // reported and does not stop the others: an error met reserving one rolls
-// the pass's transaction back, and the pass is made again without it, so
-// the others are still reserved and it waits for the next tick. The error
-// is the store's, met reading or recording the waits, or ctx's once it
-// ends.
+// the pass's transaction back, and the admission transaction is made again,
+// its reads included, under the dispatch lock, with that stage run left out
+// of the candidates: it takes no lane or session slot, so the others are
+// still reserved, and it is tried on the next tick. The error is the
+// store's, met reading or recording the waits, or ctx's once it ends.
 func (e *Engine) dispatchAgents(ctx context.Context, caps adapter.Capabilities) error {
 	var (
 		p      dispatchWork
@@ -75,16 +76,21 @@ func (e *Engine) dispatchAgents(ctx context.Context, caps adapter.Capabilities) 
 				return err
 			}
 			var err error
-			if p, err = readDispatch(c.ctx, c.tx, e.pins, e.scheduler, caps, c.now); err != nil {
+			if p, err = readDispatch(c.ctx, c.tx, e.pins, e.scheduler, caps, c.now, skip); err != nil {
 				return err
 			}
-			turns, at, err = c.reserve(&p, e.secret, caps, skip)
+			turns, at, err = c.reserve(&p, e.secret, caps)
 			return err
 		})
 		if err == nil {
 			break
 		}
-		if at == "" || ctx.Err() != nil || len(skip) >= candidatePages*tickBatch {
+		// Each rerun leaves out one more stage run, one the read before it
+		// admitted, and a stage run left out is never a candidate again in
+		// this pass: there is at most one rerun per admitted stage run, so
+		// the loop ends. An error tied to no stage run, or to one already
+		// left out, ends the pass.
+		if at == "" || skip[at] || ctx.Err() != nil {
 			return err
 		}
 		skip[at] = true
@@ -133,16 +139,13 @@ func (e *Engine) dispatchAgents(ctx context.Context, caps adapter.Capabilities) 
 	return nil
 }
 
-// reserve records the dispatch of every admitted stage run of p not in
-// skip, in the pass's transaction, and returns the turns to start. On an
-// error it also returns the stage run it met the error on.
-func (c *txc) reserve(p *dispatchWork, secret []byte, caps adapter.Capabilities, skip map[string]bool) ([]*prepared, string, error) {
+// reserve records the dispatch of every admitted stage run of p, in the
+// pass's transaction, and returns the turns to start. On an error it also
+// returns the stage run it met the error on.
+func (c *txc) reserve(p *dispatchWork, secret []byte, caps adapter.Capabilities) ([]*prepared, string, error) {
 	var turns []*prepared
 	for _, a := range p.admitted {
 		id := a.slot.StageRun.ID
-		if skip[id] {
-			continue
-		}
 		t, err := c.reserveOne(p, a, secret, caps)
 		if err != nil {
 			return nil, id, err
@@ -180,9 +183,11 @@ func (c *txc) reserveOne(p *dispatchWork, a agentSlot, secret []byte, caps adapt
 }
 
 // readDispatch reads what the agent pass works on and asks the scheduler.
-// Only the store's errors come back; a stage run that cannot be described
-// is left out and named in the pass's problems.
-func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler, caps adapter.Capabilities, now time.Time) (dispatchWork, error) {
+// A stage run in skip is no candidate; it still counts when it is working,
+// holding a lane or reserved. Only the store's errors come back; a stage
+// run that cannot be described is left out and named in the pass's
+// problems.
+func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler, caps adapter.Capabilities, now time.Time, skip map[string]bool) (dispatchWork, error) {
 	var p dispatchWork
 	lims, err := tx.Limits(ctx, now)
 	if err != nil {
@@ -260,6 +265,9 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 			return p, err
 		}
 		for _, sr := range rows {
+			if skip[sr.ID] {
+				continue
+			}
 			s, ok, err := d.describe(sr)
 			if err != nil {
 				return p, err
