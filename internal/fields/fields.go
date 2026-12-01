@@ -23,6 +23,10 @@ const (
 	MaxArtifactUnits = 1024
 	// MaxNoteBytes is the largest progress note.
 	MaxNoteBytes = 64 * 1024
+	// MaxFieldsTextBytes is the longest fields text a completion may
+	// pass, before it is decoded: a bound on what decoding costs. The
+	// fields are then held to MaxFieldsBytes as JSON.
+	MaxFieldsTextBytes = 1024 * 1024
 	// maxProblemsShown is how many validation problems a refusal lists.
 	maxProblemsShown = 10
 )

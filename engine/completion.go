@@ -68,11 +68,12 @@ func deny(text string) Result { return Result{Error: text} }
 
 // Complete records an agent's completion of its attempt and moves the run
 // on by the outcome's next, in one transaction, after the checks of
-// stage_complete in their order: the arguments, the token, an attempt that
-// has not ended (a refusal is logged as completion_refused, once per stage
-// run and again when the reason changes), the caller, a repeat of the
-// completion already applied (answered again, changing nothing), a working
-// run, the outcome, and its fields and artifacts.
+// stage_complete in their order: the arguments (fields text over 1 MiB is
+// refused before it is decoded), the token, an attempt that has not ended
+// (a refusal is logged as completion_refused, once per stage run and again
+// when the reason changes), the caller, a repeat of the completion already
+// applied (answered again, changing nothing), a working run, the outcome,
+// and its fields and artifacts.
 //
 // A refusal is a Result, never an error. The error is the store's, a
 // pinned definition that does not load again, or fields that cannot be
@@ -87,6 +88,9 @@ func (e *Engine) Complete(ctx context.Context, p CompleteParams) (Result, error)
 	}
 	if bad := fields.CheckArtifacts(p.Artifacts); bad != "" {
 		return deny(bad), nil
+	}
+	if len(p.Fields) > fields.MaxFieldsTextBytes {
+		return deny("fields are larger than 1 MiB; put large content in an artifact and pass its location"), nil
 	}
 	in := completion{p: p, fields: format.NewObject()}
 	if p.Fields != nil {
