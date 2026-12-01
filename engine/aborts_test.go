@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -102,4 +103,19 @@ func TestTimeoutAborts(t *testing.T) {
 			t.Errorf("aborts %q", got)
 		}
 	})
+}
+
+// A capabilities error the harness answers with is reported clipped.
+func TestCapabilitiesErrorClipped(t *testing.T) {
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	long := strings.Repeat("x", 1<<20)
+	r.h.OnCapabilities(func(context.Context) error { return errors.New(long) })
+	r.tick(t)
+	got := r.errs.got()
+	if len(got) != 1 {
+		t.Fatalf("%d reports", len(got))
+	}
+	if got[0] != strings.Repeat("x", maxErrorUnits)+"…" {
+		t.Errorf("a report of %d bytes", len(got[0]))
+	}
 }

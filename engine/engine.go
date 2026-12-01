@@ -332,7 +332,8 @@ func (e *Engine) walk(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		e.report(errorText(capsErr), capsErr)
+		// Clipped, and without the error itself, so no handler sees more.
+		e.report(harnessText(errorText(capsErr), ""), nil)
 	} else {
 		known = &caps
 	}
