@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -82,15 +83,11 @@ func (e *Engine) dispatchAgents(ctx context.Context, caps adapter.Capabilities) 
 			e.report(errorText(err), err)
 		}
 	}
-	if len(p.waits) > 0 {
-		if err := e.commit(ctx, func(c *txc) error {
-			for _, w := range p.waits {
-				if err := c.recordWait(w.sr, w.reason, w.paused); err != nil {
-					return err
-				}
-			}
-			return nil
-		}); err != nil {
+	// Each wait is its own transaction: one that changed since the pass
+	// read it is left for the next pass, and the others still stand.
+	for _, w := range p.waits {
+		err := e.commit(ctx, func(c *txc) error { return c.recordWait(w.sr, w.reason, w.paused) })
+		if err != nil && !errors.Is(err, store.ErrConflict) {
 			return err
 		}
 	}

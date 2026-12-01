@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
@@ -18,28 +19,36 @@ import (
 // observeTurns is the first pass of a tick: every stage run with a turn in
 // flight, up to Concurrency at once. When more are in flight than one pass
 // reads, the least recently observed are taken, and marked, so every one is
-// read in turn. caps is nil when the harness's capabilities could not be
-// read: deadlines are still enforced, but no turn is read or aborted. One
-// stage run that fails is reported and does not hold up the others; only a
-// store error reading the work or an ended ctx comes back.
+// read in turn. Each mark is its own transaction: a stage run that changed
+// since it was listed is left for the next pass. caps is nil when the
+// harness's capabilities could not be read: deadlines are still enforced,
+// but no turn is read or aborted. One stage run that fails is reported and
+// does not hold up the others; only a store error reading or marking the
+// work or an ended ctx comes back.
 func (e *Engine) observeTurns(ctx context.Context, caps *adapter.Capabilities) error {
 	var rows []store.StageRun
-	if err := e.commit(ctx, func(c *txc) error {
+	if err := e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		var err error
-		rows, err = c.tx.ListStageRuns(c.ctx, store.StageRunFilter{InFlight: true, Limit: tickBatch + 1})
-		if err != nil || len(rows) <= tickBatch {
-			return err
-		}
-		rows = rows[:tickBatch]
-		for i := range rows {
-			rows[i].ObservedAt = c.now
-			if err := c.update(&rows[i]); err != nil {
+		rows, err = tx.ListStageRuns(ctx, store.StageRunFilter{InFlight: true, Limit: tickBatch + 1})
+		return err
+	}); err != nil {
+		return err
+	}
+	if len(rows) > tickBatch {
+		marked := make([]store.StageRun, 0, tickBatch)
+		for _, sr := range rows[:tickBatch] {
+			err := e.commit(ctx, func(c *txc) error {
+				sr.ObservedAt = c.now
+				return c.update(&sr)
+			})
+			switch {
+			case err == nil:
+				marked = append(marked, sr)
+			case !errors.Is(err, store.ErrConflict):
 				return err
 			}
 		}
-		return nil
-	}); err != nil {
-		return err
+		rows = marked
 	}
 	return eachLimit(ctx, rows, e.concurrency, func(sr store.StageRun) error {
 		if err := e.observe(ctx, sr, caps); err != nil && ctx.Err() == nil {

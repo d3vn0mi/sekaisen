@@ -233,3 +233,62 @@ func TestAPIRetriesConflicts(t *testing.T) {
 		t.Errorf("Cancel of an ended run: %v", err)
 	}
 }
+
+// schedulerFunc is a Scheduler from a function.
+type schedulerFunc func(in AdmitInput) []Verdict
+
+func (f schedulerFunc) Admit(in AdmitInput) []Verdict { return f(in) }
+
+// A lost compare-and-set on one row of a tick's batched writes skips that
+// row only: the rest of the pass still runs.
+func TestBatchConflictSkipsTheRow(t *testing.T) {
+	// The marks of the turns read when more are in flight than one pass
+	// reads.
+	r, f := faultRig(t, agentSrc(""), nil)
+	var first string
+	for i := range tickBatch + 1 {
+		id := r.start(t, "draft", map[string]any{"topic": "x"})
+		r.dispatched(t, id, "fr_x")
+		if i == 0 {
+			first = r.live(t, id).ID
+		}
+	}
+	waiting := r.start(t, "draft", map[string]any{"topic": "x"})
+	f.set(func(f *faultStore) { f.loseStageRunID = first })
+	if err := r.e.Tick(context.Background()); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	if calls := r.h.Calls(); len(calls) != 1 || calls[0].IdempotencyKey != waiting+":draft:1" {
+		t.Errorf("calls: %+v", calls)
+	}
+	if sr := readStageRun(t, r.st, first); !sr.ObservedAt.IsZero() {
+		t.Errorf("the lost mark was written: %+v", sr)
+	}
+
+	// The waits a pass records before it dispatches what it admitted.
+	var refused string
+	r, f = faultRig(t, agentSrc(""), nil, func(o *Options) {
+		o.Scheduler = schedulerFunc(func(in AdmitInput) []Verdict {
+			out := make([]Verdict, len(in.Candidates))
+			for i, c := range in.Candidates {
+				out[i] = Verdict{StageRunID: c.StageRun.ID, Admit: c.StageRun.ID != refused, Reason: "not yet"}
+			}
+			return out
+		})
+	})
+	a := r.start(t, "draft", map[string]any{"topic": "a"})
+	b := r.start(t, "draft", map[string]any{"topic": "b"})
+	refused = r.live(t, a).ID
+	f.set(func(f *faultStore) { f.loseStageRunID = refused })
+	r.tick(t)
+	if calls := r.h.Calls(); len(calls) != 1 || calls[0].IdempotencyKey != b+":draft:1" {
+		t.Errorf("calls: %+v", calls)
+	}
+	if errs := r.errs.got(); len(errs) != 0 {
+		t.Errorf("reported: %q", errs)
+	}
+	r.tick(t)
+	if sr := r.live(t, a); sr.WaitReason != "not yet" {
+		t.Errorf("the next tick records the wait: %+v", sr)
+	}
+}
