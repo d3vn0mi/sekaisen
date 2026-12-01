@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -89,6 +90,24 @@ func (e *Engine) commit(ctx context.Context, body func(c *txc) error) error {
 	}
 	e.emit(queued)
 	return nil
+}
+
+// conflictRetries is how many more times a call of the API (StartRun,
+// Cancel, ResolveGate) runs its body after the body lost a compare-and-set
+// to another transaction.
+const conflictRetries = 3
+
+// commitRetrying is commit for a call of the API: a body that lost a
+// compare-and-set is run again, in a new transaction, up to
+// conflictRetries more times, and then its error, which wraps
+// store.ErrConflict, comes back. Any other error comes back at once.
+func (e *Engine) commitRetrying(ctx context.Context, body func(c *txc) error) error {
+	for try := 0; ; try++ {
+		err := e.commit(ctx, body)
+		if err == nil || !errors.Is(err, store.ErrConflict) || try == conflictRetries || ctx.Err() != nil {
+			return err
+		}
+	}
 }
 
 // emit queues an event for delivery after the commit.

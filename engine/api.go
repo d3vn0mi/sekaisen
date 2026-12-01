@@ -39,7 +39,9 @@ type StartOptions struct {
 // A refusal wraps ErrInvalid: an engine that only takes completions, a
 // pipeline with no definition loaded or one with problems, and inputs that
 // do not validate. Any other error is the store's, or a definition whose
-// pipeline file and briefs do not load again to its hash.
+// pipeline file and briefs do not load again to its hash. A transaction
+// that keeps losing to concurrent ones is tried four times in all, then
+// the error wraps store.ErrConflict.
 func (e *Engine) StartRun(ctx context.Context, pipelineID string, inputs any, o StartOptions) (string, error) {
 	if e.completionOnly {
 		return "", refuse(ErrInvalid, "a completion-only engine starts no runs")
@@ -69,7 +71,7 @@ func (e *Engine) StartRun(ctx context.Context, pipelineID string, inputs any, o 
 	}
 
 	runID := e.newID("r")
-	err = e.commit(ctx, func(c *txc) error {
+	err = e.commitRetrying(ctx, func(c *txc) error {
 		if err := c.tx.PutDefinition(c.ctx, store.Definition{
 			PipelineID: pipelineID,
 			Hash:       loaded.Hash,

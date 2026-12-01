@@ -174,3 +174,62 @@ func TestStaleRunConflictsEverywhere(t *testing.T) {
 		t.Errorf("the next tick read again: run %+v", run)
 	}
 }
+
+// StartRun, Cancel and ResolveGate run their body again when it loses a
+// compare-and-set to another transaction, up to three times more, then
+// return the conflict.
+func TestAPIRetriesConflicts(t *testing.T) {
+	r, f := faultRig(t, cancellableSrc("draft", "undo"), undoing(func(context.Context, host.StageCtx, string) error { return nil }))
+	lose := func(n int) { f.set(func(f *faultStore) { f.loseRuns = n }) }
+	left := func() int {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.loseRuns
+	}
+
+	lose(5)
+	if _, err := r.e.StartRun(context.Background(), "flow", map[string]any{"topic": "x"}, StartOptions{}); !errors.Is(err, store.ErrConflict) || left() != 1 {
+		t.Errorf("StartRun past the retries: %v, %d losses left", err, left())
+	}
+	lose(3)
+	id, err := r.e.StartRun(context.Background(), "flow", map[string]any{"topic": "x"}, StartOptions{})
+	if err != nil || left() != 0 || r.run(t, id).CurrentStage != "draft" {
+		t.Fatalf("StartRun within the retries: %v", err)
+	}
+	if evs := r.events(t, id); !reflect.DeepEqual(evs, []string{"run_created", "stage_submitted"}) {
+		t.Errorf("events %v", evs)
+	}
+
+	mustComplete(t, r.e, id, "drafted", "", "publish")
+	r.tick(t)
+	gate := r.live(t, id)
+	lose(5)
+	if err := r.e.ResolveGate(context.Background(), GateAnswer{StageRunID: gate.ID, Outcome: "approve", By: "op"}); !errors.Is(err, store.ErrConflict) || left() != 1 {
+		t.Errorf("ResolveGate past the retries: %v, %d losses left", err, left())
+	}
+	lose(3)
+	if err := r.e.ResolveGate(context.Background(), GateAnswer{StageRunID: gate.ID, Outcome: "approve", By: "op"}); err != nil || left() != 0 {
+		t.Errorf("ResolveGate within the retries: %v", err)
+	}
+	if run := r.run(t, id); run.Status != store.RunCompleted {
+		t.Errorf("run %+v", run)
+	}
+
+	id = r.start(t, "flow", map[string]any{"topic": "y"})
+	lose(5)
+	if err := r.e.Cancel(context.Background(), id, "op"); !errors.Is(err, store.ErrConflict) || left() != 1 {
+		t.Errorf("Cancel past the retries: %v, %d losses left", err, left())
+	}
+	lose(3)
+	if err := r.e.Cancel(context.Background(), id, "op"); err != nil || left() != 0 {
+		t.Errorf("Cancel within the retries: %v", err)
+	}
+	if run := r.run(t, id); run.Status != store.RunCanceled {
+		t.Errorf("run %+v", run)
+	}
+	// A refusal is never run again.
+	lose(0)
+	if err := r.e.Cancel(context.Background(), id, "op"); !errors.Is(err, ErrRunEnded) {
+		t.Errorf("Cancel of an ended run: %v", err)
+	}
+}

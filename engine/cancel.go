@@ -24,13 +24,14 @@ import (
 //
 // A missing actor wraps ErrInvalid, a run the store does not hold
 // ErrUnknownRun, and a run that has ended ErrRunEnded. Any other error is
-// the store's.
+// the store's; a transaction that keeps losing to concurrent ones is tried
+// four times in all, then the error wraps store.ErrConflict.
 func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
 	if actor == "" {
 		return refuse(ErrInvalid, "cancel needs who canceled the run")
 	}
 	var req *abortRequest
-	if err := e.commit(ctx, func(c *txc) error {
+	if err := e.commitRetrying(ctx, func(c *txc) error {
 		var err error
 		req, err = c.cancelRun(runID, actor)
 		return err

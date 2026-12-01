@@ -305,7 +305,9 @@ type GateAnswer struct {
 // or an outcome the gate does not declare wraps ErrInvalid; a stage run the
 // store does not hold wraps ErrUnknownRun; a stage run that is not an open
 // operator gate (one not opened yet, a poll gate, one already resolved)
-// wraps ErrGate. Any other error is the store's.
+// wraps ErrGate. Any other error is the store's; a transaction that keeps
+// losing to concurrent ones is tried four times in all, then the error
+// wraps store.ErrConflict.
 func (e *Engine) ResolveGate(ctx context.Context, a GateAnswer) error {
 	if a.By == "" {
 		return refuse(ErrInvalid, "resolveGate needs who resolved the gate")
@@ -313,7 +315,7 @@ func (e *Engine) ResolveGate(ctx context.Context, a GateAnswer) error {
 	if a.Note != nil && len(*a.Note) > maxNoteBytes {
 		return refuse(ErrInvalid, "note is larger than 64 KiB; shorten it")
 	}
-	return e.commit(ctx, func(c *txc) error { return c.resolveGate(a) })
+	return e.commitRetrying(ctx, func(c *txc) error { return c.resolveGate(a) })
 }
 
 func (c *txc) resolveGate(a GateAnswer) error {
