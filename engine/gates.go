@@ -57,6 +57,13 @@ func (rc *runc) stepGate(has lookup, sr store.StageRun, stage *format.GateStage)
 		}
 	}
 	if stage.Poll != nil && !gate.PollAt.IsZero() && !rc.now.Before(gate.PollAt) {
+		if !has(factCall, stage.Poll.Fact) {
+			// The gate opened under a registry that had the fact, as before a
+			// restart with another registry. It has run, so it cannot be
+			// rejected: it fails as a turn error, then retries or exhausts.
+			return nil, rc.endAttempt(sr, policyOf(stage), store.EndingTurnError, "",
+				object(string(factCall), stage.Poll.Fact, "error", errNotRegistered.Error()))
+		}
 		return rc.prepare(has, sr, factCall, stage.Poll.Fact, false)
 	}
 	return nil, rc.reschedule(&sr, gate, stage)

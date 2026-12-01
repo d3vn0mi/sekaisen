@@ -389,3 +389,39 @@ func TestPollGateTimesOut(t *testing.T) {
 		t.Errorf("run: %+v", m.run(t, id))
 	}
 }
+
+func TestPollGateFactGone(t *testing.T) {
+	r := newRig(t, heldSrc("poll: { fact: demo.ready, every: 1m }, timeout: 1h, "+goOutcome),
+		func(reg *host.Registry) {
+			_ = reg.RegisterFact("demo.ready", func(context.Context, host.StageCtx) (bool, error) { return false, nil })
+		})
+	id := r.start(t, "held", nil)
+	r.tick(t)
+	g := r.live(t, id)
+	if g.State != store.StateWorking {
+		t.Fatalf("live: %+v", g)
+	}
+	// A restart with a registry that no longer has the fact: the gate already
+	// ran, so it fails as a turn error and takes the exhaustion edge.
+	r.e = r.engine(t, r.h, func(o *Options) { o.Registry = host.NewRegistry() })
+	r.advance(t, time.Minute)
+	r.tick(t)
+	if got := r.find(t, id, "turn_error"); got != `working>failed engine  {"fact":"demo.ready","error":"the host function is not registered","exhausted":true,"next":"failed"}` {
+		t.Errorf("turn_error: %s", got)
+	}
+	if row := r.rows(t, id)[0]; row.State != store.StateFailed || row.Ending != store.EndingTurnError || !row.WakeAt.IsZero() {
+		t.Errorf("row: %+v", row)
+	}
+	if run := r.run(t, id); run.Status != store.RunFailed || run.CurrentStage != "failed" {
+		t.Errorf("run: %+v", run)
+	}
+	if errs := r.errs.got(); len(errs) != 0 {
+		t.Errorf("reported: %q", errs)
+	}
+	logged := len(r.events(t, id))
+	r.advance(t, time.Minute)
+	r.tick(t)
+	if n := len(r.events(t, id)); n != logged || len(r.errs.got()) != 0 {
+		t.Errorf("a later tick logged %d more and reported %q", n-logged, r.errs.got())
+	}
+}
