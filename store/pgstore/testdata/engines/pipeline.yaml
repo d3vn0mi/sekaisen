@@ -1,0 +1,27 @@
+format: 1
+id: engines
+version: 1
+inputs: { type: object }
+start: draft
+stages:
+  draft:
+    type: agent
+    agent: drafter
+    brief: briefs/draft.md
+    outcomes:
+      drafted: { next: review }
+  review:
+    type: gate
+    who: operator
+    timeout: 1h
+    outcomes:
+      approve: { next: publish }
+  publish:
+    type: agent
+    agent: publisher
+    brief: briefs/publish.md
+    retry: { max: 1, on: [no_result] }
+    outcomes:
+      published: { next: done }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
