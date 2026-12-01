@@ -55,6 +55,10 @@ type Tx interface {
 	LastTransition(ctx context.Context, stageRunID, event string) (Transition, bool, error)
 	CountTransitions(ctx context.Context, stageRunID, event string) (int, error)
 
+	// LockDispatch takes the store's dispatch lock, held to the end of the transaction, so one
+	// dispatch pass at a time reads capacity and reserves turns (see SPEC-scheduler.md).
+	LockDispatch(ctx context.Context) error
+
 	PutGate(ctx context.Context, g Gate) error
 	Gate(ctx context.Context, stageRunID string) (Gate, bool, error)
 	Limits(ctx context.Context, now time.Time) ([]Limit, error) // PausedUntil after now only

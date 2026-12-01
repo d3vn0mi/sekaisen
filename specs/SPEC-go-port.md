@@ -46,7 +46,7 @@ pipeline files, and hosts that drive agent harnesses through an adapter.
 | `simulate` | Simulation on a virtual clock, scripted outcomes; `--explore` with the CLI (step 6) | `engine`, `checks`, `store` |
 | `conformance` | The runner for `conformance/cases` | `simulate` |
 | `store-pg` | The PostgreSQL store | `store` |
-| `scheduler` | Per-agent limits, the lane cap, priority and fairness, behind an interface the engine calls | `engine` (the interface's types), `store`, `adapter` |
+| `scheduler` | Per-agent limits, the lane cap, priority and fairness: the admission interface and its default, which the engine calls | `store`, `adapter` |
 | `completion` | The MCP server for `stage_complete` and `stage_progress` | `engine` |
 | `openclaw` | The OpenClaw adapter | `adapter`, `completion` |
 | `cli` | `check`, `render`, `simulate`, `status`, `runs` | all of the above |
@@ -55,7 +55,8 @@ pipeline files, and hosts that drive agent harnesses through an adapter.
 No package imports one that depends on it. Four TypeScript cycles are broken on the way:
 
 - `checks` ↔ `host`: `Finding` moves to `diag`.
-- `engine` ↔ `scheduler`: the engine calls the scheduler through an interface it defines.
+- `engine` ↔ `scheduler`: the admission interface lives in `scheduler`, which imports neither
+  `engine` nor anything that does; `engine` imports it and defaults to its rules.
 - the root package ↔ `store`: a Go subpackage never imports the module root.
 - `cli` ↔ its commands: commands are plain functions the `cli` package calls.
 
