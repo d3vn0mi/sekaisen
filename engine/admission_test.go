@@ -580,10 +580,9 @@ func TestRefusedAfterAPauseIsChecked(t *testing.T) {
 }
 
 // A limit written while engine A is inside the harness call of a
-// reservation does not let engine B take that reservation's lane: B counts
-// it and admits it as it is, and refuses another run the limit does not
-// hold. B's recheck finds the pause on a reservation B did not make, and
-// leaves it as it is.
+// reservation does not let engine B take that reservation's lane: A's
+// lease is live, so B counts the reservation, leaves it alone, and refuses
+// another run the limit does not hold.
 func TestReservationInFlightKeepsItsLane(t *testing.T) {
 	s := &reservedSpy{}
 	r := newRig(t, agentSrc(""), nil)
@@ -622,12 +621,11 @@ func TestReservationInFlightKeepsItsLane(t *testing.T) {
 	noReports(t, r)
 }
 
-// Two engines resend one reservation while a limit is written: engine A
-// is inside X's harness call, and engine B ticks twice meanwhile. B's
-// recheck finds the pause on X, a reservation B did not make, and leaves
-// it reserved, so B's second tick still counts X. At no moment are more
-// turns live than the harness has lanes, or two live in one session: W,
-// which the limit does not hold, waits.
+// A limit is written while engine A is inside X's harness call, and
+// engine B ticks twice meanwhile. A holds X's lease, so B neither sends X
+// nor records the pause on it: X stays reserved, and B's second tick still
+// counts it. At no moment are more turns live than the harness has lanes,
+// or two live in one session: W, which the limit does not hold, waits.
 func TestReservationResentWhileALimitIsWritten(t *testing.T) {
 	for _, c := range []struct {
 		name, session string
