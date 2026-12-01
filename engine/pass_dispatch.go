@@ -15,7 +15,9 @@ import (
 // The agent pass of a tick: the submitted agent stage runs that may start
 // a turn, in admission order. A pause holds a stage run before the
 // scheduler sees it: it records why it waits, and its deadline stops
-// running down. One whose deadline passed while nothing held it times out
+// running down. A reservation is the exception: it reaches the scheduler
+// as it is, and the pause is recorded by the engine sending it, just
+// before its call. One whose deadline passed while nothing held it times out
 // and takes no lane. The scheduler decides the rest, and the dispatch of
 // every admitted one is recorded in the same transaction, under the
 // store's dispatch lock, so another engine's pass sees those reservations
@@ -209,9 +211,10 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 	}
 	in := AdmitInput{Now: now, Capabilities: caps}
 	lanes := map[string]bool{}
-	// A reservation a pause now holds is released: no turn starts for it
-	// until the pause ends. Every other one counts, however far down the
-	// candidate pages it is.
+	// Every reservation counts, however far down the candidate pages it is,
+	// and also when a pause now holds it: another engine may be inside its
+	// harness call, and only the engine about to send it records the pause,
+	// just before the call.
 	isReserved := map[string]bool{}
 	for _, sr := range reserved {
 		s, ok, err := d.describe(sr)
@@ -219,9 +222,6 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 			return p, err
 		}
 		if !ok {
-			continue
-		}
-		if _, held := limits.PauseReason(sr, s.providers, lims, caps, now); held {
 			continue
 		}
 		in.Reserved = append(in.Reserved, s.slot)
@@ -267,7 +267,9 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 			if !ok {
 				continue
 			}
-			if reason, held := limits.PauseReason(sr, s.providers, lims, caps, now); held {
+			// A reservation is admitted as it is, and its sender's recheck
+			// applies the pause.
+			if reason, held := limits.PauseReason(sr, s.providers, lims, caps, now); held && !isReserved[sr.ID] {
 				p.waits = append(p.waits, waiting{sr: sr, reason: reason, paused: true})
 				continue
 			}
