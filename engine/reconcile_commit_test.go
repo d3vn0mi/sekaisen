@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -105,4 +107,48 @@ func TestReconcileCommitFails(t *testing.T) {
 			t.Errorf("timeout: %s", got)
 		}
 	})
+}
+
+// A reconciliation is not cut short when the caller that started it gives
+// up: that caller gets its ctx's error, and a caller that joined it gets
+// the reconciliation's own outcome once it is done.
+func TestReconcileOutlivesItsCaller(t *testing.T) {
+	r := loopRig(t)
+	id, _ := r.started(t)
+	h := fakeharness.New()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var reads atomic.Int32
+	h.BeforeRead(func(context.Context, string) error {
+		if reads.Add(1) == 1 {
+			close(entered)
+		}
+		<-release
+		return nil
+	})
+	e := r.restarted(t, h)
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() { first <- e.Reconcile(ctx) }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the reconciliation read nothing")
+	}
+	joined := make(chan error, 1)
+	go func() { joined <- e.Reconcile(context.Background()) }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Errorf("first: %v", err)
+	}
+	close(release)
+	if err := <-joined; err != nil {
+		t.Errorf("joined: %v", err)
+	}
+	if n := reads.Load(); n != 1 {
+		t.Errorf("%d reads", n)
+	}
+	if got := byActor(t, r, id, 3); len(got) < 2 || !reflect.DeepEqual(got[:2], []string{"lost " + reconciled, "stage_submitted " + reconciled}) {
+		t.Errorf("written: %q", got)
+	}
 }
