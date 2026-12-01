@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,6 +63,21 @@ func (r *reports) got() []string {
 	return slices.Clone(r.msgs)
 }
 
+// countingHarness is a program's shared harness as one of its engines
+// sees it: it counts the turns that engine started.
+type countingHarness struct {
+	*fakeharness.Harness
+	started atomic.Int64
+}
+
+func (c *countingHarness) StartTurn(ctx context.Context, p adapter.StartTurn) (string, error) {
+	id, err := c.Harness.StartTurn(ctx, p)
+	if err == nil {
+		c.started.Add(1)
+	}
+	return id, err
+}
+
 // program is one host on its own schema: its engines, as separate processes
 // would run them (each on a pool of its own), share one harness instance and
 // one token secret.
@@ -71,7 +87,9 @@ type program struct {
 	h       *fakeharness.Harness
 	stores  []*pgstore.Store
 	engines []*engine.Engine
-	errs    *reports
+	// starts are the engines' views of h, in the order of engines.
+	starts []*countingHarness
+	errs   *reports
 	// wake is signalled, without blocking, by every event of every engine.
 	wake chan struct{}
 	runs []string
@@ -97,8 +115,9 @@ func newProgram(t *testing.T, name, harness string, secret byte, engines int, de
 		}
 		t.Cleanup(pool.Close)
 		st := openOn(t, pool, schema, harness)
+		h := &countingHarness{Harness: p.h}
 		e, err := engine.New(engine.Options{
-			Store: st, Harness: p.h, Definitions: oneDefinition{def},
+			Store: st, Harness: h, Definitions: oneDefinition{def},
 			TickInterval: 20 * time.Millisecond, TokenSecret: p.secret, OnError: p.errs.add,
 		})
 		if err != nil {
@@ -112,6 +131,7 @@ func newProgram(t *testing.T, name, harness string, secret byte, engines int, de
 		})
 		p.stores = append(p.stores, st)
 		p.engines = append(p.engines, e)
+		p.starts = append(p.starts, h)
 	}
 	return p
 }
@@ -364,7 +384,16 @@ func (p *program) check(t *testing.T) map[string]store.StageRun {
 	for _, n := range keys {
 		resent += n - 1
 	}
-	t.Logf("%s: %d turns, %d resent under the same key, completions per engine %v", p.name, len(keys), resent, p.completions)
+	started := make([]int64, len(p.starts))
+	for i, h := range p.starts {
+		// Each engine dispatched work of its own, so the program ran
+		// on all of them.
+		if started[i] = h.started.Load(); started[i] == 0 {
+			t.Errorf("%s engine %d started no turn", p.name, i)
+		}
+	}
+	t.Logf("%s: %d turns, %d resent under the same key, turns started per engine %v, completions per engine %v",
+		p.name, len(keys), resent, started, p.completions)
 	if got := p.h.Aborted(); len(got) > 0 {
 		t.Errorf("%s harness aborted %v", p.name, got)
 	}
