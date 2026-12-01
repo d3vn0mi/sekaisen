@@ -47,10 +47,7 @@ type reconciliation struct {
 // never takes in turns started since, so their deadlines apply as on any
 // tick, and a call with nothing left to settle writes nothing. A call made
 // while a reconciliation is in progress shares it, and a tick waits for
-// it. A reconciliation is not cut short when the caller that started it
-// gives up: it runs on for the callers sharing it and the ticks waiting
-// for it, each harness call bounded by the call timeout. A
-// completion-only engine has nothing to reconcile.
+// it. A completion-only engine has nothing to reconcile.
 //
 // The error is the store's, met taking stock or reading the aborts due,
 // or ctx's once it ends; what one stage run could not do is reported
@@ -61,46 +58,44 @@ func (e *Engine) Reconcile(ctx context.Context) error {
 	}
 	rs := &e.recon
 	rs.mu.Lock()
-	p := rs.running
-	if p == nil {
-		if !rs.stocked {
-			// Taken under the lock, so no tick reads a start-up turn
-			// outside the stock while it is taken.
-			var ids []string
-			if err := e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-				var err error
-				ids, err = tx.InFlightTurnIDs(ctx)
-				return err
-			}); err != nil {
-				rs.mu.Unlock()
-				return err
-			}
-			rs.order, rs.pending, rs.stocked = ids, make(map[string]bool, len(ids)), true
-			for _, id := range ids {
-				rs.pending[id] = true
-			}
+	if p := rs.running; p != nil {
+		rs.mu.Unlock()
+		select {
+		case <-p.done:
+			return p.err
+		case <-ctx.Done():
+			return ctx.Err()
 		}
-		p = &pass{done: make(chan struct{})}
-		rs.running = p
-		go e.reconcilePass(context.WithoutCancel(ctx), p, rs.pendingIDs())
 	}
+	if !rs.stocked {
+		// Taken under the lock, so no tick reads a start-up turn outside
+		// the stock while it is taken.
+		var ids []string
+		if err := e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			var err error
+			ids, err = tx.InFlightTurnIDs(ctx)
+			return err
+		}); err != nil {
+			rs.mu.Unlock()
+			return err
+		}
+		rs.order, rs.pending, rs.stocked = ids, make(map[string]bool, len(ids)), true
+		for _, id := range ids {
+			rs.pending[id] = true
+		}
+	}
+	ids := rs.pendingIDs()
+	p := &pass{done: make(chan struct{})}
+	rs.running = p
 	rs.mu.Unlock()
-	select {
-	case <-p.done:
-		return p.err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-// reconcilePass settles the start-up turns ids and hands its outcome to
-// every caller waiting on p.
-func (e *Engine) reconcilePass(ctx context.Context, p *pass, ids []string) {
+	defer func() {
+		rs.mu.Lock()
+		rs.running = nil
+		rs.mu.Unlock()
+		close(p.done)
+	}()
 	p.err = e.settleTurns(ctx, ids)
-	e.recon.mu.Lock()
-	e.recon.running = nil
-	e.recon.mu.Unlock()
-	close(p.done)
+	return p.err
 }
 
 // pendingIDs are the turns not settled yet, in the stock's order. The
