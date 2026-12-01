@@ -50,6 +50,10 @@ type faultStore struct {
 	// stored row of their id: a listing taken before another transaction
 	// committed.
 	staleListed map[string]store.StageRun
+	// lapsedListed is a stage run whose lease reads cleared in every
+	// listing of the reserved and the dispatchable stage runs, while set:
+	// listings taken before its holder renewed the lease.
+	lapsedListed string
 	// inFlightErr fails every listing of the stage runs with a turn in
 	// flight, and dispatchableErr every listing of the dispatchable ones,
 	// while set; listFailures counts the listings they failed.
@@ -132,7 +136,20 @@ func (t *faultTx) ListDispatchable(ctx context.Context, limit, offset int) ([]st
 		t.f.pages++
 		t.f.mu.Unlock()
 	}
-	return t.Tx.ListDispatchable(ctx, limit, offset)
+	rows, err := t.Tx.ListDispatchable(ctx, limit, offset)
+	return t.f.lapse(rows), err
+}
+
+// lapse is rows with the lease of lapsedListed cleared.
+func (f *faultStore) lapse(rows []store.StageRun) []store.StageRun {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range rows {
+		if rows[i].ID == f.lapsedListed {
+			rows[i].ReservedUntil = time.Time{}
+		}
+	}
+	return rows
 }
 
 func (t *faultTx) ClaimStageRun(ctx context.Context, id string) (store.StageRun, bool, error) {
@@ -165,7 +182,8 @@ func (t *faultTx) ListReserved(ctx context.Context) ([]store.StageRun, error) {
 		t.f.reserved++
 		t.f.mu.Unlock()
 	}
-	return t.Tx.ListReserved(ctx)
+	rows, err := t.Tx.ListReserved(ctx)
+	return t.f.lapse(rows), err
 }
 
 func (t *faultTx) ListStageRuns(ctx context.Context, f store.StageRunFilter) ([]store.StageRun, error) {

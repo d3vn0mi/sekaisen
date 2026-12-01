@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
+	"github.com/d3vn0mi/sekaisen/internal/fakeharness"
 	"github.com/d3vn0mi/sekaisen/scheduler"
 	"github.com/d3vn0mi/sekaisen/store"
 )
@@ -510,4 +511,47 @@ func TestLateStartErrorWritesNothing(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A recheck whose lease renewal loses its compare-and-set, to a write
+// made between its read and its renewal, skips the turn: the row is
+// another engine's now, so send starts nothing and returns no error.
+func TestRenewalLostSkipsTheTurn(t *testing.T) {
+	r, f := faultRig(t, agentSrc(""), nil)
+	x := r.start(t, "draft", nil)
+	xID := r.live(t, x).ID
+	edit(t, r.st, xID, func(sr *store.StageRun) { sr.DispatchSeq, sr.ReservedUntil = 1, t0.Add(time.Minute) })
+	held := readStageRun(t, r.st, xID)
+	f.set(func(f *faultStore) { f.loseStageRunID = xID })
+	p := &prepared{stageRunID: xID, attempt: held.Attempt, dispatchSeq: 1, key: x + ":draft:1", version: held.Version}
+	if err := r.e.send(context.Background(), p, fakeharness.DefaultCapabilities()); err != nil {
+		t.Errorf("send = %v, want a skip", err)
+	}
+	if got := keys(r); len(got) != 0 {
+		t.Errorf("calls %q", got)
+	}
+	if got := readStageRun(t, r.st, xID); !reflect.DeepEqual(got, held) {
+		t.Errorf("x was written:\n got %+v\nwant %+v", got, held)
+	}
+}
+
+// The listings may read a lease lapsed that its holder has renewed since:
+// the row the claim locks is read once more, and a live lease there is
+// left alone, neither sent nor written.
+func TestClaimReadsTheLease(t *testing.T) {
+	r, f := faultRig(t, agentSrc(""), nil)
+	x := r.start(t, "draft", nil)
+	xID := r.live(t, x).ID
+	edit(t, r.st, xID, func(sr *store.StageRun) { sr.DispatchSeq, sr.ReservedUntil = 1, t0.Add(time.Hour) })
+	held := readStageRun(t, r.st, xID)
+	f.set(func(f *faultStore) { f.lapsedListed = xID })
+	r.advance(t, time.Millisecond)
+	r.tick(t)
+	if got := keys(r); len(got) != 0 {
+		t.Errorf("calls %q", got)
+	}
+	if got := readStageRun(t, r.st, xID); !reflect.DeepEqual(got, held) {
+		t.Errorf("x was written:\n got %+v\nwant %+v", got, held)
+	}
+	noReports(t, r)
 }
