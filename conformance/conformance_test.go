@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -171,4 +172,58 @@ func firstFileDifference(got, want []caseFile) string {
 		}
 	}
 	return ""
+}
+
+// The tripwire itself, on a copy of the cases: an edited, a removed and an
+// added file each fail.
+func TestCaseFilesTripwire(t *testing.T) {
+	copyCases := func(t *testing.T) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.CopyFS(dir, os.DirFS(casesDir)); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	check := func(t *testing.T, dir, says string) {
+		t.Helper()
+		got, err := hashCaseFiles(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		diff := firstFileDifference(got, caseFiles)
+		if says == "" && diff != "" || !strings.Contains(diff, says) {
+			t.Errorf("difference = %q, want it to contain %q", diff, says)
+		}
+	}
+	t.Run("an unchanged copy", func(t *testing.T) { check(t, copyCases(t), "") })
+	t.Run("an edited expected log", func(t *testing.T) {
+		dir := copyCases(t)
+		f := filepath.Join(dir, "happy", "expected.jsonl")
+		if err := os.WriteFile(f, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		check(t, dir, "happy/expected.jsonl has SHA-256 ")
+	})
+	t.Run("a removed file", func(t *testing.T) {
+		dir := copyCases(t)
+		if err := os.Remove(filepath.Join(dir, "usage-pause", "script.yaml")); err != nil {
+			t.Fatal(err)
+		}
+		check(t, dir, "usage-pause/script.yaml is missing")
+	})
+	t.Run("an added file", func(t *testing.T) {
+		dir := copyCases(t)
+		if err := os.WriteFile(filepath.Join(dir, "usage-pause", "zz.md"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		check(t, dir, "usage-pause/zz.md is not in the table")
+	})
+	t.Run("a renamed file", func(t *testing.T) {
+		dir := copyCases(t)
+		if err := os.Rename(filepath.Join(dir, "happy", "briefs", "draft.md"), filepath.Join(dir, "happy", "briefs", "drafts.md")); err != nil {
+			t.Fatal(err)
+		}
+		check(t, dir, "happy/briefs/drafts.md, the table names happy/briefs/draft.md")
+	})
 }
