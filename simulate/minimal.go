@@ -36,7 +36,8 @@ var (
 // target is), then the types of a type list are tried in order until one
 // gives a value the whole schema accepts. It is an error, naming the
 // field, when none does (a pattern that "x" does not match, say), when the
-// search takes more than maxMinimalSteps steps, and ctx's when it ends.
+// search takes more than maxMinimalSteps steps or would build a string or
+// an array longer than that, and ctx's when it ends.
 func minimalFields(ctx context.Context, schema *format.Schema) (any, error) {
 	m := &search{ctx: ctx, root: schema}
 	value, err := m.build(schema, "", 0)
@@ -73,9 +74,29 @@ func (m *search) step(path string) error {
 	if err := m.ctx.Err(); err != nil {
 		m.stopped = err
 	} else if m.steps++; m.steps > maxMinimalSteps {
-		m.stopped = errors.New(field(path) + ": minimal value search too large (over " + strconv.Itoa(maxMinimalSteps) + " steps)")
+		return m.tooLarge(path)
 	}
 	return m.stopped
+}
+
+// tooLarge stops the whole search at path as past maxMinimalSteps.
+func (m *search) tooLarge(path string) error {
+	m.stopped = errors.New(field(path) + ": minimal value search too large (over " + strconv.Itoa(maxMinimalSteps) + " steps)")
+	return m.stopped
+}
+
+// sized is the lower bound key of s as a size, at least least; a size
+// past maxMinimalSteps stops the whole search before anything that large
+// is built, as building it would take that many steps or more.
+func (m *search) sized(s *format.Object, key string, least int, path string) (int, error) {
+	v, ok := number(s, key)
+	if !ok {
+		return least, nil
+	}
+	if v > maxMinimalSteps {
+		return 0, m.tooLarge(path)
+	}
+	return max(least, int(v)), nil
 }
 
 func (m *search) build(s *format.Object, path string, depth int) (any, error) {
@@ -97,7 +118,7 @@ func (m *search) build(s *format.Object, path string, depth int) (any, error) {
 		return nil, err
 	}
 	if len(alternatives) == 0 {
-		return scalarOrObject(s, path, deeper)
+		return m.scalarOrObject(s, path, deeper)
 	}
 	// The first alternative whose value the whole schema accepts.
 	var first struct {
@@ -192,12 +213,12 @@ func alternativesOf(s, root *format.Object, path string) ([]alternative, error) 
 	return nil, nil
 }
 
-func scalarOrObject(s *format.Object, path string, deeper deeperFunc) (any, error) {
+func (m *search) scalarOrObject(s *format.Object, path string, deeper deeperFunc) (any, error) {
 	switch typ := typeOf(s); typ {
 	case "string":
-		n := 1
-		if v, ok := number(s, "minLength"); ok {
-			n = max(1, int(v))
+		n, err := m.sized(s, "minLength", 1, path)
+		if err != nil {
+			return nil, err
 		}
 		text := strings.Repeat("x", n)
 		if v, ok := number(s, "maxLength"); ok && float64(len(text)) > v {
@@ -233,9 +254,9 @@ func scalarOrObject(s *format.Object, path string, deeper deeperFunc) (any, erro
 	case "null":
 		return nil, nil
 	case "array":
-		count := 0
-		if v, ok := number(s, "minItems"); ok {
-			count = int(v)
+		count, err := m.sized(s, "minItems", 0, path)
+		if err != nil {
+			return nil, err
 		}
 		items, _ := s.Get("items")
 		out := make([]any, 0, count)

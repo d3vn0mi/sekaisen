@@ -39,3 +39,24 @@ func TestMinimalFieldsBound(t *testing.T) {
 		t.Errorf("small: %v %v", v, err)
 	}
 }
+
+// A length or a count past the bound is refused before anything that size
+// is built, with the bound's own error, even beside a branch that would
+// do.
+func TestMinimalFieldsHuge(t *testing.T) {
+	want := "the value: minimal value search too large (over 100000 steps)"
+	for _, src := range []string{
+		`{"type":"array","minItems":1e12,"items":{}}`,
+		`{"type":"string","minLength":1e11}`,
+		`{"type":"string","minLength":100001}`,
+		`{"anyOf":[{"type":"string","minLength":1e11},{"type":"boolean"}]}`,
+	} {
+		if _, err := minimalFields(context.Background(), schema(t, src)); err == nil || err.Error() != want {
+			t.Errorf("%s: err = %v, want %q", src, err, want)
+		}
+	}
+	// At the bound a string is still built.
+	if v, err := minimalFields(context.Background(), schema(t, `{"type":"string","minLength":100000}`)); err != nil || v != strings.Repeat("x", 100000) {
+		t.Errorf("at the bound: %v", err)
+	}
+}
