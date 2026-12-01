@@ -346,8 +346,13 @@ func TestOpenRefusesSchemaOfAnotherRole(t *testing.T) {
 	squatter, squatterPool := loginRole(t)
 	grantCreate(t, user, squatter)
 	schema := newSchema(t)
-	if _, err := squatterPool.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		t.Fatal(err)
+	// The squatter makes the schema usable to the user, so Open would build
+	// its tables there if it did not look at the owner.
+	quoted := pgx.Identifier{schema}.Sanitize()
+	for _, stmt := range []string{"CREATE SCHEMA " + quoted, "GRANT USAGE, CREATE ON SCHEMA " + quoted + " TO " + pgx.Identifier{user}.Sanitize()} {
+		if _, err := squatterPool.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_, err := pgstore.Open(ctx, userPool, pgstore.Options{Schema: schema, Harness: harnessA})
 	if err == nil || !strings.Contains(err.Error(), "schema "+schema) || !strings.Contains(err.Error(), squatter) {
