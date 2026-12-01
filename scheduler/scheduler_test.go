@@ -285,10 +285,18 @@ func TestReservedCounts(t *testing.T) {
 			[]string{"z"}, []Verdict{refused("d", LaneFull)}},
 		{"also working, its own resend", AdmitInput{Capabilities: lanes(1), Working: []Slot{working(reserved)}, Reserved: []Slot{reserved}, Candidates: cands(reserved)},
 			[]string{"r"}, nil},
-		// Other slots still count against its resend.
+		// It already holds its lane and session slot, so no other slot
+		// refuses its resend either: refusing it would leave them held with
+		// no turn ever sent.
 		{"another working on its session", AdmitInput{Working: []Slot{working(slot("w", "r1"))}, Reserved: []Slot{reserved}, Candidates: cands(reserved)},
-			nil, []Verdict{refused("r", "wip:drafter")}},
+			[]string{"r"}, nil},
 		{"the other lanes taken", AdmitInput{Capabilities: lanes(1), Working: []Slot{working(other)}, Reserved: []Slot{reserved}, Candidates: cands(reserved)},
+			[]string{"r"}, nil},
+		{"everything taken, then another", AdmitInput{Capabilities: lanes(1), Working: []Slot{working(slot("w", "r1"))}, Reserved: []Slot{reserved}, Candidates: cands(reserved, other)},
+			[]string{"r"}, []Verdict{refused("z", LaneFull)}},
+		// Only a reservation passes: a candidate that is merely listed as
+		// working elsewhere is still counted against.
+		{"listed as working, not reserved", AdmitInput{Capabilities: lanes(1), Working: []Slot{working(other), working(reserved)}, Candidates: cands(reserved)},
 			nil, []Verdict{refused("r", LaneFull)}},
 	} {
 		got, waits := admit(t, Default(), c.in)

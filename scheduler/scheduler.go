@@ -39,7 +39,8 @@ type AdmitInput struct {
 	Holding []Slot
 	// Reserved are the agent stage runs whose dispatch is recorded and
 	// whose turn is not yet: a turn may be starting for each, so each takes
-	// a lane and its session slot.
+	// a lane and its session slot. One that is also a candidate, to be sent
+	// again, already holds both, so it is admitted whatever else is taken.
 	Reserved []Slot
 	// Candidates are the submitted agent stage runs that may start a turn,
 	// in admission order: run priority (higher first), then creation, then
@@ -115,9 +116,11 @@ type session struct{ agent, key string }
 // has its work limit of stage runs on the session key, or the lanes taken
 // reach the harness's MaxConcurrent. A refused candidate does not stop
 // later ones. Stage runs are counted by id, so one listed twice, or both
-// working and reserved, counts once; a candidate that is itself reserved
-// already holds its lane and session slot, so they never refuse it and
-// admitting it takes nothing more.
+// working and reserved, counts once, and a candidate's own entry never
+// counts against it. A candidate that is itself reserved is admitted with
+// no check at all: it already holds its lane and session slot, so
+// admitting it takes nothing more, and refusing it would leave them held
+// with no turn ever sent.
 func (r rules) Admit(in AdmitInput) []Verdict {
 	lanes := map[string]bool{}
 	sessions := map[session]map[string]bool{}
@@ -135,7 +138,9 @@ func (r rules) Admit(in AdmitInput) []Verdict {
 			}
 		}
 	}
+	reserved := map[string]bool{}
 	for _, s := range in.Reserved {
+		reserved[s.StageRun.ID] = true
 		lanes[s.StageRun.ID] = true
 		take(s)
 	}
@@ -146,8 +151,12 @@ func (r rules) Admit(in AdmitInput) []Verdict {
 	out := make([]Verdict, len(in.Candidates))
 	for i, c := range in.Candidates {
 		id := c.StageRun.ID
+		if reserved[id] {
+			out[i] = Verdict{StageRunID: id, Admit: true}
+			continue
+		}
 		k := session{c.Agent, c.SessionKey}
-		// Its own count, when it is reserved, never refuses it.
+		// Its own entry, when it is listed elsewhere, never refuses it.
 		inSession, inLanes := len(sessions[k]), len(lanes)
 		if sessions[k][id] {
 			inSession--
