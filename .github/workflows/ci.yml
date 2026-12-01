@@ -38,6 +38,8 @@ jobs:
     env:
       # Each leg tests on its own Go release; go.mod's toolchain line must not swap it.
       GOTOOLCHAIN: local
+      # The PostgreSQL tests need Docker; here a missing daemon fails them instead of skipping.
+      SEKAISEN_PG_REQUIRED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,6 +56,11 @@ jobs:
         with:
           version: v2.15.0
       - run: go test -race -coverprofile=cover.out ./...
+      - name: the PostgreSQL store on the oldest supported release
+        if: matrix.go == '1.27.x'
+        env:
+          SEKAISEN_PG_IMAGE: postgres:15-alpine@sha256:71280c83ff4f237f613c69f706729310e1ab65f70f6c06824bc53ba6b7480875
+        run: go test -race ./store/pgstore/...
       - name: changed lines are covered
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
