@@ -46,12 +46,12 @@ func bytesReq(s string) []byte {
 }
 
 // jsonArg is a json column's value: NULL for absent JSON, else its bytes as
-// they are.
+// they are, as text.
 func jsonArg(b []byte) any {
 	if len(b) == 0 {
 		return nil
 	}
-	return b
+	return string(b)
 }
 
 // utc scans a timestamptz into a time in UTC, whatever the session's

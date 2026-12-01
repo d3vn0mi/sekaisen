@@ -58,7 +58,9 @@ type Store struct {
 }
 
 // Open checks the server, creates or migrates the schema, and returns the
-// store. The pool stays the host's: Close does not close it. Open refuses a
+// store. The pool stays the host's: Close does not close it, and it may run
+// in any of pgx's query modes, exec and simple_protocol included, as a host
+// behind a pooler in transaction mode needs. Open refuses a
 // database whose encoding is not UTF8, a schema or table owned by a role the
 // current user is not a member of, a server older than PostgreSQL 15, a
 // schema written by a newer sekaisen, and a schema bound to another harness.

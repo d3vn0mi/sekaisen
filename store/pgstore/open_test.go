@@ -17,7 +17,14 @@ const harnessA = "demo@host-a"
 
 func open(t *testing.T, schema, harness string) *pgstore.Store {
 	t.Helper()
-	s, err := pgstore.Open(context.Background(), pgPool(t), pgstore.Options{Schema: schema, Harness: harness})
+	return openOn(t, pgPool(t), schema, harness)
+}
+
+// openOn opens the schema on the pool and closes the store when the test
+// ends.
+func openOn(t *testing.T, pool *pgxpool.Pool, schema, harness string) *pgstore.Store {
+	t.Helper()
+	s, err := pgstore.Open(context.Background(), pool, pgstore.Options{Schema: schema, Harness: harness})
 	if err != nil {
 		t.Fatalf("Open(%q, %q): %v", schema, harness, err)
 	}

@@ -99,6 +99,33 @@ func stopContainer(ctx context.Context) {
 	}
 }
 
+// execModes are the query modes a host may give its pool, by the names a
+// connection string uses for them.
+var execModes = []struct {
+	name string
+	mode pgx.QueryExecMode
+}{
+	{"cache_statement", pgx.QueryExecModeCacheStatement},
+	{"cache_describe", pgx.QueryExecModeCacheDescribe},
+	{"describe_exec", pgx.QueryExecModeDescribeExec},
+	{"exec", pgx.QueryExecModeExec},
+	{"simple_protocol", pgx.QueryExecModeSimpleProtocol},
+}
+
+// poolInMode returns a pool on the container's database whose statements run
+// in the mode, closed when the test ends.
+func poolInMode(t *testing.T, mode pgx.QueryExecMode) *pgxpool.Pool {
+	t.Helper()
+	cfg := pgPool(t).Config()
+	cfg.ConnConfig.DefaultQueryExecMode = mode
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
 // pgPool returns the pool on the container's database, or skips the test.
 func pgPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()

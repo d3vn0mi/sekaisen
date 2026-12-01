@@ -21,7 +21,7 @@ func (tx *Tx) PutGate(ctx context.Context, g store.Gate) error {
 		if err != nil {
 			return fmt.Errorf("pgstore: put gate: encode outcomes: %w", err)
 		}
-		outcomes = b
+		outcomes = string(b)
 	}
 	_, err := tx.exec(ctx, "put gate", `
 		INSERT INTO {{schema}}.gates (stage_run_id, kind, waiting_on, remind_at, resolved_by, resolved_at, prompt,

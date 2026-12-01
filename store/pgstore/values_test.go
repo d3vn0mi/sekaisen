@@ -17,8 +17,15 @@ import (
 // A JSON value comes back as the bytes that went in, and sits in a json
 // column as them: whitespace, duplicate keys, key order, non-ASCII text, the
 // characters encoding/json escapes. A brief need not be UTF-8. A time keeps
-// its milliseconds and comes back in UTC.
+// its milliseconds and comes back in UTC. All of it holds in every query
+// mode of the pool.
 func TestValuesExact(t *testing.T) {
+	for _, m := range execModes {
+		t.Run(m.name, func(t *testing.T) { testValuesExact(t, poolInMode(t, m.mode)) })
+	}
+}
+
+func testValuesExact(t *testing.T, pool *pgxpool.Pool) {
 	jsonValues := []string{
 		" \t\r\n{\"b\":1,\n  \"a\" : 2 ,\"b\":3}\n\n ",
 		`{"z":1,"a":{"y":[1, 2 ,3],"x":null},"10":1,"2":2}`,
@@ -31,9 +38,8 @@ func TestValuesExact(t *testing.T) {
 	times := []int64{0, -1, 1, 1_700_000_000_123, 253_402_300_799_999}
 
 	schema := newSchema(t)
-	s := open(t, schema, harnessA)
+	s := openOn(t, pool, schema, harnessA)
 	ctx := testCtx(t)
-	pool := pgPool(t)
 
 	for i, v := range jsonValues {
 		raw := json.RawMessage(v)
