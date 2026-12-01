@@ -327,3 +327,37 @@ func TestGateWritesNeedTheStageRun(t *testing.T) {
 		t.Errorf("a transition was written: %v", r.events(t, id))
 	}
 }
+
+// Two engines whose ticks overlap both call one action stage, under the
+// same idempotency key, as the format promises a host that dedupes on
+// it. The stage moves once; the result that comes second is dropped.
+func TestActionTwoEngines(t *testing.T) {
+	var keys []string
+	var b *Engine
+	r := newRig(t, flowSrc("a", "  a: { type: action, action: demo.notify, next: done }\n"), func(reg *host.Registry) {
+		_ = reg.RegisterAction("demo.notify", func(_ context.Context, _ host.StageCtx, key string) error {
+			keys = append(keys, key)
+			if len(keys) == 1 {
+				if err := b.Tick(context.Background()); err != nil {
+					t.Error(err)
+				}
+			}
+			return nil
+		})
+	})
+	b = r.engine(t, r.h)
+	id := r.start(t, "flow", nil)
+	r.tick(t)
+	if len(keys) != 2 || keys[0] != keys[1] || keys[0] != id+":a:1" {
+		t.Errorf("keys %q", keys)
+	}
+	if got, want := r.events(t, id), []string{"run_created", "stage_submitted", "stage_completed", "run_ended", "host_result_dropped"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("events %v, want %v", got, want)
+	}
+	if got := r.find(t, id, "host_result_dropped"); got != `completed>completed engine  {"action":"demo.notify","reason":"the stage run is now completed"}` {
+		t.Errorf("dropped: %s", got)
+	}
+	if run := r.run(t, id); run.Status != store.RunCompleted || len(r.rows(t, id)) != 1 {
+		t.Errorf("run %+v", run)
+	}
+}
