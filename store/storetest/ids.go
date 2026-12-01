@@ -59,3 +59,29 @@ func testIDLength(t *testing.T, s store.Store) {
 		look(tx.StageRun(ctx, "s2")).none(t, "the stage run of the refused run id")
 	})
 }
+
+// testLimitKeyLength checks that a limit key has no length bound: a key of
+// 3,000 bytes round-trips, and two keys that agree for their first 2,800
+// bytes are two pauses, each cleared on its own.
+func testLimitKeyLength(t *testing.T, s store.Store) {
+	long := strings.Repeat("語", 1000)
+	a, b := long+"a", long+"b"
+	inTx(t, s, func(ctx context.Context, tx store.Tx) {
+		for i, k := range []string{long, a, b} {
+			noErr(t, tx.PutLimit(ctx, store.Limit{Scope: "provider", Key: k, PausedUntil: ms(100), Reason: "r", SetAt: ms(int64(i))}))
+		}
+		got := val(tx.Limits(ctx, ms(0))).must(t)
+		var keys []string
+		for _, l := range got {
+			keys = append(keys, l.Key)
+		}
+		equal(t, "keys", keys, []string{long, a, b})
+		equal(t, "key bytes", len(got[0].Key), 3000)
+		noErr(t, tx.ClearLimit(ctx, "provider", a))
+		keys = nil
+		for _, l := range val(tx.Limits(ctx, ms(0))).must(t) {
+			keys = append(keys, l.Key)
+		}
+		equal(t, "after clearing a", keys, []string{long, b})
+	})
+}

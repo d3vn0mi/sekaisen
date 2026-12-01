@@ -124,9 +124,10 @@ CREATE TABLE {{schema}}.gates (
 
 CREATE TABLE {{schema}}.limits (
     scope        text        COLLATE "C" NOT NULL,
+    key_hash     bytea       NOT NULL,
     key          bytea       NOT NULL,
     paused_until timestamptz NOT NULL,
     reason       bytea,
     set_at       timestamptz NOT NULL,
-    PRIMARY KEY (scope, key)
+    PRIMARY KEY (scope, key_hash)
 );

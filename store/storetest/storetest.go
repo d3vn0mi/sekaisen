@@ -80,6 +80,7 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 		{"Immutable", testImmutable},
 		{"Duplicate", testDuplicate},
 		{"IDLength", testIDLength},
+		{"LimitKeyLength", testLimitKeyLength},
 		{"RollbackOnError", testRollbackOnError},
 		{"RollbackOnPanic", testRollbackOnPanic},
 		{"Nested", testNested},
