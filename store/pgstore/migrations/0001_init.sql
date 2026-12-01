@@ -19,7 +19,7 @@ CREATE TABLE {{schema}}.definitions (
 CREATE TABLE {{schema}}.briefs (
     pipeline_id text  NOT NULL,
     hash        text  NOT NULL,
-    name        text  NOT NULL,
+    name        bytea NOT NULL,
     bytes       bytea NOT NULL,
     PRIMARY KEY (pipeline_id, hash, name)
 );

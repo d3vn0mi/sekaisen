@@ -9,7 +9,8 @@ import (
 )
 
 // PutDefinition records a definition version with its briefs; a (pipeline,
-// hash) already stored is left as it is.
+// hash) already stored is left as it is. A brief's name is kept as bytes, as
+// its content is: a file name need not be UTF-8.
 func (tx *Tx) PutDefinition(ctx context.Context, d store.Definition) error {
 	tag, err := tx.exec(ctx, "put definition", `
 		INSERT INTO {{schema}}.definitions (pipeline_id, hash, version, source, loaded_at)
@@ -22,7 +23,7 @@ func (tx *Tx) PutDefinition(ctx context.Context, d store.Definition) error {
 	for name, b := range d.Briefs {
 		if _, err := tx.exec(ctx, "put brief", `
 			INSERT INTO {{schema}}.briefs (pipeline_id, hash, name, bytes) VALUES ($1, $2, $3, $4)`,
-			d.PipelineID, d.Hash, name, append([]byte{}, b...)); err != nil {
+			d.PipelineID, d.Hash, bytesReq(name), append([]byte{}, b...)); err != nil {
 			return err
 		}
 	}
@@ -50,7 +51,7 @@ func (tx *Tx) Definition(ctx context.Context, pipelineID, hash string) (store.De
 		SELECT name, bytes FROM {{schema}}.briefs WHERE pipeline_id = $1 AND hash = $2`,
 		func(r row) (brief, error) {
 			var b brief
-			err := r.Scan(&b.name, &b.bytes)
+			err := r.Scan(bytesText{&b.name}, &b.bytes)
 			return b, err
 		}, pipelineID, hash)
 	if err != nil {

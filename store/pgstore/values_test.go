@@ -102,9 +102,12 @@ func testValuesExact(t *testing.T, pool *pgxpool.Pool) {
 		}
 	}
 
-	// Briefs and the source are bytes, whatever they hold.
+	// Briefs, their names and the source are bytes, whatever they hold: a
+	// name may carry a NUL, bytes that are not UTF-8, the WTF-8 form of a
+	// lone surrogate, or what bytea's text form would read as an escape.
+	badName := "briefs/\\x41\x00\xff\xed\xa0\x80.md"
 	d := store.Definition{PipelineID: "bytes", Hash: "h2", Version: 1, Source: badBrief,
-		Briefs: map[string][]byte{"briefs/bad.md": badBrief, "briefs/empty.md": {}}, LoadedAt: ms(7)}
+		Briefs: map[string][]byte{"briefs/bad.md": badBrief, "briefs/empty.md": {}, badName: []byte("named")}, LoadedAt: ms(7)}
 	err := s.InTx(ctx, func(ctx context.Context, tx store.Tx) error { return tx.PutDefinition(ctx, d) })
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +117,8 @@ func testValuesExact(t *testing.T, pool *pgxpool.Pool) {
 		if err != nil || !ok {
 			t.Fatalf("definition: found %v, err %v", ok, err)
 		}
-		if !bytes.Equal(got.Source, badBrief) || !bytes.Equal(got.Briefs["briefs/bad.md"], badBrief) || len(got.Briefs) != 2 {
+		if !bytes.Equal(got.Source, badBrief) || !bytes.Equal(got.Briefs["briefs/bad.md"], badBrief) ||
+			string(got.Briefs[badName]) != "named" || len(got.Briefs) != 3 {
 			t.Errorf("definition read back as %+v", got)
 		}
 		if b, ok := got.Briefs["briefs/empty.md"]; !ok || len(b) != 0 {
