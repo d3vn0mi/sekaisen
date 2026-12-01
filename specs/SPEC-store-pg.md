@@ -26,7 +26,8 @@ package pgstore // github.com/d3vn0mi/sekaisen/store/pgstore
 func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error)
 
 type Options struct {
-	// Schema holds sekaisen's tables; default "sekaisen". It must match [a-z_][a-z0-9_]{0,62}.
+	// Schema holds sekaisen's tables; default "sekaisen". It must match [a-z_][a-z0-9_]{0,50}:
+	// with the "_transitions" suffix the channel name fits PostgreSQL's 63 bytes.
 	Schema string
 	// Harness names the harness instance the engines on this schema dispatch through, such as
 	// "openclaw@host-a". Required; 1 to 64 characters of [A-Za-z0-9_.@:-]. The first Open
@@ -51,12 +52,20 @@ func (s *Store) Close() error // later InTx calls return an error; idempotent
 - **Tables:** `meta` (schema version, engine version, harness name), `definitions` (`source bytea`), `briefs` (one
   row per brief: definition, name, `bytes bytea`), `runs`, `stage_runs`, `transitions`, `gates`,
   `limits`. Columns follow the row types of `SPEC-store.md`, one column per field.
-- **Values:** inputs, fields, details, runtime, a gate's outcomes and prompt are `json` columns,
+- **Values:** inputs, fields, details, runtime and a gate's outcomes are `json` columns,
   which PostgreSQL keeps byte for byte; never `jsonb`. The UTF8 check at `Open` is what makes
   `json` safe for non-ASCII text. Briefs and sources are `bytea`, since a brief need not be UTF-8.
 - **Times** are `timestamptz`. A zero `time.Time` is NULL. Every time read is returned in UTC,
   whatever the session's `TimeZone`.
-- **Text** columns that any listing orders by are `COLLATE "C"`.
+- **Strings:** a string the engine or the validated definition produces (ids, pipeline and stage
+  names, states, events, outcomes, endings, hashes, idempotency keys) is a `text` column; one that
+  orders a listing is `COLLATE "C"`. Every other string, text a harness, an agent, a host function
+  or a caller supplies (adapter run ids, session keys, start, poll and abort errors, wait reasons,
+  progress notes, actors, gate waiting-on, resolved-by and prompt, limit keys and reasons), is a
+  `bytea` column: PostgreSQL `text` refuses NUL bytes and the lone surrogates the JavaScript-
+  compatible decoder keeps in a Go string (WTF-8), and a refused write would fail the same
+  dispatch or completion on every tick. `bytea` orders by bytes, as the Order table requires. A
+  host's `NewID` must return UTF-8 without NUL; another id is refused at insert.
 - **Ids.** `insert_seq` and a transition's `id` come from identity columns. They increase in the
   order rows are inserted, may have gaps (a rolled-back insert spends a number), and are **not**
   in commit order across concurrent transactions. Within one run's history read after commit,
@@ -112,7 +121,7 @@ One PostgreSQL database can serve several programs: each program (a host embeddi
 its own schema, and a schema belongs to one harness instance.
 
 - **Within a schema**, any number of engine processes run together, all dispatching through the
-  harness instance the schema is bound to:
+  harness instance the schema is bound to and the same `TokenSecret`:
   - a stage run is dispatched by one engine per tick: the claim skips rows another engine holds;
   - every state change is a compare-and-set, so a race is lost as a no-op and read again;
   - a dispatch recorded but not yet answered (`DispatchSeq > 0`, no `AdapterRunID`) may be resent
@@ -121,6 +130,11 @@ its own schema, and a schema belongs to one harness instance.
     the first turn, and whichever engine records it second finds it recorded and stops;
   - start-up reconciliation reads turns another live engine also watches; through one harness the
     answers agree (running, ended, unknown), and the writes are compare-and-set.
+- **One secret per schema.** Engines on one schema must be configured with the same token
+  secret. With different secrets, or the random one an engine uses when none is configured, a
+  resend by a second engine derives another token, logs `token_rederived` and sends under a new
+  turn key, so a second turn starts. Hosts running more than one engine per schema configure the
+  secret; the PR's notes say so.
 - **Across schemas** nothing is shared: each program's runs, migrations and schema version are its
   own, so one program upgrades sekaisen without the others, and a database role can be granted one
   schema only.
@@ -142,6 +156,8 @@ one; both image tags are pinned and raised by PR.
    anything the in-memory store's serialised transactions hid shows before PostgreSQL-only code is
    written. A contract test that only held because memstore serialises everything is fixed in
    `storetest`, with the reason in the commit.
+   `storetest` gains one test, held by both stores: a NUL byte and a lone surrogate's WTF-8 form
+   in every caller-supplied string field come back byte for byte.
 2. **PostgreSQL-only behaviour**, each with two real transactions where it needs them:
    a claim held by an open transaction reads as not found and is found after it ends; two
    compare-and-sets on one row, exactly one wins; a deadlock between two transactions ends one of
@@ -189,7 +205,9 @@ one; both image tags are pinned and raised by PR.
 
 ## Out of Scope (Deferred)
 
-The event stream on `NOTIFY` and its ordering rule; run owners and workspaces, which would let
+The event stream on `NOTIFY` and its ordering rule (note: PostgreSQL serialises the commits of
+transactions that sent a `NOTIFY` database-wide, which every program on the database shares; fine
+at this scale); run owners and workspaces, which would let
 programs with different harnesses share one schema; a pipeline whose stages run on different
 harnesses (a routing adapter, not a store change); connection settings (timeouts, pool size), which stay the host's through the pool it
 passes; a read-only open.
