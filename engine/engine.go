@@ -13,10 +13,12 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
@@ -95,6 +97,19 @@ type Engine struct {
 
 	pins      *pins
 	listeners listeners
+
+	// The harness's capabilities, once read.
+	capsMu   sync.Mutex
+	caps     adapter.Capabilities
+	capsRead bool
+
+	// aborting holds the harness turns an abort is being asked for now.
+	abortMu  sync.Mutex
+	aborting map[string]bool
+
+	// ticking is the pass in flight, which a concurrent Tick shares.
+	tickMu  sync.Mutex
+	ticking *pass
 }
 
 // New checks o and returns an engine. The errors are about o itself.
@@ -135,6 +150,7 @@ func New(o Options) (*Engine, error) {
 		newID:          o.NewID,
 		onError:        o.OnError,
 		pins:           newPins(),
+		aborting:       map[string]bool{},
 	}
 	if e.registry == nil {
 		e.registry = host.NewRegistry()
@@ -221,4 +237,90 @@ func randomID(prefix string) string {
 		out = append(out, crockford[c&31])
 	}
 	return string(out)
+}
+
+// pass is one pass of the tick over the work, shared by the Tick calls
+// made while it runs.
+type pass struct {
+	done chan struct{}
+	err  error
+}
+
+// Run ticks at once and then every TickInterval until ctx ends, and
+// returns nil then. A tick that fails is reported through OnError and the
+// next one runs on time. A completion-only engine has nothing to run: Run
+// returns at once.
+func (e *Engine) Run(ctx context.Context) error {
+	if e.completionOnly {
+		return nil
+	}
+	t := time.NewTicker(e.tickInterval)
+	defer t.Stop()
+	for {
+		if err := e.Tick(ctx); err != nil && ctx.Err() == nil {
+			e.report(errorText(err), err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-t.C:
+		}
+	}
+}
+
+// Tick makes one pass over the work: the checks, actions, waits and gates
+// whose time has come, then the aborts still due. A call made while a pass
+// is in flight shares that pass and returns its error, or its own ctx's
+// error if ctx ends first. A completion-only engine does nothing.
+//
+// What one stage run could not do is reported through OnError and does
+// not stop the pass; the error is the store's, met reading the work, or
+// ctx's once it ends. A pass cut short by ctx leaves every stage run as
+// its last transaction did, and the next pass carries on.
+func (e *Engine) Tick(ctx context.Context) error {
+	if e.completionOnly {
+		return nil
+	}
+	e.tickMu.Lock()
+	if p := e.ticking; p != nil {
+		e.tickMu.Unlock()
+		select {
+		case <-p.done:
+			return p.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	p := &pass{done: make(chan struct{})}
+	e.ticking = p
+	e.tickMu.Unlock()
+	defer func() {
+		e.tickMu.Lock()
+		e.ticking = nil
+		e.tickMu.Unlock()
+		close(p.done)
+	}()
+	p.err = e.walk(ctx)
+	return p.err
+}
+
+// walk is one pass: the stages the tick runs itself, which need nothing
+// from the harness, then, last, so a harness slow to abort cannot hold up
+// the work before, the aborts still due.
+func (e *Engine) walk(ctx context.Context) error {
+	caps, capsErr := e.capabilities(ctx)
+	if capsErr != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// Aborts wait for the capabilities; the stages do not.
+		e.report(errorText(capsErr), capsErr)
+	}
+	if err := e.runStages(ctx); err != nil {
+		return err
+	}
+	if capsErr != nil {
+		return nil
+	}
+	return e.flushAborts(ctx, caps)
 }

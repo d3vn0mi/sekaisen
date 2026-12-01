@@ -110,12 +110,7 @@ func (rc *runc) advance(from store.StageRun, outcome string, done store.Transiti
 		ch = choice{failed: true, problem: fmt.Sprintf("stage %s has no next for outcome %s", from.Stage, outcome)}
 	}
 
-	d := format.NewObject()
-	if detail != nil {
-		for k, v := range detail.All() {
-			d.Set(k, v)
-		}
-	}
+	d := withDetail(detail)
 	if ch.failed {
 		d.Set("next", nil)
 	} else {

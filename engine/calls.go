@@ -1,0 +1,190 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/d3vn0mi/sekaisen/adapter"
+	"github.com/d3vn0mi/sekaisen/internal/jstext"
+)
+
+// Calls to the harness and to host functions run between transactions,
+// each bounded by the call timeout on real time, whatever the engine's
+// clock says, so a call that hangs cannot hold a tick.
+
+// errCallTimeout is the cause of a call ctx whose call timeout passed.
+var errCallTimeout = errors.New("the call timeout passed")
+
+// timeoutError is a call that ran past the call timeout.
+type timeoutError struct {
+	name  string
+	after time.Duration
+}
+
+func (e *timeoutError) Error() string {
+	return fmt.Sprintf("%s timed out after %s ms", e.name, numberText(float64(e.after)/float64(time.Millisecond)))
+}
+
+// call runs fn with a ctx that ends once timeout passes and returns what fn
+// returns, or a *timeoutError once the timeout passes first. fn runs on its
+// own goroutine: a call that ignores its ctx is abandoned when the timeout
+// passes, and whatever it returns later is dropped. Whether the call timed
+// out is read from the call's own ctx, not from fn's error. A panic in fn is
+// its error.
+//
+// When ctx itself ends, the call is abandoned and ctx's error returned; the
+// caller records nothing, and the next tick asks again.
+func call[T any](ctx context.Context, timeout time.Duration, name string, fn func(ctx context.Context) (T, error)) (T, error) {
+	cctx, cancel := context.WithTimeoutCause(ctx, timeout, errCallTimeout)
+	defer cancel()
+	type answer struct {
+		v   T
+		err error
+	}
+	done := make(chan answer, 1) // buffered: an abandoned call never blocks
+	go func() {
+		var a answer
+		defer func() {
+			if r := recover(); r != nil {
+				a = answer{err: panicked(r)}
+			}
+			done <- a
+		}()
+		a.v, a.err = fn(cctx)
+	}()
+	var zero T
+	select {
+	case a := <-done:
+		switch {
+		case a.err == nil:
+			return a.v, nil
+		case ctx.Err() != nil:
+			return zero, ctx.Err()
+		case errors.Is(context.Cause(cctx), errCallTimeout):
+			return zero, &timeoutError{name: name, after: timeout}
+		}
+		return zero, a.err
+	case <-cctx.Done():
+		if ctx.Err() != nil {
+			return zero, ctx.Err()
+		}
+		return zero, &timeoutError{name: name, after: timeout}
+	}
+}
+
+// panicked is a recovered panic as an error with the panic's own text, as
+// a thrown value reads in the reference.
+func panicked(r any) error {
+	if err, ok := r.(error); ok {
+		return err
+	}
+	return errors.New(fmt.Sprint(r))
+}
+
+// eachLimit runs fn over items with at most limit calls in flight, started
+// in order. An item that fails does not stop the others: every item runs,
+// then the first error to happen is returned. Once ctx ends no further item
+// starts, and ctx's error counts as that item's.
+func eachLimit[T any](ctx context.Context, items []T, limit int, fn func(item T) error) error {
+	var (
+		mu    sync.Mutex
+		next  int
+		first error
+		wg    sync.WaitGroup
+	)
+	take := func() (T, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		var zero T
+		if next >= len(items) {
+			return zero, false
+		}
+		if err := ctx.Err(); err != nil {
+			next = len(items)
+			if first == nil {
+				first = err
+			}
+			return zero, false
+		}
+		next++
+		return items[next-1], true
+	}
+	for range min(limit, len(items)) {
+		wg.Go(func() {
+			for {
+				item, ok := take()
+				if !ok {
+					return
+				}
+				if err := fn(item); err != nil {
+					mu.Lock()
+					if first == nil {
+						first = err
+					}
+					mu.Unlock()
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return first
+}
+
+// noErrorText stands for an error whose text is empty, so a stored error is
+// never absent by accident and a change of error is always seen.
+const noErrorText = "(no error text)"
+
+// errorText is err's text, or noErrorText when it has none.
+func errorText(err error) string {
+	if s := err.Error(); s != "" {
+		return s
+	}
+	return noErrorText
+}
+
+// maxErrorUnits is the longest error text kept in a transition, a limit's
+// reason or a gate row, in UTF-16 code units.
+const maxErrorUnits = 1000
+
+// clip cuts text to maxErrorUnits UTF-16 code units and marks the cut with
+// "…". A cut never splits a surrogate pair: one that would is made before
+// the pair.
+func clip(text string) string {
+	if jstext.UnitLen(text) <= maxErrorUnits {
+		return text
+	}
+	units, end := 0, 0
+	for end < len(text) {
+		r, n := jstext.DecodeRune(text[end:])
+		w := 1
+		if r >= 0x10000 {
+			w = 2
+		}
+		if units+w > maxErrorUnits {
+			break
+		}
+		units += w
+		end += n
+	}
+	return text[:end] + "…"
+}
+
+// capabilities are the harness's capabilities, read once. A read that
+// fails is not kept, so the next caller asks again; callers at the same
+// time share one read.
+func (e *Engine) capabilities(ctx context.Context) (adapter.Capabilities, error) {
+	e.capsMu.Lock()
+	defer e.capsMu.Unlock()
+	if e.capsRead {
+		return e.caps, nil
+	}
+	caps, err := call(ctx, e.callTimeout, "capabilities", e.harness.Capabilities)
+	if err != nil {
+		return adapter.Capabilities{}, err
+	}
+	e.caps, e.capsRead = caps, true
+	return caps, nil
+}
