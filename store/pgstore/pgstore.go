@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
@@ -40,7 +41,8 @@ var (
 type Options struct {
 	// Schema holds sekaisen's tables; default "sekaisen". It must match
 	// [a-z_][a-z0-9_]{0,50}: with the "_transitions" suffix the channel name
-	// fits PostgreSQL's 63 bytes.
+	// fits PostgreSQL's 63 bytes. It must not start with "pg_", which
+	// PostgreSQL reserves.
 	Schema string
 	// Harness names the harness instance the engines on this schema dispatch
 	// through, such as "openclaw@host-a". Required; 1 to 64 characters of
@@ -81,8 +83,8 @@ func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
 	if o.Schema == "" {
 		o.Schema = defaultSchema
 	}
-	if !schemaPattern.MatchString(o.Schema) {
-		return nil, fmt.Errorf("pgstore: schema %q must match %s", o.Schema, schemaPattern)
+	if !schemaPattern.MatchString(o.Schema) || strings.HasPrefix(o.Schema, "pg_") {
+		return nil, fmt.Errorf("pgstore: schema %q must match %s and not start with pg_, which PostgreSQL reserves", o.Schema, schemaPattern)
 	}
 	if !harnessPattern.MatchString(o.Harness) {
 		return nil, fmt.Errorf("pgstore: harness %q must match %s", o.Harness, harnessPattern)

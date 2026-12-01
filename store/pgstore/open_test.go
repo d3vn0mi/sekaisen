@@ -138,6 +138,8 @@ func TestOpenRefusesBadNames(t *testing.T) {
 		{"schema starting with a digit", "1abc", harnessA},
 		{"schema with a hyphen", "a-b", harnessA},
 		{"schema with a quote", `a"b`, harnessA},
+		{"schema PostgreSQL reserves", "pg_sekaisen", harnessA},
+		{"schema of only the reserved prefix", "pg_", harnessA},
 		{"empty harness", "ok_schema", ""},
 		{"harness of 65 characters", "ok_schema", strings.Repeat("h", 65)},
 		{"harness with a space", "ok_schema", "demo host"},
@@ -145,9 +147,14 @@ func TestOpenRefusesBadNames(t *testing.T) {
 		{"harness with a newline", "ok_schema", "demo\nhost"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if s, err := pgstore.Open(ctx, pool, pgstore.Options{Schema: tc.schema, Harness: tc.harness}); err == nil {
+			s, err := pgstore.Open(ctx, pool, pgstore.Options{Schema: tc.schema, Harness: tc.harness})
+			if err == nil {
 				_ = s.Close()
 				t.Fatal("Open succeeded")
+			}
+			// The options are checked before anything reaches the server.
+			if !strings.Contains(err.Error(), "must match") {
+				t.Fatalf("Open = %v, want a refusal of the option", err)
 			}
 		})
 	}
