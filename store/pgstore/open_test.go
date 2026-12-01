@@ -283,33 +283,116 @@ func TestOpenRefusesUnreadableVersion(t *testing.T) {
 	}
 }
 
-// A role that may connect but not create a schema gets an error naming what
-// failed, and nothing is left behind.
-func TestOpenWithoutPrivileges(t *testing.T) {
+// loginRole creates a role that may log in, with no other privilege, and
+// returns its name and a pool connected as it. Whatever the role owns and the
+// role itself are dropped when the test ends.
+func loginRole(t *testing.T) (string, *pgxpool.Pool) {
+	t.Helper()
 	admin := pgPool(t)
 	ctx := context.Background()
 	role := randomName(t, "r_")
-	quotedRole := pgx.Identifier{role}.Sanitize()
-	if _, err := admin.Exec(ctx, "CREATE ROLE "+quotedRole+" LOGIN PASSWORD 'pw'"); err != nil {
+	quoted := pgx.Identifier{role}.Sanitize()
+	if _, err := admin.Exec(ctx, "CREATE ROLE "+quoted+" LOGIN PASSWORD 'pw'"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if _, err := admin.Exec(context.Background(), "DROP ROLE IF EXISTS "+quotedRole); err != nil {
-			t.Errorf("drop role: %v", err)
+		ctx := context.Background()
+		for _, stmt := range []string{"DROP OWNED BY " + quoted + " CASCADE", "DROP ROLE IF EXISTS " + quoted} {
+			if _, err := admin.Exec(ctx, stmt); err != nil {
+				t.Errorf("%s: %v", stmt, err)
+			}
 		}
 	})
-	// PostgreSQL 15 withdrew CREATE on public from everyone, so a new role
-	// cannot create a schema in the database.
 	cfg := admin.Config()
 	cfg.ConnConfig.User, cfg.ConnConfig.Password = role, "pw"
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
+	return role, pool
+}
+
+// grantCreate lets the roles create schemas in the test database.
+func grantCreate(t *testing.T, roles ...string) {
+	t.Helper()
+	admin := pgPool(t)
+	for _, role := range roles {
+		stmt := "GRANT CREATE ON DATABASE " + pgx.Identifier{adminConfig.ConnConfig.Database}.Sanitize() + " TO " + pgx.Identifier{role}.Sanitize()
+		if _, err := admin.Exec(context.Background(), stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A role that may connect but not create a schema gets an error naming what
+// failed, and nothing is left behind.
+func TestOpenWithoutPrivileges(t *testing.T) {
+	// PostgreSQL 15 withdrew CREATE on public from everyone, so a new role
+	// cannot create a schema in the database.
+	_, pool := loginRole(t)
 	schema := newSchema(t)
-	_, err = pgstore.Open(ctx, pool, pgstore.Options{Schema: schema, Harness: harnessA})
+	_, err := pgstore.Open(context.Background(), pool, pgstore.Options{Schema: schema, Harness: harnessA})
 	if err == nil || !strings.Contains(err.Error(), "create schema") {
 		t.Fatalf("Open = %v, want a refusal naming create schema", err)
+	}
+}
+
+// A schema another role created first is refused, naming its owner, and
+// nothing is written to it.
+func TestOpenRefusesSchemaOfAnotherRole(t *testing.T) {
+	ctx := context.Background()
+	user, userPool := loginRole(t)
+	squatter, squatterPool := loginRole(t)
+	grantCreate(t, user, squatter)
+	schema := newSchema(t)
+	if _, err := squatterPool.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	_, err := pgstore.Open(ctx, userPool, pgstore.Options{Schema: schema, Harness: harnessA})
+	if err == nil || !strings.Contains(err.Error(), "schema "+schema) || !strings.Contains(err.Error(), squatter) {
+		t.Fatalf("Open = %v, want a refusal naming the schema and its owner %s", err, squatter)
+	}
+	var tables int
+	if err := pgPool(t).QueryRow(ctx, `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1`, schema).Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	if tables != 0 {
+		t.Fatalf("the refused Open left %d relations in the schema", tables)
+	}
+
+	// A member of the owning role may use the schema.
+	if _, err := pgPool(t).Exec(ctx, "GRANT "+pgx.Identifier{squatter}.Sanitize()+" TO "+pgx.Identifier{user}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	s, err := pgstore.Open(ctx, userPool, pgstore.Options{Schema: schema, Harness: harnessA})
+	if err != nil {
+		t.Fatalf("Open as a member of the owner: %v", err)
+	}
+	_ = s.Close()
+}
+
+// A table planted in the program's own schema by another role is refused,
+// naming the table and its owner.
+func TestOpenRefusesTableOfAnotherRole(t *testing.T) {
+	ctx := context.Background()
+	user, userPool := loginRole(t)
+	other, _ := loginRole(t)
+	grantCreate(t, user)
+	schema := newSchema(t)
+	s, err := pgstore.Open(ctx, userPool, pgstore.Options{Schema: schema, Harness: harnessA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	planted := pgx.Identifier{schema, "planted"}.Sanitize()
+	for _, stmt := range []string{"CREATE TABLE " + planted + " (x int)", "ALTER TABLE " + planted + " OWNER TO " + pgx.Identifier{other}.Sanitize()} {
+		if _, err := pgPool(t).Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = pgstore.Open(ctx, userPool, pgstore.Options{Schema: schema, Harness: harnessA})
+	if err == nil || !strings.Contains(err.Error(), schema+".planted") || !strings.Contains(err.Error(), other) {
+		t.Fatalf("Open = %v, want a refusal naming %s.planted and its owner %s", err, schema, other)
 	}
 }

@@ -59,7 +59,8 @@ type Store struct {
 
 // Open checks the server, creates or migrates the schema, and returns the
 // store. The pool stays the host's: Close does not close it. Open refuses a
-// database whose encoding is not UTF8, a server older than PostgreSQL 15, a
+// database whose encoding is not UTF8, a schema or table owned by a role the
+// current user is not a member of, a server older than PostgreSQL 15, a
 // schema written by a newer sekaisen, and a schema bound to another harness.
 func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
 	if pool == nil {
@@ -101,6 +102,9 @@ func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
 		return nil, fmt.Errorf("pgstore: open: create schema: %w", err)
 	}
 
+	if err := checkOwners(ctx, tx, o.Schema); err != nil {
+		return nil, err
+	}
 	current, recorded, err := readMeta(ctx, tx, quoted)
 	if err != nil {
 		return nil, err
@@ -166,6 +170,33 @@ func checkVersionNum(num string) error {
 		return fmt.Errorf("pgstore: PostgreSQL %d.%d is too old, sekaisen needs 15 or newer", n/10000, n%10000)
 	}
 	return nil
+}
+
+// checkOwners refuses a schema, or anything in it, owned by a role the
+// current user is not a member of. On a database several programs share,
+// another role could create the schema first and plant tables, triggers or
+// functions in it for this program to run.
+func checkOwners(ctx context.Context, tx pgx.Tx, schema string) error {
+	var kind, name, owner string
+	err := tx.QueryRow(ctx, `
+		SELECT 'schema', n.nspname::text, pg_get_userbyid(n.nspowner)::text
+		  FROM pg_namespace n
+		 WHERE n.nspname = $1 AND NOT pg_has_role(current_user, n.nspowner, 'MEMBER')
+		UNION ALL
+		SELECT 'table', c.relname::text, pg_get_userbyid(c.relowner)::text
+		  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE n.nspname = $1 AND NOT pg_has_role(current_user, c.relowner, 'MEMBER')
+		 ORDER BY 1, 2
+		 LIMIT 1`, schema).Scan(&kind, &name, &owner)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("pgstore: open: check owners: %w", err)
+	case kind == "schema":
+		return fmt.Errorf("pgstore: schema %s is owned by role %q, which the current user is not a member of", schema, owner)
+	}
+	return fmt.Errorf("pgstore: table %s.%s is owned by role %q, which the current user is not a member of", schema, name, owner)
 }
 
 // readMeta returns the recorded schema version and harness name, or 0 and
