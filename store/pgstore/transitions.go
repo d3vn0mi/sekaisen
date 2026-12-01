@@ -7,10 +7,6 @@ import (
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
-// maxPayloadRunID is the longest run id a NOTIFY payload carries, which
-// keeps the payload under PostgreSQL's 8,000-byte limit.
-const maxPayloadRunID = 7000
-
 const transitionColumns = `id, run_id, stage_run_id, from_state, to_state, event, outcome, actor, at, detail`
 
 func scanTransition(r row) (store.Transition, error) {
@@ -24,14 +20,11 @@ func scanTransition(r row) (store.Transition, error) {
 // schema's channel with "<id>:<run id>" in the same transaction, so the
 // notification is delivered on commit and never after a rollback. The id
 // makes each payload unique, so PostgreSQL does not merge two notifications
-// of one transaction; a run id too long for the payload is left out.
+// of one transaction. Run ids are bounded at store.MaxIDBytes, so a payload
+// always fits PostgreSQL's 8,000 bytes.
 func (tx *Tx) AppendTransition(ctx context.Context, t store.Transition) (int64, error) {
 	if err := tx.live(); err != nil {
 		return 0, err
-	}
-	payloadRunID := t.RunID
-	if len(payloadRunID) > maxPayloadRunID {
-		payloadRunID = ""
 	}
 	var id int64
 	err := tx.tx.QueryRow(ctx, tx.sql(`
@@ -42,7 +35,7 @@ func (tx *Tx) AppendTransition(ctx context.Context, t store.Transition) (int64, 
 		)
 		SELECT id, pg_notify($10, id::text || ':' || $11::text) FROM ins`),
 		t.RunID, textArg(t.StageRunID), textArg(t.From), t.To, t.Event, textArg(t.Outcome), bytesReq(t.Actor),
-		timeArg(t.At), jsonArg(t.Detail), tx.s.channel, payloadRunID).Scan(&id, nil)
+		timeArg(t.At), jsonArg(t.Detail), tx.s.channel, t.RunID).Scan(&id, nil)
 	if err != nil {
 		return 0, tx.fail(ctx, "append transition", err)
 	}

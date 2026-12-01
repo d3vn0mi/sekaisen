@@ -151,6 +151,17 @@ func (tx *Tx) fail(ctx context.Context, op string, err error) error {
 	return fmt.Errorf("pgstore: %s: %w", op, err)
 }
 
+// checkLength refuses an id longer than store.MaxIDBytes, naming its
+// length, before a statement sends it: an index entry derived from a longer
+// one could exceed what PostgreSQL's btree holds, and a failed
+// statement would end the transaction.
+func checkLength(what, s string) error {
+	if len(s) > store.MaxIDBytes {
+		return fmt.Errorf("pgstore: %s of %d bytes is longer than the %d allowed", what, len(s), store.MaxIDBytes)
+	}
+	return nil
+}
+
 // sql puts the quoted schema identifier where a statement says {{schema}}.
 func (tx *Tx) sql(q string) string {
 	return strings.ReplaceAll(q, "{{schema}}", tx.s.schema)

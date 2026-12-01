@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/d3vn0mi/sekaisen/store"
 	"github.com/d3vn0mi/sekaisen/store/pgstore"
 )
 
@@ -109,9 +110,9 @@ func TestOpenLongestSchemaNotifies(t *testing.T) {
 	if _, err := listener.Exec(ctx, "LISTEN "+pgx.Identifier{s.Channel()}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
-	// The largest payload a transition sends: its id, a colon, and a run id
-	// of 7,000 bytes.
-	payload := "9223372036854775807:" + strings.Repeat("r", 7000)
+	// The largest payload a transition sends: the largest id, a colon, and
+	// the longest run id.
+	payload := "9223372036854775807:" + strings.Repeat("r", store.MaxIDBytes)
 	if _, err := pool.Exec(ctx, `SELECT pg_notify($1, $2)`, s.Channel(), payload); err != nil {
 		t.Fatalf("pg_notify: %v", err)
 	}

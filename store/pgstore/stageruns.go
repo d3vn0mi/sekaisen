@@ -95,9 +95,16 @@ func (tx *Tx) stageRunOne(ctx context.Context, op, q string, args ...any) (store
 
 // InsertStageRun stores a new stage run, keyed by attempt or as the run's
 // cancel action, with Version 1 and the next InsertSeq. An id or a key
-// already used is store.ErrDuplicate.
+// already used is store.ErrDuplicate. An id or a run id longer than
+// store.MaxIDBytes is refused before the statement runs.
 func (tx *Tx) InsertStageRun(ctx context.Context, sr store.StageRun, o store.InsertOptions) (store.StageRun, error) {
 	if err := tx.live(); err != nil {
+		return store.StageRun{}, err
+	}
+	if err := checkLength("stage-run id", sr.ID); err != nil {
+		return store.StageRun{}, err
+	}
+	if err := checkLength("run id", sr.RunID); err != nil {
 		return store.StageRun{}, err
 	}
 	key := sr.RunID + ":cancel"

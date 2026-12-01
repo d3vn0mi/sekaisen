@@ -50,7 +50,8 @@ type Tx interface {
 	Definition(ctx context.Context, pipelineID, hash string) (Definition, bool, error)
 
 	// InsertRun stores a new run with Version 1 and returns it. A run id
-	// already used is ErrDuplicate.
+	// already used is ErrDuplicate; one longer than MaxIDBytes is refused
+	// with an error naming its length.
 	InsertRun(ctx context.Context, r Run) (Run, error)
 	Run(ctx context.Context, id string) (Run, bool, error)
 	// ListRuns lists runs in queue order (Priority descending, CreatedAt,
@@ -67,7 +68,8 @@ type Tx interface {
 	// InsertStageRun stores a new stage run and returns it, with
 	// IdempotencyKey (<run>:<stage>:<attempt>, or <run>:cancel with
 	// o.CancelAction), Version 1 and InsertSeq set by the store. An id or a
-	// key already used is ErrDuplicate.
+	// key already used is ErrDuplicate. An id or a run id longer than
+	// MaxIDBytes is refused with an error naming its length.
 	InsertStageRun(ctx context.Context, sr StageRun, o InsertOptions) (StageRun, error)
 	StageRun(ctx context.Context, id string) (StageRun, bool, error)
 	// ClaimStageRun is StageRun plus a row lock held to the end of the
@@ -142,6 +144,12 @@ type Tx interface {
 	// run, across every visit.
 	CountAttempts(ctx context.Context, runID, stage string) (int, error)
 }
+
+// MaxIDBytes is the longest run id or stage-run id, in bytes, a store
+// accepts at insert. Every key a store derives from them stays well inside
+// what a database index entry holds, so a row that was accepted is never
+// refused later for its size. An id the engine makes is about 30 bytes.
+const MaxIDBytes = 1024
 
 var (
 	// ErrNested is InTx called with a ctx that already carries a

@@ -79,6 +79,7 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 		{"CompareAndSet", testCompareAndSet},
 		{"Immutable", testImmutable},
 		{"Duplicate", testDuplicate},
+		{"IDLength", testIDLength},
 		{"RollbackOnError", testRollbackOnError},
 		{"RollbackOnPanic", testRollbackOnPanic},
 		{"Nested", testNested},

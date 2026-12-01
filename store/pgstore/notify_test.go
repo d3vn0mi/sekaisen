@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/d3vn0mi/sekaisen/store"
@@ -17,9 +15,8 @@ func appendTransition(ctx context.Context, tx store.Tx, runID, event string) (in
 }
 
 // A transition sends one notification, "<id>:<run id>", on the schema's
-// channel once its transaction commits: two transitions give two, a rolled
-// back transaction gives none, and a run id too long for the payload is left
-// out.
+// channel once its transaction commits: two transitions give two, and a
+// rolled back transaction gives none.
 func TestNotify(t *testing.T) {
 	s := open(t, newSchema(t), harnessA)
 	ctx := testCtx(t)
@@ -82,35 +79,6 @@ func TestNotify(t *testing.T) {
 		id := commitSentinel("after")
 		if got, want := receive(ctx, t, conn, 1), []string{fmt.Sprintf("%d:sentinel", id)}; !slices.Equal(got, want) {
 			t.Fatalf("notifications = %q, want only %q", got, want)
-		}
-	})
-
-	t.Run("long run id", func(t *testing.T) {
-		for _, tc := range []struct {
-			name  string
-			runID string
-			full  bool
-		}{
-			{"7000 bytes are sent", strings.Repeat("r", 7000), true},
-			{"7001 bytes are left out", strings.Repeat("r", 7001), false},
-			{"multi-byte past the limit", strings.Repeat("é", 3501), false},
-		} {
-			var id int64
-			err := s.InTx(ctx, func(ctx context.Context, tx store.Tx) (err error) {
-				id, err = appendTransition(ctx, tx, tc.runID, "long")
-				return err
-			})
-			if err != nil {
-				t.Fatalf("%s: %v", tc.name, err)
-			}
-			want := strconv.FormatInt(id, 10) + ":"
-			if tc.full {
-				want += tc.runID
-			}
-			got := receive(ctx, t, conn, 1)
-			if len(got) != 1 || got[0] != want {
-				t.Errorf("%s: payload %.40q (%d bytes), want %.40q (%d bytes)", tc.name, got, len(got[0]), want, len(want))
-			}
 		}
 	})
 }

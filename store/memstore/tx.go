@@ -64,9 +64,21 @@ func (tx *Tx) Definition(_ context.Context, pipelineID, hash string) (store.Defi
 	return copyDefinition(d), true, nil
 }
 
+// checkLength refuses an id longer than store.MaxIDBytes, naming its
+// length, as every store does.
+func checkLength(what, s string) error {
+	if len(s) > store.MaxIDBytes {
+		return fmt.Errorf("memstore: %s of %d bytes is longer than the %d allowed", what, len(s), store.MaxIDBytes)
+	}
+	return nil
+}
+
 // InsertRun stores a new run with Version 1.
 func (tx *Tx) InsertRun(_ context.Context, r store.Run) (store.Run, error) {
 	if err := tx.live(); err != nil {
+		return store.Run{}, err
+	}
+	if err := checkLength("run id", r.ID); err != nil {
 		return store.Run{}, err
 	}
 	if _, ok := tx.st.runIdx[r.ID]; ok {
@@ -167,6 +179,12 @@ func (tx *Tx) UpdateRun(_ context.Context, r *store.Run) (bool, error) {
 // cancel action, with Version 1 and the next InsertSeq.
 func (tx *Tx) InsertStageRun(_ context.Context, sr store.StageRun, o store.InsertOptions) (store.StageRun, error) {
 	if err := tx.live(); err != nil {
+		return store.StageRun{}, err
+	}
+	if err := checkLength("stage-run id", sr.ID); err != nil {
+		return store.StageRun{}, err
+	}
+	if err := checkLength("run id", sr.RunID); err != nil {
 		return store.StageRun{}, err
 	}
 	key := sr.RunID + ":cancel"

@@ -74,8 +74,15 @@ func scanRun(r row) (store.Run, error) {
 	return x, err
 }
 
-// InsertRun stores a new run with Version 1.
+// InsertRun stores a new run with Version 1. A run id longer than
+// store.MaxIDBytes is refused before the statement runs.
 func (tx *Tx) InsertRun(ctx context.Context, r store.Run) (store.Run, error) {
+	if err := tx.live(); err != nil {
+		return store.Run{}, err
+	}
+	if err := checkLength("run id", r.ID); err != nil {
+		return store.Run{}, err
+	}
 	_, err := tx.exec(ctx, "insert run", `
 		INSERT INTO {{schema}}.runs (`+runColumns+`)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1)`,
