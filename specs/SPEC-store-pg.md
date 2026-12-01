@@ -21,12 +21,17 @@ package pgstore // github.com/d3vn0mi/sekaisen/store/pgstore
 
 // Open checks the server, creates or migrates the schema, and returns the store. The pool stays
 // the host's: Close does not close it. Open refuses a database whose encoding is not UTF8, a
-// server older than PostgreSQL 15, and a schema written by a newer sekaisen.
+// server older than PostgreSQL 15, a schema written by a newer sekaisen, and a schema bound to
+// another harness.
 func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error)
 
 type Options struct {
 	// Schema holds sekaisen's tables; default "sekaisen". It must match [a-z_][a-z0-9_]{0,62}.
 	Schema string
+	// Harness names the harness instance the engines on this schema dispatch through, such as
+	// "openclaw@host-a". Required; 1 to 64 characters of [A-Za-z0-9_.@:-]. The first Open
+	// records it; a later Open with another name is refused.
+	Harness string
 }
 
 // Channel is the NOTIFY channel of the schema: "<schema>_transitions".
@@ -43,7 +48,7 @@ func (s *Store) Close() error // later InTx calls return an error; idempotent
 
 - **Every statement names its tables with the schema** (a quoted identifier), never through
   `search_path`, so a pooled connection is never changed for the host's other users.
-- **Tables:** `meta` (schema and engine version), `definitions` (`source bytea`), `briefs` (one
+- **Tables:** `meta` (schema version, engine version, harness name), `definitions` (`source bytea`), `briefs` (one
   row per brief: definition, name, `bytes bytea`), `runs`, `stage_runs`, `transitions`, `gates`,
   `limits`. Columns follow the row types of `SPEC-store.md`, one column per field.
 - **Values:** inputs, fields, details, runtime, a gate's outcomes and prompt are `json` columns,
@@ -68,7 +73,9 @@ func (s *Store) Close() error // later InTx calls return an error; idempotent
 Embedded SQL files, `migrations/0001_*.sql` onwards, applied in order; a shipped file is never
 edited. `Open` takes `pg_advisory_xact_lock` on a key derived from the schema name, then creates
 the schema if missing, reads `meta.schema_version`, refuses a newer one, applies the missing files
-and records the version and the engine version, all in one transaction. Several `Open` calls at
+and records the version and the engine version, all in one transaction. In the same transaction
+it records the harness name on a new schema, or compares it with the recorded one and refuses a
+different name with an error naming both. Several `Open` calls at
 once, from one process or several, end with the schema applied once.
 
 ## Transactions and errors
@@ -99,26 +106,29 @@ once, from one process or several, end with the schema applied once.
   | ctx done | ctx's error |
   | anything else | wrapped, with the operation named |
 
-## Several engines on one database
+## Programs, schemas and harnesses
 
-What holds with any number of engines sharing one database **and one harness**:
+One PostgreSQL database can serve several programs: each program (a host embedding the engine) uses
+its own schema, and a schema belongs to one harness instance.
 
-- A stage run is dispatched by one engine per tick: the claim skips rows another engine holds.
-- Every state change is a compare-and-set, so a race is lost as a no-op and read again.
-- A dispatch recorded but not yet answered (`DispatchSeq > 0`, no `AdapterRunID`) may be resent by
-  another engine under the **same turn key**. The adapter contract already requires that a harness
-  never starts one key twice (`adapter.StartTurn.IdempotencyKey`), so the resend joins the first
-  turn; whichever engine records it second finds it recorded and stops.
-- Start-up reconciliation reads turns another live engine also watches. Through one harness the
-  answers agree (running, ended, unknown), and the writes are compare-and-set.
-
-Engines that use different harnesses on one database are not supported; nothing in the schema
-records which harness owns a turn (owners are deferred, see `SPEC-go-port.md`).
-
-**Decision for approval:** step 3 supports several engines as above, with no lock between them.
-The alternative is one engine per database, enforced by a session advisory lock at start. It is
-simpler to reason about but contradicts the approved objective ("several engine processes can share
-one database"). Recommendation: several engines, proven by the two-engine test below.
+- **Within a schema**, any number of engine processes run together, all dispatching through the
+  harness instance the schema is bound to:
+  - a stage run is dispatched by one engine per tick: the claim skips rows another engine holds;
+  - every state change is a compare-and-set, so a race is lost as a no-op and read again;
+  - a dispatch recorded but not yet answered (`DispatchSeq > 0`, no `AdapterRunID`) may be resent
+    by another engine under the **same turn key**; the adapter contract already requires that a
+    harness never starts one key twice (`adapter.StartTurn.IdempotencyKey`), so the resend joins
+    the first turn, and whichever engine records it second finds it recorded and stops;
+  - start-up reconciliation reads turns another live engine also watches; through one harness the
+    answers agree (running, ended, unknown), and the writes are compare-and-set.
+- **Across schemas** nothing is shared: each program's runs, migrations and schema version are its
+  own, so one program upgrades sekaisen without the others, and a database role can be granted one
+  schema only.
+- **Why the binding:** an engine reconciling through a harness that never saw a turn reads it as
+  unknown and ends it `lost`, and would dispatch another program's stages through the wrong
+  runtime. Two programs on one schema with different harnesses would do exactly that, so `Open`
+  refuses the second harness name. The name identifies an instance, not a kind: two gateways of
+  the same runtime are two harnesses.
 
 ## Tests
 
@@ -140,11 +150,13 @@ one; both image tags are pinned and raised by PR.
    byte for byte with whitespace, duplicate keys, key order and non-ASCII text; non-UTF-8 brief
    bytes; times in UTC from a session whose `TimeZone` is `Asia/Tokyo`; `PutLimit` keeping the
    later end with its reason; concurrent `Open` of a new schema; a newer schema refused; a database
-   created with `SQL_ASCII` refused.
-3. **Two engines, one database** (the decision above): two engines with one shared fake harness
-   run 20 runs of a pipeline with agent, gate and retry stages, both ticking at once. Every run
+   created with `SQL_ASCII` refused; an `Open` with another harness name refused, naming both, and
+   an empty or malformed name refused.
+3. **Several engines, one database.** Two engines on one schema with one shared fake harness run
+   20 runs of a pipeline with agent, gate and retry stages, both ticking at once. Every run
    completes; the harness started no key twice; each attempt has one stage run; the race detector
-   is clean.
+   is clean. Alongside them, a third engine on a second schema of the same database, with its own
+   harness, runs 5 runs at the same time; neither harness sees a turn of the other's schema.
 4. **Kill and restart** (the step's gate). The test re-runs its own binary as a child engine on the
    test's schema. The child's fake harness keeps the keys it accepts in a table of the test schema,
    so they outlive it. At each kill point the child writes a marker row and blocks; the parent
@@ -165,24 +177,28 @@ one; both image tags are pinned and raised by PR.
 
 ## Success Criteria
 
-- The contract suite, the PostgreSQL-only tests, the two-engine test and the five kill points pass
+- The contract suite, the PostgreSQL-only tests, the several-engines test and the five kill points pass
   against PostgreSQL 15 and the newest release, with `-race`.
 - Claims use `FOR UPDATE SKIP LOCKED`; every transition sends a `NOTIFY` (`SPEC-go-port.md`, step 3).
 - `go.mod` keeps `go 1.26.0`. New dependencies: `github.com/jackc/pgx/v5` (the PostgreSQL driver)
   and `github.com/testcontainers/testcontainers-go` with its `postgres` module (tests only),
   named in the PR with why.
-- No engine signature changes. If the two-engine or kill tests find an engine defect, it is fixed
+- No engine signature changes. If the several-engines or kill tests find an engine defect, it is fixed
   in `engine` in this step, with a test there as well.
 - `CONSTRAINTS.md`'s numbers hold; package coverage for `store/pgstore` is recorded.
 
 ## Out of Scope (Deferred)
 
-The event stream on `NOTIFY` and its ordering rule; run owners and workspaces; harness ownership
-of turns; connection settings (timeouts, pool size), which stay the host's through the pool it
+The event stream on `NOTIFY` and its ordering rule; run owners and workspaces, which would let
+programs with different harnesses share one schema; a pipeline whose stages run on different
+harnesses (a routing adapter, not a store change); connection settings (timeouts, pool size), which stay the host's through the pool it
 passes; a read-only open.
 
 ## Decisions
 
+- A schema per program, bound to one harness instance, rather than owner columns in one shared
+  schema: programs upgrade independently, a fault in one cannot touch another's runs, grants are
+  per schema, and no engine query changes.
 - The host owns the pool. A host already holding a PostgreSQL pool shares it, and sekaisen never
   decides connection limits.
 - Schema-qualified SQL instead of `search_path`, for the same reason.
