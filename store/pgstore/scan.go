@@ -7,8 +7,8 @@ import (
 )
 
 // A row's absent values (a zero time, an empty string, nil JSON, a
-// ProgressSeq of 0) are NULL in the tables. The argument helpers map a value to what pgx writes, and the
-// scan targets map a column back.
+// ProgressSeq of 0) are NULL in the tables. The argument helpers map a
+// value to what pgx writes, and the scan targets map a column back.
 //
 // Text that a harness, an agent, a host or a caller supplies is kept in bytea
 // columns: PostgreSQL text refuses NUL bytes and the lone surrogates a Go
