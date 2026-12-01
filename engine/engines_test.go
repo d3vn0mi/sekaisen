@@ -247,7 +247,7 @@ func (f schedulerFunc) Admit(in AdmitInput) []Verdict { return f(in) }
 func TestBatchConflictSkipsTheRow(t *testing.T) {
 	// The marks of the turns read when more are in flight than one pass
 	// reads.
-	r, f := faultRig(t, agentSrc(""), nil)
+	r, f := faultRig(t, agentSrc(""), nil, admitAll)
 	var first string
 	for i := range tickBatch + 1 {
 		id := r.start(t, "draft", map[string]any{"topic": "x"})

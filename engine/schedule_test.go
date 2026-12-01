@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
+	"github.com/d3vn0mi/sekaisen/internal/fakeharness"
+	"github.com/d3vn0mi/sekaisen/scheduler"
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
@@ -43,6 +46,19 @@ func (s *recordingScheduler) last() AdmitInput {
 
 func scheduled(s Scheduler) func(o *Options) { return func(o *Options) { o.Scheduler = s } }
 
+// admitAll gives the engine a scheduler that admits every candidate, for a
+// test whose subject is not the admission rules but that runs more turns
+// at once than they allow.
+func admitAll(o *Options) {
+	o.Scheduler = schedulerFunc(func(in AdmitInput) []Verdict {
+		out := make([]Verdict, len(in.Candidates))
+		for i, c := range in.Candidates {
+			out[i] = Verdict{StageRunID: c.StageRun.ID, Admit: true}
+		}
+		return out
+	})
+}
+
 func candidateIDs(in AdmitInput) []string {
 	var out []string
 	for _, c := range in.Candidates {
@@ -54,44 +70,6 @@ func candidateIDs(in AdmitInput) []string {
 func putLimit(t *testing.T, st store.Store, l store.Limit) {
 	t.Helper()
 	write(t, st, func(ctx context.Context, tx store.Tx) error { return tx.PutLimit(ctx, l) })
-}
-
-func TestDefaultScheduler(t *testing.T) {
-	in := AdmitInput{Candidates: []Candidate{
-		{Slot: Slot{StageRun: store.StageRun{ID: "s_b"}}, Priority: 5},
-		{Slot: Slot{StageRun: store.StageRun{ID: "s_a"}}},
-		{Slot: Slot{StageRun: store.StageRun{ID: "s_c"}}},
-	}}
-	want := []Verdict{{StageRunID: "s_b", Admit: true}, {StageRunID: "s_a", Admit: true}, {StageRunID: "s_c", Admit: true}}
-	if got := DefaultScheduler().Admit(in); !reflect.DeepEqual(got, want) {
-		t.Errorf("verdicts %+v", got)
-	}
-	if got := DefaultScheduler().Admit(AdmitInput{}); len(got) != 0 {
-		t.Errorf("no candidates: %+v", got)
-	}
-}
-
-func TestHoldsLane(t *testing.T) {
-	caps := adapter.Capabilities{TurnCap: 10 * time.Minute}
-	sent := t0.Add(-time.Minute)
-	for _, c := range []struct {
-		name string
-		sr   store.StageRun
-		now  time.Time
-		want bool
-	}{
-		{"working", store.StageRun{State: store.StateWorking}, t0, true},
-		{"abort pending", store.StageRun{State: store.StateFailed, AbortRunID: "fr_1"}, t0, true},
-		{"completed, turn running", store.StageRun{State: store.StateCompleted, DispatchedAt: sent, AdapterRunID: "fr_1"}, t0, true},
-		{"completed, at the turn cap", store.StageRun{State: store.StateCompleted, DispatchedAt: sent, AdapterRunID: "fr_1"}, sent.Add(10 * time.Minute), false},
-		{"completed, no turn", store.StageRun{State: store.StateCompleted, DispatchedAt: sent}, t0, false},
-		{"completed, turn read", store.StageRun{State: store.StateCompleted, AdapterRunID: "fr_1"}, t0, false},
-		{"submitted", store.StageRun{State: store.StateSubmitted}, t0, false},
-	} {
-		if got := HoldsLane(c.sr, c.now, caps); got != c.want {
-			t.Errorf("%s: %v", c.name, got)
-		}
-	}
 }
 
 func TestAdmitInput(t *testing.T) {
@@ -284,7 +262,7 @@ func TestCandidatePages(t *testing.T) {
 	})
 
 	t.Run("no further page once the lanes are taken", func(t *testing.T) {
-		r := newRig(t, agentSrc(""), nil)
+		r := newRig(t, agentSrc(""), nil, admitAll)
 		for range 150 {
 			r.start(t, "draft", nil)
 		}
@@ -380,5 +358,49 @@ func TestWaitBookkeeping(t *testing.T) {
 	body(func(c *txc) error { return c.recordWait(seen, "lane_full", false) })
 	if got := readStageRun(t, r.st, seen.ID); got.WaitReason != "" {
 		t.Errorf("a canceled row waits: %+v", got)
+	}
+}
+
+// With the default rules and one lane, a pipeline whose agent stage loops
+// back to itself does not starve another run of the same agent: each new
+// attempt queues behind the other run's waiting one.
+func TestBusyDoesNotStarve(t *testing.T) {
+	src := "format: 1\nid: draft\nversion: 1\ninputs: { type: object }\nstart: draft\nstages:\n" +
+		"  draft:\n    type: agent\n    agent: drafter\n    brief: briefs/draft.md\n    retry: { max: 0, on: [] }\n" +
+		"    outcomes:\n      again: { next: draft }\n      drafted: { next: done }\n" +
+		"  done: { type: end, status: completed }\n  failed: { type: end, status: failed }\n"
+	r := newRig(t, src, nil)
+	caps := fakeharness.DefaultCapabilities()
+	caps.MaxConcurrent = 1
+	r.h.SetCapabilities(caps)
+	busy := r.start(t, "draft", nil)
+	r.advance(t, time.Second)
+	quiet := r.start(t, "draft", nil)
+	var order []string
+	for i := range 10 {
+		r.advance(t, time.Second)
+		r.tick(t)
+		calls := r.h.Calls()
+		if len(calls) != i+1 {
+			t.Fatalf("tick %d: %d calls", i, len(calls))
+		}
+		run := busy
+		if strings.HasPrefix(calls[i].IdempotencyKey, quiet+":") {
+			run = quiet
+		}
+		order = append(order, map[string]string{busy: "busy", quiet: "quiet"}[run])
+		if w := r.live(t, run); w.WaitReason != "" {
+			t.Errorf("admitted with a wait reason: %+v", w)
+		}
+		other := map[string]string{busy: quiet, quiet: busy}[run]
+		if w := r.live(t, other); w.State != store.StateSubmitted || w.WaitReason != scheduler.LaneFull {
+			t.Errorf("tick %d, the other: %+v", i, w)
+		}
+		completed(t, r, run, "again")
+		r.h.SetOutcome(fmt.Sprintf("fr_%d", i+1), ok)
+	}
+	want := []string{"busy", "quiet", "busy", "quiet", "busy", "quiet", "busy", "quiet", "busy", "quiet"}
+	if !reflect.DeepEqual(order, want) {
+		t.Errorf("order %q", order)
 	}
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/d3vn0mi/sekaisen/format"
 	"github.com/d3vn0mi/sekaisen/host"
 	"github.com/d3vn0mi/sekaisen/internal/token"
+	"github.com/d3vn0mi/sekaisen/scheduler"
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
@@ -71,7 +72,8 @@ type Options struct {
 	// zero.
 	Concurrency int
 	// Scheduler decides which submitted agent stage runs start a turn;
-	// DefaultScheduler() when nil.
+	// scheduler.Default() when nil: one working stage run per agent per
+	// session key, and no more turns in flight than the harness's lanes.
 	Scheduler Scheduler
 	// NewID returns a new id for prefix "r" (a run) or "s" (a stage run),
 	// prefix and underscore included. Random ids when nil.
@@ -182,7 +184,7 @@ func New(o Options) (*Engine, error) {
 		e.concurrency = DefaultConcurrency
 	}
 	if e.scheduler == nil {
-		e.scheduler = DefaultScheduler()
+		e.scheduler = scheduler.Default()
 	}
 	if e.newID == nil {
 		e.newID = randomID
