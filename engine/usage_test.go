@@ -125,6 +125,25 @@ func TestPauseScope(t *testing.T) {
 		}
 	})
 
+	t.Run("a scheduler's reason never holds a row behind a provider outside its set", func(t *testing.T) {
+		reason := "paused:provider:key-2"
+		s := &recordingScheduler{refuse: func(Candidate) string { return reason }}
+		r := newRig(t, loopSrc("loop", "{ allow: [key-1] }", ""), nil, scheduled(s))
+		r.clock.Set(usageNow)
+		r.h.SetCapabilities(capsWith("included"))
+		putLimit(t, r.st, store.Limit{Scope: "provider", Key: "key-2", PausedUntil: usageNow.Add(5 * time.Hour), Reason: "limit", SetAt: usageNow})
+		id, waits := r.startedOn(t, "loop")
+		if waits.State != store.StateSubmitted || waits.WaitReason != reason || !waits.HeldSince.IsZero() {
+			t.Fatalf("waits: %+v", waits)
+		}
+		reason = ""
+		r.advance(t, time.Second)
+		r.tick(t)
+		if live := r.live(t, id); live.State != store.StateWorking || live.WaitReason != "" || !live.HeldSince.IsZero() || len(r.h.Calls()) != 1 {
+			t.Errorf("admitted: %+v, %d calls", live, len(r.h.Calls()))
+		}
+	})
+
 	t.Run("a subscription turn on the subscription provider pauses nothing", func(t *testing.T) {
 		r := usageRig(t, "subscription", "")
 		r.startedOn(t, "loop")

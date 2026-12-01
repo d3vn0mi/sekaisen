@@ -232,7 +232,9 @@ var pausedProvider = PausedReason(ProviderScope, "")
 // PausedUntil is after now; limits are read in the order given.
 //
 //   - The provider its own refused turn named (its wait reason) holds it
-//     first, whatever else is live, so no other limit hides it.
+//     first, whatever else is live, so no other limit hides it. That is
+//     a row a pause already holds (HeldSince is set); the wait reason of
+//     any other row, a scheduler's say, never names a pause.
 //   - A fleet row is held by any provider limit (a refusal means the whole
 //     fallback chain failed) and never by a policy limit.
 //   - A subscription or allow row is held by a provider limit on any
@@ -244,7 +246,7 @@ func PauseReason(sr store.StageRun, p format.Providers, limits []store.Limit, ca
 			live = append(live, l)
 		}
 	}
-	if own, ok := strings.CutPrefix(sr.WaitReason, pausedProvider); ok {
+	if own, ok := strings.CutPrefix(sr.WaitReason, pausedProvider); ok && !sr.HeldSince.IsZero() {
 		for _, l := range live {
 			if l.Scope == ProviderScope && l.Key == own {
 				return PausedReason(ProviderScope, own), true

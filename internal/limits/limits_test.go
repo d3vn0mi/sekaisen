@@ -274,6 +274,12 @@ func TestPauseReason(t *testing.T) {
 		if got := reason(row, subscription, limits, 1000); got != "paused:policy:included" {
 			t.Errorf("a row refused elsewhere: %q", got)
 		}
+		// The same reason on a row no pause holds names no pause.
+		unheld := held
+		unheld.HeldSince = time.Time{}
+		if got := reason(unheld, subscription, limits, 1000); got != "paused:policy:included" {
+			t.Errorf("a row no pause holds: %q", got)
+		}
 	})
 
 	t.Run("the first live provider limit names the pause", func(t *testing.T) {
