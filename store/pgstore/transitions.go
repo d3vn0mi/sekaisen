@@ -21,7 +21,7 @@ func scanTransition(r row) (store.Transition, error) {
 // makes each payload unique, so PostgreSQL does not merge two notifications
 // of one transaction. Run ids are bounded at store.MaxIDBytes, so a payload
 // always fits PostgreSQL's 8,000 bytes.
-func (tx *Tx) AppendTransition(ctx context.Context, t store.Transition) (int64, error) {
+func (tx *pgTx) AppendTransition(ctx context.Context, t store.Transition) (int64, error) {
 	if err := tx.live(); err != nil {
 		return 0, err
 	}
@@ -42,7 +42,7 @@ func (tx *Tx) AppendTransition(ctx context.Context, t store.Transition) (int64, 
 }
 
 // Transitions lists the run's last limit transitions (0: all), oldest first.
-func (tx *Tx) Transitions(ctx context.Context, runID string, limit int) ([]store.Transition, error) {
+func (tx *pgTx) Transitions(ctx context.Context, runID string, limit int) ([]store.Transition, error) {
 	if err := tx.live(); err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (tx *Tx) Transitions(ctx context.Context, runID string, limit int) ([]store
 }
 
 // LastTransition is the newest transition of the stage run with the event.
-func (tx *Tx) LastTransition(ctx context.Context, stageRunID, event string) (store.Transition, bool, error) {
+func (tx *pgTx) LastTransition(ctx context.Context, stageRunID, event string) (store.Transition, bool, error) {
 	if err := tx.live(); err != nil {
 		return store.Transition{}, false, err
 	}
@@ -73,7 +73,7 @@ func (tx *Tx) LastTransition(ctx context.Context, stageRunID, event string) (sto
 }
 
 // CountTransitions counts the transitions of the stage run with the event.
-func (tx *Tx) CountTransitions(ctx context.Context, stageRunID, event string) (int, error) {
+func (tx *pgTx) CountTransitions(ctx context.Context, stageRunID, event string) (int, error) {
 	return count(ctx, tx, "count transitions", `
 		SELECT count(*) FROM {{schema}}.transitions WHERE stage_run_id = $1 AND event = $2`, stageRunID, event)
 }

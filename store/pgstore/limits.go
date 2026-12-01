@@ -17,7 +17,7 @@ func keyHash(key string) []byte {
 }
 
 // Limits lists the limits with PausedUntil after now, by Scope then Key.
-func (tx *Tx) Limits(ctx context.Context, now time.Time) ([]store.Limit, error) {
+func (tx *pgTx) Limits(ctx context.Context, now time.Time) ([]store.Limit, error) {
 	return queryAll(ctx, tx, "list limits", `
 		SELECT scope, key, paused_until, reason, set_at FROM {{schema}}.limits
 		 WHERE paused_until > $1 ORDER BY scope, key`,
@@ -31,7 +31,7 @@ func (tx *Tx) Limits(ctx context.Context, now time.Time) ([]store.Limit, error) 
 // PutLimit stores a limit but never shortens a pause: the later PausedUntil
 // wins, with the reason and set time of that pause. On a tie the stored
 // limit stays.
-func (tx *Tx) PutLimit(ctx context.Context, l store.Limit) error {
+func (tx *pgTx) PutLimit(ctx context.Context, l store.Limit) error {
 	_, err := tx.exec(ctx, "put limit", `
 		INSERT INTO {{schema}}.limits AS l (scope, key_hash, key, paused_until, reason, set_at)
 		VALUES ($1, $2, $3, $4, $5, $6)
@@ -44,7 +44,7 @@ func (tx *Tx) PutLimit(ctx context.Context, l store.Limit) error {
 }
 
 // ClearLimit removes a limit, if there is one.
-func (tx *Tx) ClearLimit(ctx context.Context, scope, key string) error {
+func (tx *pgTx) ClearLimit(ctx context.Context, scope, key string) error {
 	_, err := tx.exec(ctx, "clear limit", `DELETE FROM {{schema}}.limits WHERE scope = $1 AND key_hash = $2`, scope, keyHash(key))
 	return err
 }

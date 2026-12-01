@@ -11,7 +11,7 @@ import (
 // ListStageRuns lists the stage runs the filter keeps. WakeBy orders by
 // WakeAt first, else AbortDueBy by AbortNextAt, else InFlight by ObservedAt
 // with never-observed rows first; then CreatedAt, InsertSeq.
-func (tx *Tx) ListStageRuns(ctx context.Context, f store.StageRunFilter) ([]store.StageRun, error) {
+func (tx *pgTx) ListStageRuns(ctx context.Context, f store.StageRunFilter) ([]store.StageRun, error) {
 	if err := tx.live(); err != nil {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func (tx *Tx) ListStageRuns(ctx context.Context, f store.StageRunFilter) ([]stor
 
 // ListDispatchable lists the submitted stage runs without a wake time of
 // working runs: run Priority descending, CreatedAt, ID.
-func (tx *Tx) ListDispatchable(ctx context.Context, limit, offset int) ([]store.StageRun, error) {
+func (tx *pgTx) ListDispatchable(ctx context.Context, limit, offset int) ([]store.StageRun, error) {
 	if err := tx.live(); err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func (tx *Tx) ListDispatchable(ctx context.Context, limit, offset int) ([]store.
 
 // ListWorking lists every working stage run without a wake time, oldest
 // first.
-func (tx *Tx) ListWorking(ctx context.Context) ([]store.StageRun, error) {
+func (tx *pgTx) ListWorking(ctx context.Context) ([]store.StageRun, error) {
 	return queryAll(ctx, tx, "list working", `
 		SELECT `+stageRunColumns+` FROM {{schema}}.stage_runs sr
 		 WHERE sr.state = 'working' AND sr.wake_at IS NULL
@@ -94,7 +94,7 @@ func (tx *Tx) ListWorking(ctx context.Context) ([]store.StageRun, error) {
 // ListLaneHolders lists every stage run that is not working but may still
 // hold a harness turn: completed with a turn in flight, or with an abort
 // pending. Oldest first.
-func (tx *Tx) ListLaneHolders(ctx context.Context) ([]store.StageRun, error) {
+func (tx *pgTx) ListLaneHolders(ctx context.Context) ([]store.StageRun, error) {
 	return queryAll(ctx, tx, "list lane holders", `
 		SELECT `+stageRunColumns+` FROM {{schema}}.stage_runs sr
 		 WHERE sr.state <> 'working'
@@ -105,7 +105,7 @@ func (tx *Tx) ListLaneHolders(ctx context.Context) ([]store.StageRun, error) {
 
 // InFlightTurnIDs lists the ids of every working stage run with a harness
 // turn in flight and no wake time, oldest first.
-func (tx *Tx) InFlightTurnIDs(ctx context.Context) ([]string, error) {
+func (tx *pgTx) InFlightTurnIDs(ctx context.Context) ([]string, error) {
 	return queryAll(ctx, tx, "list turns in flight", `
 		SELECT sr.id FROM {{schema}}.stage_runs sr
 		 WHERE sr.state = 'working' AND sr.dispatched_at IS NOT NULL AND sr.adapter_run_id IS NOT NULL

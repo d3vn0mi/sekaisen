@@ -89,7 +89,7 @@ func scanStageRun(r row) (store.StageRun, error) {
 
 // stageRunOne reads at most one stage run with the statement, which selects
 // stageRunColumns from stage_runs as sr.
-func (tx *Tx) stageRunOne(ctx context.Context, op, q string, args ...any) (store.StageRun, bool, error) {
+func (tx *pgTx) stageRunOne(ctx context.Context, op, q string, args ...any) (store.StageRun, bool, error) {
 	return queryOne(ctx, tx, op, q, scanStageRun, args...)
 }
 
@@ -97,7 +97,7 @@ func (tx *Tx) stageRunOne(ctx context.Context, op, q string, args ...any) (store
 // cancel action, with Version 1 and the next InsertSeq. An id or a key
 // already used is store.ErrDuplicate. An id or a run id longer than
 // store.MaxIDBytes is refused before the statement runs.
-func (tx *Tx) InsertStageRun(ctx context.Context, sr store.StageRun, o store.InsertOptions) (store.StageRun, error) {
+func (tx *pgTx) InsertStageRun(ctx context.Context, sr store.StageRun, o store.InsertOptions) (store.StageRun, error) {
 	if err := tx.live(); err != nil {
 		return store.StageRun{}, err
 	}
@@ -129,21 +129,21 @@ func (tx *Tx) InsertStageRun(ctx context.Context, sr store.StageRun, o store.Ins
 }
 
 // StageRun reads a stage run.
-func (tx *Tx) StageRun(ctx context.Context, id string) (store.StageRun, bool, error) {
+func (tx *pgTx) StageRun(ctx context.Context, id string) (store.StageRun, bool, error) {
 	return tx.stageRunOne(ctx, "read stage run", `SELECT `+stageRunColumns+` FROM {{schema}}.stage_runs sr WHERE sr.id = $1`, id)
 }
 
 // ClaimStageRun reads a stage run and locks it to the end of the
 // transaction. A row another transaction holds is skipped, not waited for,
 // so it reads as not found.
-func (tx *Tx) ClaimStageRun(ctx context.Context, id string) (store.StageRun, bool, error) {
+func (tx *pgTx) ClaimStageRun(ctx context.Context, id string) (store.StageRun, bool, error) {
 	return tx.stageRunOne(ctx, "claim stage run", `
 		SELECT `+stageRunColumns+` FROM {{schema}}.stage_runs sr WHERE sr.id = $1 FOR UPDATE SKIP LOCKED`, id)
 }
 
 // LiveStageRun is the run's newest stage run that is submitted, working or
 // input_required.
-func (tx *Tx) LiveStageRun(ctx context.Context, runID string) (store.StageRun, bool, error) {
+func (tx *pgTx) LiveStageRun(ctx context.Context, runID string) (store.StageRun, bool, error) {
 	return tx.stageRunOne(ctx, "read live stage run", `
 		SELECT `+stageRunColumns+` FROM {{schema}}.stage_runs sr
 		 WHERE sr.run_id = $1 AND sr.state IN ('submitted', 'working', 'input_required')
@@ -151,7 +151,7 @@ func (tx *Tx) LiveStageRun(ctx context.Context, runID string) (store.StageRun, b
 }
 
 // FindStageRun is the newest stage run of one visit's retry index.
-func (tx *Tx) FindStageRun(ctx context.Context, k store.AttemptKey) (store.StageRun, bool, error) {
+func (tx *pgTx) FindStageRun(ctx context.Context, k store.AttemptKey) (store.StageRun, bool, error) {
 	return tx.stageRunOne(ctx, "find stage run", `
 		SELECT `+stageRunColumns+` FROM {{schema}}.stage_runs sr
 		 WHERE sr.run_id = $1 AND sr.stage = $2 AND sr.visit = $3 AND sr.retry_index = $4
@@ -159,7 +159,7 @@ func (tx *Tx) FindStageRun(ctx context.Context, k store.AttemptKey) (store.Stage
 }
 
 // StageRunByTokenHash is the first inserted stage run with the hash.
-func (tx *Tx) StageRunByTokenHash(ctx context.Context, hash string) (store.StageRun, bool, error) {
+func (tx *pgTx) StageRunByTokenHash(ctx context.Context, hash string) (store.StageRun, bool, error) {
 	if err := tx.live(); err != nil {
 		return store.StageRun{}, false, err
 	}
@@ -174,7 +174,7 @@ func (tx *Tx) StageRunByTokenHash(ctx context.Context, hash string) (store.Stage
 // UpdateStageRun writes the whole stage run when its stored version is
 // sr.Version. The identity columns are read first, so a change of one is
 // store.ErrImmutable whatever the version.
-func (tx *Tx) UpdateStageRun(ctx context.Context, sr *store.StageRun) (bool, error) {
+func (tx *pgTx) UpdateStageRun(ctx context.Context, sr *store.StageRun) (bool, error) {
 	type identity struct {
 		runID, stage, key          string
 		attempt, visit, retryIndex int
@@ -207,7 +207,7 @@ func (tx *Tx) UpdateStageRun(ctx context.Context, sr *store.StageRun) (bool, err
 
 // LatestCompleted is the completed stage run of the stage with the highest
 // attempt, then the last inserted.
-func (tx *Tx) LatestCompleted(ctx context.Context, runID, stage string) (store.StageRun, bool, error) {
+func (tx *pgTx) LatestCompleted(ctx context.Context, runID, stage string) (store.StageRun, bool, error) {
 	return tx.stageRunOne(ctx, "read latest completed", `
 		SELECT `+stageRunColumns+` FROM {{schema}}.stage_runs sr
 		 WHERE sr.run_id = $1 AND sr.stage = $2 AND sr.state = 'completed'
@@ -215,27 +215,27 @@ func (tx *Tx) LatestCompleted(ctx context.Context, runID, stage string) (store.S
 }
 
 // MaxAttempt is the highest attempt of the stage in the run; 0 when none.
-func (tx *Tx) MaxAttempt(ctx context.Context, runID, stage string) (int, error) {
+func (tx *pgTx) MaxAttempt(ctx context.Context, runID, stage string) (int, error) {
 	return count(ctx, tx, "max attempt", `
 		SELECT coalesce(max(attempt), 0) FROM {{schema}}.stage_runs WHERE run_id = $1 AND stage = $2`, runID, stage)
 }
 
 // MaxVisit is the highest visit of the stage in the run; 0 when none.
-func (tx *Tx) MaxVisit(ctx context.Context, runID, stage string) (int, error) {
+func (tx *pgTx) MaxVisit(ctx context.Context, runID, stage string) (int, error) {
 	return count(ctx, tx, "max visit", `
 		SELECT coalesce(max(visit), 0) FROM {{schema}}.stage_runs WHERE run_id = $1 AND stage = $2`, runID, stage)
 }
 
 // CountOutcome counts the completed stage runs of the stage that ended with
 // the outcome.
-func (tx *Tx) CountOutcome(ctx context.Context, runID, stage, outcome string) (int, error) {
+func (tx *pgTx) CountOutcome(ctx context.Context, runID, stage, outcome string) (int, error) {
 	return count(ctx, tx, "count outcome", `
 		SELECT count(*) FROM {{schema}}.stage_runs
 		 WHERE run_id = $1 AND stage = $2 AND state = 'completed' AND outcome = $3`, runID, stage, outcome)
 }
 
 // CountAttempts counts every stage run of the stage in the run.
-func (tx *Tx) CountAttempts(ctx context.Context, runID, stage string) (int, error) {
+func (tx *pgTx) CountAttempts(ctx context.Context, runID, stage string) (int, error) {
 	return count(ctx, tx, "count attempts", `
 		SELECT count(*) FROM {{schema}}.stage_runs WHERE run_id = $1 AND stage = $2`, runID, stage)
 }

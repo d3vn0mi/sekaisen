@@ -14,12 +14,12 @@ import (
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
-// Tx is one transaction of a Store. It is valid only inside the body InTx
+// pgTx is one transaction of a Store. It is valid only inside the body InTx
 // runs; afterwards every method returns store.ErrTxDone. An error from a
 // method ends the transaction, as PostgreSQL ends it on any failed
 // statement: the body must return the error, and every later call says an
 // earlier statement failed. Nothing of the transaction commits.
-type Tx struct {
+type pgTx struct {
 	s  *Store
 	tx pgx.Tx
 	// done is set once InTx has returned.
@@ -32,7 +32,7 @@ type Tx struct {
 
 var (
 	_ store.Store = (*Store)(nil)
-	_ store.Tx    = (*Tx)(nil)
+	_ store.Tx    = (*pgTx)(nil)
 )
 
 // InTx runs fn once in one transaction: it commits when fn returns nil and
@@ -42,7 +42,7 @@ var (
 // error when ctx is done. A deadlock or a serialization failure comes back
 // as store.ErrConflict, after the rollback.
 func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error) error {
-	return s.inTx(ctx, func(ctx context.Context, tx *Tx) error { return fn(ctx, tx) })
+	return s.inTx(ctx, func(ctx context.Context, tx *pgTx) error { return fn(ctx, tx) })
 }
 
 // txKey marks a ctx that carries a pgstore transaction.
@@ -66,7 +66,7 @@ const (
 // server or session default of another level changes nothing. It commits
 // when fn returns nil and rolls back when fn returns an error, panics or
 // exits through runtime.Goexit; a panic goes on up once the rollback has run.
-func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) (err error) {
+func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx *pgTx) error) (err error) {
 	if ctx.Value(txKey{}) != nil {
 		return store.ErrNested
 	}
@@ -83,7 +83,7 @@ func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx *Tx) e
 		}
 		return fmt.Errorf("pgstore: begin: %w", err)
 	}
-	tx := &Tx{s: s, tx: ptx}
+	tx := &pgTx{s: s, tx: ptx}
 	finished := false
 	// No recover: a panic goes on up once the deferred rollback has run, and
 	// runtime.Goexit takes the same path.
@@ -131,7 +131,7 @@ func rollback(ctx context.Context, tx pgx.Tx) {
 // bodyErr is the error InTx returns for a transaction that did not commit:
 // the body's own error, wrapped in store.ErrConflict when the transaction
 // lost a race with another (a deadlock or a serialization failure).
-func (tx *Tx) bodyErr(err error) error {
+func (tx *pgTx) bodyErr(err error) error {
 	if errors.Is(err, store.ErrConflict) {
 		return err
 	}
@@ -148,15 +148,15 @@ func isConflict(err error) bool {
 
 // live is the error of a call on the transaction: store.ErrTxDone once its
 // InTx has returned.
-func (tx *Tx) live() error {
+func (tx *pgTx) live() error {
 	if tx.done.Load() {
 		return store.ErrTxDone
 	}
 	return nil
 }
 
-// fail maps the error of the statement op to what a Tx method returns.
-func (tx *Tx) fail(ctx context.Context, op string, err error) error {
+// fail maps the error of the statement op to what a method of pgTx returns.
+func (tx *pgTx) fail(ctx context.Context, op string, err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
@@ -189,12 +189,12 @@ func checkLength(what, s string) error {
 }
 
 // sql puts the quoted schema identifier where a statement says {{schema}}.
-func (tx *Tx) sql(q string) string {
+func (tx *pgTx) sql(q string) string {
 	return strings.ReplaceAll(q, "{{schema}}", tx.s.schema)
 }
 
 // exec runs a statement that returns no rows.
-func (tx *Tx) exec(ctx context.Context, op, q string, args ...any) (pgconn.CommandTag, error) {
+func (tx *pgTx) exec(ctx context.Context, op, q string, args ...any) (pgconn.CommandTag, error) {
 	if err := tx.live(); err != nil {
 		return pgconn.CommandTag{}, err
 	}
@@ -212,7 +212,7 @@ type row interface {
 
 // queryOne runs a statement that returns at most one row; false when it
 // returns none.
-func queryOne[T any](ctx context.Context, tx *Tx, op, q string, scan func(row) (T, error), args ...any) (T, bool, error) {
+func queryOne[T any](ctx context.Context, tx *pgTx, op, q string, scan func(row) (T, error), args ...any) (T, bool, error) {
 	var zero T
 	if err := tx.live(); err != nil {
 		return zero, false, err
@@ -228,7 +228,7 @@ func queryOne[T any](ctx context.Context, tx *Tx, op, q string, scan func(row) (
 }
 
 // queryAll runs a statement and scans every row it returns.
-func queryAll[T any](ctx context.Context, tx *Tx, op, q string, scan func(row) (T, error), args ...any) ([]T, error) {
+func queryAll[T any](ctx context.Context, tx *pgTx, op, q string, scan func(row) (T, error), args ...any) ([]T, error) {
 	if err := tx.live(); err != nil {
 		return nil, err
 	}
@@ -252,7 +252,7 @@ func queryAll[T any](ctx context.Context, tx *Tx, op, q string, scan func(row) (
 }
 
 // count runs a statement that returns one integer.
-func count(ctx context.Context, tx *Tx, op, q string, args ...any) (int, error) {
+func count(ctx context.Context, tx *pgTx, op, q string, args ...any) (int, error) {
 	n, _, err := queryOne(ctx, tx, op, q, func(r row) (int, error) {
 		var n int
 		err := r.Scan(&n)

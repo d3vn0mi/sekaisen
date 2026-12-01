@@ -11,7 +11,7 @@ import (
 // PutDefinition records a definition version with its briefs; a (pipeline,
 // hash) already stored is left as it is. A brief's name is kept as bytes, as
 // its content is: a file name need not be UTF-8.
-func (tx *Tx) PutDefinition(ctx context.Context, d store.Definition) error {
+func (tx *pgTx) PutDefinition(ctx context.Context, d store.Definition) error {
 	tag, err := tx.exec(ctx, "put definition", `
 		INSERT INTO {{schema}}.definitions (pipeline_id, hash, version, source, loaded_at)
 		VALUES ($1, $2, $3, $4, $5)
@@ -31,7 +31,7 @@ func (tx *Tx) PutDefinition(ctx context.Context, d store.Definition) error {
 }
 
 // Definition reads a definition version with its briefs.
-func (tx *Tx) Definition(ctx context.Context, pipelineID, hash string) (store.Definition, bool, error) {
+func (tx *pgTx) Definition(ctx context.Context, pipelineID, hash string) (store.Definition, bool, error) {
 	d, ok, err := queryOne(ctx, tx, "read definition", `
 		SELECT pipeline_id, hash, version, source, loaded_at FROM {{schema}}.definitions
 		 WHERE pipeline_id = $1 AND hash = $2`,
@@ -77,7 +77,7 @@ func scanRun(r row) (store.Run, error) {
 
 // InsertRun stores a new run with Version 1. A run id longer than
 // store.MaxIDBytes is refused before the statement runs.
-func (tx *Tx) InsertRun(ctx context.Context, r store.Run) (store.Run, error) {
+func (tx *pgTx) InsertRun(ctx context.Context, r store.Run) (store.Run, error) {
 	if err := tx.live(); err != nil {
 		return store.Run{}, err
 	}
@@ -98,12 +98,12 @@ func (tx *Tx) InsertRun(ctx context.Context, r store.Run) (store.Run, error) {
 }
 
 // Run reads a run.
-func (tx *Tx) Run(ctx context.Context, id string) (store.Run, bool, error) {
+func (tx *pgTx) Run(ctx context.Context, id string) (store.Run, bool, error) {
 	return queryOne(ctx, tx, "read run", `SELECT `+runColumns+` FROM {{schema}}.runs WHERE id = $1`, scanRun, id)
 }
 
 // ListRuns lists runs in queue order, or in recent order with f.Recent.
-func (tx *Tx) ListRuns(ctx context.Context, f store.RunFilter) ([]store.Run, error) {
+func (tx *pgTx) ListRuns(ctx context.Context, f store.RunFilter) ([]store.Run, error) {
 	if err := tx.live(); err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func statuses(s []store.RunStatus) []string {
 // UpdateRun writes the whole run when its stored version is r.Version. The
 // identity columns are read first, so a change of one is store.ErrImmutable
 // whatever the version.
-func (tx *Tx) UpdateRun(ctx context.Context, r *store.Run) (bool, error) {
+func (tx *pgTx) UpdateRun(ctx context.Context, r *store.Run) (bool, error) {
 	type identity struct {
 		pipelineID, defHash string
 		createdAt           time.Time

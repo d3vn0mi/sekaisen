@@ -9,7 +9,7 @@ import (
 )
 
 // PutGate stores the stage run's gate, replacing the one there is.
-func (tx *Tx) PutGate(ctx context.Context, g store.Gate) error {
+func (tx *pgTx) PutGate(ctx context.Context, g store.Gate) error {
 	var prompt, outcomes any
 	if g.Prompt != nil {
 		prompt = bytesReq(*g.Prompt)
@@ -38,7 +38,7 @@ func (tx *Tx) PutGate(ctx context.Context, g store.Gate) error {
 }
 
 // Gate reads the stage run's gate.
-func (tx *Tx) Gate(ctx context.Context, stageRunID string) (store.Gate, bool, error) {
+func (tx *pgTx) Gate(ctx context.Context, stageRunID string) (store.Gate, bool, error) {
 	return queryOne(ctx, tx, "read gate", `
 		SELECT stage_run_id, kind, waiting_on, remind_at, resolved_by, resolved_at, prompt, outcomes, poll_at,
 		       poll_failures, poll_error
