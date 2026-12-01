@@ -74,7 +74,7 @@ CREATE TABLE {{schema}}.stage_runs (
     wake_at         timestamptz,
     progress_note   bytea,
     progress_at     timestamptz,
-    progress_seq    integer     NOT NULL,
+    progress_seq    integer,
     wait_reason     bytea,
     abort_run_id    bytea,
     abort_attempts  integer     NOT NULL,

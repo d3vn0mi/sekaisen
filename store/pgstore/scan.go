@@ -6,8 +6,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// A row's absent values (a zero time, an empty string, nil JSON) are NULL in
-// the tables. The argument helpers map a value to what pgx writes, and the
+// A row's absent values (a zero time, an empty string, nil JSON, a
+// ProgressSeq of 0) are NULL in the tables. The argument helpers map a value to what pgx writes, and the
 // scan targets map a column back.
 //
 // Text that a harness, an agent, a host or a caller supplies is kept in bytea
@@ -22,6 +22,14 @@ func timeArg(t time.Time) any {
 		return nil
 	}
 	return t
+}
+
+// intArg is a nullable integer column's value: NULL for 0.
+func intArg(n int) any {
+	if n == 0 {
+		return nil
+	}
+	return n
 }
 
 // textArg is a nullable text column's value: NULL for the empty string.
@@ -64,6 +72,14 @@ func (u utc) ScanTimestamptz(v pgtype.Timestamptz) error {
 		return nil
 	}
 	*u.p = v.Time.UTC()
+	return nil
+}
+
+// optInt scans a nullable integer column; NULL is 0.
+type optInt struct{ p *int }
+
+func (o optInt) ScanInt64(v pgtype.Int8) error {
+	*o.p = int(v.Int64)
 	return nil
 }
 

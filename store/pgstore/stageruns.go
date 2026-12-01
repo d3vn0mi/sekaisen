@@ -32,7 +32,7 @@ func stageRunValues(sr *store.StageRun) []any {
 		sr.DispatchSeq, timeArg(sr.DispatchedAt), timeArg(sr.ObservedAt), bytesArg(sr.StartError), provider, model,
 		timeArg(sr.StartedAt), timeArg(sr.EndedAt), timeArg(sr.DeadlineAt), timeArg(sr.HeldSince), timeArg(sr.WakeAt),
 		bytesArg(sr.ProgressNote), timeArg(sr.ProgressAt),
-		sr.ProgressSeq, bytesArg(sr.WaitReason), bytesArg(sr.AbortRunID), sr.AbortAttempts, timeArg(sr.AbortNextAt),
+		intArg(sr.ProgressSeq), bytesArg(sr.WaitReason), bytesArg(sr.AbortRunID), sr.AbortAttempts, timeArg(sr.AbortNextAt),
 	}
 }
 
@@ -77,7 +77,7 @@ func scanStageRun(r row) (store.StageRun, error) {
 		bytesText{&x.AdapterRunID}, bytesText{&x.SessionKey}, &x.TurnsUsed,
 		&x.DispatchSeq, utc{&x.DispatchedAt}, utc{&x.ObservedAt}, bytesText{&x.StartError}, &provider, &model,
 		utc{&x.CreatedAt}, utc{&x.StartedAt}, utc{&x.EndedAt}, utc{&x.DeadlineAt}, utc{&x.HeldSince}, utc{&x.WakeAt},
-		bytesText{&x.ProgressNote}, utc{&x.ProgressAt}, &x.ProgressSeq, bytesText{&x.WaitReason}, bytesText{&x.AbortRunID},
+		bytesText{&x.ProgressNote}, utc{&x.ProgressAt}, optInt{&x.ProgressSeq}, bytesText{&x.WaitReason}, bytesText{&x.AbortRunID},
 		&x.AbortAttempts, utc{&x.AbortNextAt}, &x.Version)
 	// A stage run without a runtime has both columns NULL; one with a
 	// runtime has both set, even to empty text.

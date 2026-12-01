@@ -250,3 +250,43 @@ func TestSessionSettingsIgnored(t *testing.T) {
 		t.Errorf("the store changed the pool's settings: %s, %s, %s", show("TimeZone"), show("search_path"), show("default_transaction_isolation"))
 	}
 }
+
+// A ProgressSeq of 0 is absent, so its column is NULL, as every other absent
+// value is; a set one is stored and read back.
+func TestProgressSeqAbsentIsNull(t *testing.T) {
+	schema := newSchema(t)
+	s := open(t, schema, harnessA)
+	ctx := testCtx(t)
+	seedStageRuns(t, s, "s1", "s2")
+	err := s.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		sr, _, err := tx.StageRun(ctx, "s2")
+		if err != nil {
+			return err
+		}
+		sr.ProgressSeq = 3
+		_, err = tx.UpdateStageRun(ctx, &sr)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]int{"s1": 0, "s2": 3} {
+		var null bool
+		if err := pgPool(t).QueryRow(ctx, `SELECT progress_seq IS NULL FROM `+pgx.Identifier{schema, "stage_runs"}.Sanitize()+` WHERE id = $1`, id).Scan(&null); err != nil {
+			t.Fatal(err)
+		}
+		if null != (want == 0) {
+			t.Errorf("%s: progress_seq IS NULL = %v, want %v", id, null, want == 0)
+		}
+		err := s.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			sr, _, err := tx.StageRun(ctx, id)
+			if err == nil && sr.ProgressSeq != want {
+				t.Errorf("%s: ProgressSeq = %d, want %d", id, sr.ProgressSeq, want)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
