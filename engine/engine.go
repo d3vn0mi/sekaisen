@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
@@ -69,6 +70,9 @@ type Options struct {
 	// Concurrency is how many calls one tick pass makes at once; 4 when
 	// zero.
 	Concurrency int
+	// Scheduler decides which submitted agent stage runs start a turn;
+	// DefaultScheduler() when nil.
+	Scheduler Scheduler
 	// NewID returns a new id for prefix "r" (a run) or "s" (a stage run),
 	// prefix and underscore included. Random ids when nil.
 	NewID func(prefix string) string
@@ -92,6 +96,7 @@ type Engine struct {
 	secret      []byte
 	callTimeout time.Duration
 	concurrency int
+	scheduler   Scheduler
 	newID       func(prefix string) string
 	onError     func(msg string, err error)
 
@@ -106,6 +111,10 @@ type Engine struct {
 	// aborting holds the harness turns an abort is being asked for now.
 	abortMu  sync.Mutex
 	aborting map[string]bool
+
+	// capReported is whether the agent pass last went past its page cap,
+	// and said so.
+	capReported atomic.Bool
 
 	// ticking is the pass in flight, which a concurrent Tick shares.
 	tickMu  sync.Mutex
@@ -147,6 +156,7 @@ func New(o Options) (*Engine, error) {
 		completionOnly: o.CompletionOnly,
 		callTimeout:    o.CallTimeout,
 		concurrency:    o.Concurrency,
+		scheduler:      o.Scheduler,
 		newID:          o.NewID,
 		onError:        o.OnError,
 		pins:           newPins(),
@@ -166,6 +176,9 @@ func New(o Options) (*Engine, error) {
 	}
 	if e.concurrency == 0 {
 		e.concurrency = DefaultConcurrency
+	}
+	if e.scheduler == nil {
+		e.scheduler = DefaultScheduler()
 	}
 	if e.newID == nil {
 		e.newID = randomID
@@ -269,7 +282,8 @@ func (e *Engine) Run(ctx context.Context) error {
 }
 
 // Tick makes one pass over the work: the checks, actions, waits and gates
-// whose time has come, then the aborts still due. A call made while a pass
+// whose time has come, then the agent stage runs that may start a turn,
+// then the aborts still due. A call made while a pass
 // is in flight shares that pass and returns its error, or its own ctx's
 // error if ctx ends first. A completion-only engine does nothing.
 //
@@ -305,15 +319,15 @@ func (e *Engine) Tick(ctx context.Context) error {
 }
 
 // walk is one pass: the stages the tick runs itself, which need nothing
-// from the harness, then, last, so a harness slow to abort cannot hold up
-// the work before, the aborts still due.
+// from the harness, then the agent dispatch, then, last, so a harness slow
+// to abort cannot hold up the work before, the aborts still due.
 func (e *Engine) walk(ctx context.Context) error {
 	caps, capsErr := e.capabilities(ctx)
 	if capsErr != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		// Aborts wait for the capabilities; the stages do not.
+		// Dispatch and aborts wait for the capabilities; the stages do not.
 		e.report(errorText(capsErr), capsErr)
 	}
 	if err := e.runStages(ctx); err != nil {
@@ -321,6 +335,12 @@ func (e *Engine) walk(ctx context.Context) error {
 	}
 	if capsErr != nil {
 		return nil
+	}
+	if err := e.dispatchAgents(ctx, caps); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		e.report(errorText(err), err)
 	}
 	return e.flushAborts(ctx, caps)
 }

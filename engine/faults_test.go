@@ -24,6 +24,8 @@ type faultStore struct {
 	commitErr    error
 	// countErr fails CountOutcome, a read a guard makes.
 	countErr error
+	// latestErr fails LatestCompleted, a read a brief makes.
+	latestErr error
 	// tamper changes a definition as it is read back.
 	tamper func(d *store.Definition)
 }
@@ -78,6 +80,16 @@ func (t *faultTx) CountOutcome(ctx context.Context, runID, stage, outcome string
 		return 0, err
 	}
 	return t.Tx.CountOutcome(ctx, runID, stage, outcome)
+}
+
+func (t *faultTx) LatestCompleted(ctx context.Context, runID, stage string) (store.StageRun, bool, error) {
+	t.f.mu.Lock()
+	err := t.f.latestErr
+	t.f.mu.Unlock()
+	if err != nil {
+		return store.StageRun{}, false, err
+	}
+	return t.Tx.LatestCompleted(ctx, runID, stage)
 }
 
 func (t *faultTx) Definition(ctx context.Context, pipelineID, hash string) (store.Definition, bool, error) {
