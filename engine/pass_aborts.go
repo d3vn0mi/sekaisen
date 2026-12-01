@@ -100,7 +100,10 @@ func (c *txc) failAbort(req abortRequest, text string) error {
 
 // flushAborts asks for the stored aborts that are due, earliest first, so
 // one in backoff never crowds out the others. It stops starting calls once
-// abortBudget has passed on the engine's clock.
+// abortBudget has passed on the engine's clock. What one abort could not
+// record is reported and does not stop the others; one that lost a race to
+// another writer is not reported, and is read again on a later pass. The
+// error is the store's, met reading the aborts due, or ctx's once it ends.
 func (e *Engine) flushAborts(ctx context.Context, caps adapter.Capabilities) error {
 	started := instant(e.clock.Now())
 	var due []store.StageRun
@@ -119,7 +122,10 @@ func (e *Engine) flushAborts(ctx context.Context, caps adapter.Capabilities) err
 			continue
 		}
 		if err := e.abort(ctx, abortRequest{stageRunID: sr.ID, adapterRunID: sr.AbortRunID, key: sr.IdempotencyKey}, caps); err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			e.reportFailure(err)
 		}
 	}
 	return ctx.Err()
