@@ -1,0 +1,174 @@
+package conformance
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+// The conformance suite: each case's pipeline, run against its script, must
+// write exactly the lines of its expected.jsonl, the last of which is the
+// run's final status and the virtual time it took.
+
+const casesDir = "cases"
+
+// caseNames are the folders under cases/, sorted.
+func caseNames(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(casesDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// The list is pinned, so a missing folder cannot pass as 8 of 8; a new case
+// means a new name here.
+func TestSuiteHasEveryCase(t *testing.T) {
+	want := []string{
+		"cancel",
+		"cancel-at-gate",
+		"continuation",
+		"fix-loop-cap",
+		"gate-timeout",
+		"happy",
+		"lost-retry",
+		"poll-gate",
+		"usage-pause",
+	}
+	if got := caseNames(t); !slices.Equal(got, want) {
+		t.Fatalf("cases = %q, want %q", got, want)
+	}
+}
+
+func TestConformance(t *testing.T) {
+	for _, name := range caseNames(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := filepath.Join(casesDir, name)
+			got, err := runCase(t.Context(), dir)
+			if err != nil {
+				t.Fatalf("case %s: %v", name, err)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "expected.jsonl")) //nolint:gosec // a case folder of this package
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := firstDifference(name, got, expectedLines(data)); diff != "" {
+				t.Fatal(diff)
+			}
+		})
+	}
+}
+
+// caseFile is a file under cases/, by its slash-separated path from there,
+// and the hex SHA-256 of its bytes.
+type caseFile struct{ path, sha256 string }
+
+// caseFiles pins the SHA-256 of every file under each case. An edited case
+// fails here until this table changes with it, so the edit shows in review
+// as a change to this test, to be settled in docs/format.md first.
+var caseFiles = []caseFile{
+	{"cancel-at-gate/briefs/draft.md", "b637191abcee41f1c0ca22c99b2480c89122c505debfc90908b604f678cdc98d"},
+	{"cancel-at-gate/expected.jsonl", "906b1c7a6864dca5ff3bdf229dec4392ef554fe4a212a0a92e3987197d12efd8"},
+	{"cancel-at-gate/pipeline.yaml", "bccee40c9ca2edbae3d16f3a41f0b09465f1960069c8f01afc4d35ca7acc0de7"},
+	{"cancel-at-gate/script.yaml", "5453658c4000d4bc6396d61115dd60fbeef2eddf4f462d51820a7dd30e2f7705"},
+	{"cancel/briefs/draft.md", "b637191abcee41f1c0ca22c99b2480c89122c505debfc90908b604f678cdc98d"},
+	{"cancel/briefs/publish.md", "f06e04347cb88dcb7da6ff1e41aeed7c2b6ab33c20085fb66e18779eea372af1"},
+	{"cancel/expected.jsonl", "ad2ea4cdf9cbc00339b38aff83982003c3790e0b25c855bbacd8f753df6c4d16"},
+	{"cancel/pipeline.yaml", "1402afe015118265518b518a045d136edc48ebe0a935939c3ed25ec527d5b756"},
+	{"cancel/script.yaml", "ce0f6f73ca17230e6ae7738959417e662ccb2cd9356a90bd40356596325020fd"},
+	{"continuation/briefs/draft.md", "cf0f65ac281709ea7b17bc19b24ac7e6567aa578270000ad04d904efe758875a"},
+	{"continuation/expected.jsonl", "3de418b4011405955b6be1c634d80cefd92413fafcb0d1d8c5f34f8dec5bb016"},
+	{"continuation/pipeline.yaml", "d3ed715e068622a7024906f48e61cf38057926d3bcb25b5e1d9eaf68a2ef3b40"},
+	{"continuation/script.yaml", "e92a1ded69cbc12257c801653e91f4687a3d3eb562cfda135d9be891036c5889"},
+	{"fix-loop-cap/briefs/check.md", "a9b5beaf840c4828be590c015ae1e5083664bb3788d858c00ca37327a59ca473"},
+	{"fix-loop-cap/briefs/draft.md", "b4803e293fad484f83a3e8fe5791cf85856e0f13c5cf1f5bd1bfaecf04072a30"},
+	{"fix-loop-cap/expected.jsonl", "3f92759cc878bd28ed7e9fc46dc5f425f1c7a5b8ff6ac73859da0dd20b8e10ec"},
+	{"fix-loop-cap/pipeline.yaml", "d1df358258c058f35130402ab16880a4ad82b504af451e56b68495740747822d"},
+	{"fix-loop-cap/script.yaml", "e156642396d3007e4edd6cda363bf46762b471f227df5cf5797b0d048a0a9d13"},
+	{"gate-timeout/expected.jsonl", "f26fa14bdf3ed7187f1e903ab7c40b6b8ddc3fd09dd29a79f3126577cd8e1b70"},
+	{"gate-timeout/pipeline.yaml", "9783e6436881f6892fe9beaf14bcbbe1722369068e82964bb7bb8c2d3703522d"},
+	{"gate-timeout/script.yaml", "aa73756cc238a72f4a083cf352791d9cad88e5803852c76b3a5035e8473a4aaa"},
+	{"happy/briefs/draft.md", "2175a7242b5482bc72dbc19b0a701b2da7988b8b916f76352f84ecad26b4a222"},
+	{"happy/briefs/publish.md", "1587c405a411911d74606aa4e108d4a5cd046ce4ed04e3443def233cbf8bfbd3"},
+	{"happy/expected.jsonl", "394eb4a499887452d8342dfa179cff7d5b930cf8d052b6c5be9c8a74c4c4580e"},
+	{"happy/pipeline.yaml", "f731d90268322f8183a1e92b7711558a52b4be0887a2e998b6fdb3a306029a8f"},
+	{"happy/script.yaml", "69fec067bd3cd71e31708211bafd045aa975cee3cc3925d10e0d0c5527f27f57"},
+	{"lost-retry/briefs/check.md", "a9b5beaf840c4828be590c015ae1e5083664bb3788d858c00ca37327a59ca473"},
+	{"lost-retry/briefs/draft.md", "b637191abcee41f1c0ca22c99b2480c89122c505debfc90908b604f678cdc98d"},
+	{"lost-retry/expected.jsonl", "5d5a61beb1f578df68b0dedc1a5792b1246c008431fadfa0c8e267f08e5a5110"},
+	{"lost-retry/pipeline.yaml", "3b4329720d6c0771837a785592e9e5030518b305899cafd29976bd6d62f1bfb5"},
+	{"lost-retry/script.yaml", "af1b13f8ad9269efd1eed745a4f474d4f95cd75b59d8f552a8e693103baa09a9"},
+	{"poll-gate/expected.jsonl", "abce6f77e4b1015f3e78d25f8448826f6ccf39ab3494b47a453db4ed7aa45eae"},
+	{"poll-gate/pipeline.yaml", "f3845fa41ede59c7465a7bd58e588590347594709b864d34a15be9ab33ec6379"},
+	{"poll-gate/script.yaml", "364d1e369b5d8e3231269e485bbe1712ced7f9e7e45039856976793d9c94e5d2"},
+	{"usage-pause/briefs/draft.md", "b637191abcee41f1c0ca22c99b2480c89122c505debfc90908b604f678cdc98d"},
+	{"usage-pause/expected.jsonl", "f351e4644c1e57cb04bdcd587d897688e6f8990854832480ad65d0ac342e3850"},
+	{"usage-pause/pipeline.yaml", "16c9738b9fe7d5380cd50964c54828336ae7a369e444925015717420fc5db656"},
+	{"usage-pause/script.yaml", "1940563da127f88a65e37c83a20dfc78ce9a89b2ee9864f473de62bb18e667a6"},
+}
+
+func TestCaseFilesUnchanged(t *testing.T) {
+	got, err := hashCaseFiles(casesDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := firstFileDifference(got, caseFiles); diff != "" {
+		t.Fatalf("%s\na case changes only after docs/format.md does; never edit expected.jsonl to match the engine", diff)
+	}
+}
+
+// hashCaseFiles lists every file under dir with its hash, sorted by path.
+func hashCaseFiles(dir string) ([]caseFile, error) {
+	var out []caseFile
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path) //nolint:gosec // a file under the cases folder being hashed
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(data)
+		out = append(out, caseFile{filepath.ToSlash(rel), hex.EncodeToString(sum[:])})
+		return nil
+	})
+	slices.SortFunc(out, func(a, b caseFile) int { return cmp.Compare(a.path, b.path) })
+	return out, err
+}
+
+// firstFileDifference names the first file whose path or hash is not the
+// one the table pins, or the first one missing from either side.
+func firstFileDifference(got, want []caseFile) string {
+	for i := range max(len(got), len(want)) {
+		switch {
+		case i >= len(got):
+			return want[i].path + " is missing"
+		case i >= len(want):
+			return got[i].path + " is not in the table"
+		case got[i].path != want[i].path:
+			return fmt.Sprintf("file %d is %s, the table names %s", i+1, got[i].path, want[i].path)
+		case got[i].sha256 != want[i].sha256:
+			return fmt.Sprintf("%s has SHA-256 %s, the table pins %s", got[i].path, got[i].sha256, want[i].sha256)
+		}
+	}
+	return ""
+}
