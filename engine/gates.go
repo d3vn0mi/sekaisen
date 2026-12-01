@@ -241,7 +241,11 @@ func (rc *runc) recordFact(sr store.StageRun, gate store.Gate, stage *format.Gat
 	}
 	keys := stage.Outcomes.Keys()
 	if len(keys) == 0 {
-		return rc.rejectStageRun(sr, "poll gate "+sr.Stage+" declares no outcome")
+		// The loader refuses a poll gate without its one outcome, so only a
+		// definition built by hand gets here. The gate has run, so it fails
+		// as a turn error, as one whose fact is gone does.
+		return rc.endAttempt(sr, policyOf(stage), store.EndingTurnError, "",
+			object(string(factCall), fact, "error", "poll gate "+sr.Stage+" declares no outcome"))
 	}
 	outcome := keys[0]
 	from := sr.State
