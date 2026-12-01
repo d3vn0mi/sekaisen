@@ -33,6 +33,10 @@ type faultStore struct {
 	// that stage run lose.
 	loseRuns, loseStageRuns int
 	loseStageRunID          string
+	// failStageRunID makes the next write of that stage run fail with
+	// failStageRun, as a store error would.
+	failStageRunID string
+	failStageRun   error
 	// stale rows are served once, on the next read of their id, in place
 	// of the stored row: what a body reads before another transaction
 	// commits, under READ COMMITTED.
@@ -109,7 +113,14 @@ func (t *faultTx) UpdateStageRun(ctx context.Context, sr *store.StageRun) (bool,
 	if t.f.loseStageRunID == sr.ID {
 		t.f.loseStageRunID = ""
 	}
+	var fail error
+	if t.f.failStageRunID == sr.ID {
+		t.f.failStageRunID, fail = "", t.f.failStageRun
+	}
 	t.f.mu.Unlock()
+	if fail != nil {
+		return false, fail
+	}
 	if lose {
 		return false, nil
 	}

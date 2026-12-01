@@ -76,7 +76,10 @@ func (e *Engine) observeTurns(ctx context.Context, caps *adapter.Capabilities) e
 // turn the harness does not know is lost, even past its deadline, since
 // the restart killed it rather than the clock; past its deadline it waits
 // for a harness that cannot be read at most reconcileGraceCalls call
-// timeouts; and a failed read is reported.
+// timeouts; and a failed read is reported. Such a turn stays
+// reconciliation's until the commit that records what became of it
+// lands: one that loses to another transaction or meets a store error
+// leaves it for the next pass, under the same actor.
 func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.Capabilities) error {
 	settling := e.settling(sr.ID)
 	actor := ""
@@ -89,9 +92,22 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 		return e.timeOut(ctx, sr, caps, "")
 	}
 	graceOver := overdue && now.After(sr.DeadlineAt.Add(reconcileGraceCalls*e.callTimeout))
-	giveUp := func() error {
+	// settle commits body, then, once it landed, takes the turn out of
+	// what reconciliation has yet to settle.
+	settle := func(body func(c *txc) error) error {
+		if err := e.commit(ctx, body); err != nil {
+			return err
+		}
 		e.settled(sr.ID)
-		return e.timeOut(ctx, sr, caps, actor)
+		return nil
+	}
+	giveUp := func() error {
+		req, err := e.recordTimeOut(ctx, sr, actor)
+		if err != nil {
+			return err
+		}
+		e.settled(sr.ID)
+		return e.abortTurn(ctx, req, caps)
 	}
 	if caps == nil {
 		if graceOver {
@@ -100,8 +116,7 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 		return nil
 	}
 	if sr.AdapterRunID == "" || (sr.State != store.StateWorking && sr.State != store.StateCompleted) {
-		e.settled(sr.ID)
-		return e.commit(ctx, func(c *txc) error { return c.forgetTurn(sr) })
+		return settle(func(c *txc) error { return c.forgetTurn(sr) })
 	}
 	o, err := call(ctx, e.callTimeout, "readRunOutcome", func(ctx context.Context) (adapter.RunOutcome, error) {
 		return e.harness.ReadRunOutcome(ctx, sr.AdapterRunID)
@@ -120,32 +135,31 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 	}
 	switch o.State {
 	case adapter.StateUnknown:
-		e.settled(sr.ID)
 		switch {
 		case sr.State == store.StateCompleted:
-			return e.commit(ctx, func(c *txc) error { return c.forgetTurn(sr) })
+			return settle(func(c *txc) error { return c.forgetTurn(sr) })
 		case settling:
-			return e.commit(ctx, func(c *txc) error {
+			return settle(func(c *txc) error {
 				c.actor = actor
 				return c.recordLost(sr)
 			})
 		}
 		return nil
 	case adapter.StateRunning, adapter.StateEnded:
-		e.settled(sr.ID)
 	default:
 		// A state the harness should not report: read again later.
 		return nil
 	}
 	if overdue {
-		return e.timeOut(ctx, sr, caps, actor)
+		return giveUp()
 	}
 	if o.State == adapter.StateRunning {
+		e.settled(sr.ID)
 		return nil
 	}
 	tok := e.tokenOf(sr.IdempotencyKey)
 	o = bounded(o, tok)
-	return e.commit(ctx, func(c *txc) error {
+	return settle(func(c *txc) error {
 		c.actor = actor
 		return c.recordTurnEnd(sr, o, *caps, tok)
 	})
@@ -305,14 +319,31 @@ func (c *txc) forgetTurn(seen store.StageRun) error {
 // (caps nil) the abort request waits in the store for a later tick. actor
 // names the transitions; the engine's own when empty.
 func (e *Engine) timeOut(ctx context.Context, seen store.StageRun, caps *adapter.Capabilities, actor string) error {
+	req, err := e.recordTimeOut(ctx, seen, actor)
+	if err != nil {
+		return err
+	}
+	return e.abortTurn(ctx, req, caps)
+}
+
+// recordTimeOut commits the timeout of seen's attempt and returns the turn
+// to abort, if any.
+func (e *Engine) recordTimeOut(ctx context.Context, seen store.StageRun, actor string) (*abortRequest, error) {
 	var req *abortRequest
-	if err := e.commit(ctx, func(c *txc) error {
+	err := e.commit(ctx, func(c *txc) error {
 		c.actor = actor
 		var err error
 		req, err = c.recordTimeout(seen)
 		return err
-	}); err != nil || req == nil || caps == nil {
-		return err
+	})
+	return req, err
+}
+
+// abortTurn asks the harness to abort the turn of req, when there is one
+// and the capabilities are known; otherwise the request waits in the store.
+func (e *Engine) abortTurn(ctx context.Context, req *abortRequest, caps *adapter.Capabilities) error {
+	if req == nil || caps == nil {
+		return nil
 	}
 	return e.abort(ctx, *req, *caps)
 }
