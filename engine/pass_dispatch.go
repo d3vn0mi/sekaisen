@@ -226,7 +226,9 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 		if v.Admit {
 			p.admitted = append(p.admitted, s)
 		} else {
-			p.waits = append(p.waits, waiting{sr: s.slot.StageRun, reason: v.Reason, paused: limits.IsPause(v.Reason)})
+			// A scheduler's refusal is an ordinary wait, never a pause,
+			// whatever its reason says.
+			p.waits = append(p.waits, waiting{sr: s.slot.StageRun, reason: v.Reason})
 		}
 	}
 	return p, nil

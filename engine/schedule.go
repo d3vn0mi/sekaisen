@@ -10,7 +10,8 @@ import (
 // Scheduler decides which submitted agent stage runs may start a turn
 // now. Admit is pure: everything it decides on is in its input, and it
 // writes nothing. The engine applies usage-limit pauses and deadlines
-// before it asks, so no scheduler can admit past a pause.
+// before it asks, so no scheduler can admit past a pause. Pauses are the
+// engine's alone: no refusal a scheduler gives holds a deadline.
 type Scheduler interface {
 	// Admit returns one verdict per candidate, in the candidates' order.
 	Admit(in AdmitInput) []Verdict
@@ -48,7 +49,8 @@ type Candidate struct {
 
 // Verdict is a scheduler's answer for one candidate. A refused candidate
 // waits, and Reason is the wait reason the engine records for it, such as
-// wip:<agent> or lane_full.
+// wip:<agent> or lane_full. The wait is an ordinary one, its deadline
+// still running down, even when Reason reads like a pause's.
 type Verdict struct {
 	StageRunID string
 	Admit      bool

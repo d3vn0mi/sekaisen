@@ -181,11 +181,12 @@ func TestRefusedWaits(t *testing.T) {
 	if got := r.live(t, id); got.Version != waits.Version {
 		t.Errorf("rewritten: %+v", got)
 	}
-	// A scheduler's pause reason holds the deadline as the engine's does.
+	// Pauses are the engine's alone: a scheduler's refusal never holds the
+	// deadline, whatever its reason says; the reason is an ordinary wait.
 	reason = "paused:policy:included"
 	r.advance(t, time.Second)
 	r.tick(t)
-	if got := r.live(t, id); got.WaitReason != reason || !got.HeldSince.Equal(t0.Add(time.Second)) {
+	if got := r.live(t, id); got.WaitReason != reason || !got.HeldSince.IsZero() {
 		t.Errorf("paused: %+v", got)
 	}
 	reason = ""
