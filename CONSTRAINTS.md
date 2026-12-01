@@ -1,6 +1,6 @@
 # Constraints
 
-Last reviewed: 2026-11-29 by @d3vn0mi
+Last reviewed: 2026-12-01 by @d3vn0mi
 
 The quality bar for sekaisen's Go code. Read it before writing code, and do not weaken it to make
 a change pass; a change to this file is reviewed like any other change.
@@ -26,7 +26,7 @@ a change pass; a change to this file is reviewed like any other change.
 | Lint | Zero findings from `.golangci.yml` | `golangci-lint run` | task end, CI |
 | Tests | All pass under the race detector | `go test -race ./...` | task end, CI |
 | Parity | Every golden in `testdata/ts-golden/` reproduces | `go test ./...` (the golden tests) | task end, CI |
-| Conformance | n/n cases (from build step 2) | `go test -race ./conformance/...` | task end, CI |
+| Conformance | 9/9 cases | `go test -race ./conformance/...` | task end, CI |
 | Fuzz | No crash in 30 s per target | `go test ./format -fuzz=FuzzLoad -fuzztime=30s`, `go test ./guard -fuzz=FuzzParse -fuzztime=30s` | CI |
 | Generated code | Up to date | `go generate ./... && git diff --exit-code` | CI |
 | Coverage | Changed lines at least 80% covered | `go test -coverprofile=cover.out ./...` + `git diff -U0 <base>...HEAD -- '*.go' \| go run ./internal/covergate -profile cover.out -min 80` | CI |
@@ -40,7 +40,7 @@ in CI.
 
 | Metric | Today | Direction |
 |--------|-------|-----------|
-| Package coverage | checks, diag, host, render, schema, internal/jstext 100%; format 96.7%; guard 94.8%; internal/covergate 91.4% | must not fall |
+| Package coverage | checks, diag, host, render, schema, internal/jstext, internal/token, internal/fakeharness, store/memstore 100%; internal/brief 99.3%; internal/limits 99.1%; conformance 97.9%; format 97.1%; internal/fields 97.1%; store/storetest 96.5%; guard 94.8%; simulate 93.7%; internal/covergate 91.4%; engine 90.3% | must not fall |
 | TypeScript reference (`npm run ci:local`) | passes at `ts-reference` | must keep passing until build step 7 removes it |
 
 ## Exceptions

@@ -17,6 +17,9 @@ Pre-0.1. Nothing is installable yet.
   the format's schema validator and JavaScript pattern semantics), the guard language (`guard`), every check
   that runs before a run (`checks`), Mermaid diagrams (`render`), and the types a host and an adapter use
   (`diag`, `host`, `adapter`). Their output is checked against goldens recorded from the TypeScript build.
+- The Go runtime, beside the TypeScript reference: the store interface with an in-memory store and a contract
+  suite every store passes (`store`), the engine (`engine`), simulation on a virtual clock (`simulate`) and a
+  conformance runner. The Go runtime passes all nine conformance cases unchanged.
 - The first turn of a retried attempt opens with a note that an earlier attempt was interrupted, and
   why when the engine knows (the system restarted, a deadline, a turn that ended without a result), so
   an agent that sees its cut-off predecessor in a kept session does the task again instead of giving up.
