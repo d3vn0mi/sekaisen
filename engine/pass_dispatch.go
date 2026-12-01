@@ -75,7 +75,7 @@ func (e *Engine) dispatchAgents(ctx context.Context, caps adapter.Capabilities) 
 	e.capReported.Store(p.capped)
 
 	for _, sr := range p.expired {
-		if err := e.timeOut(ctx, sr, caps); err != nil {
+		if err := e.timeOut(ctx, sr, &caps); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -131,7 +131,7 @@ func (e *Engine) admit(ctx context.Context, a agentSlot, caps adapter.Capabiliti
 		return err
 	}
 	if deadlinePassed(sr, instant(e.clock.Now())) {
-		return e.timeOut(ctx, sr, caps)
+		return e.timeOut(ctx, sr, &caps)
 	}
 	return e.dispatch(ctx, sr.ID, caps)
 }

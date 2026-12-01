@@ -281,11 +281,11 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 }
 
-// Tick makes one pass over the work: the checks, actions, waits and gates
-// whose time has come, then the agent stage runs that may start a turn,
-// then the aborts still due. A call made while a pass
-// is in flight shares that pass and returns its error, or its own ctx's
-// error if ctx ends first. A completion-only engine does nothing.
+// Tick makes one pass over the work: the agent turns in flight, then the
+// checks, actions, waits and gates whose time has come, then the agent
+// stage runs that may start a turn, then the aborts still due. A call made
+// while a pass is in flight shares that pass and returns its error, or its
+// own ctx's error if ctx ends first. A completion-only engine does nothing.
 //
 // What one stage run could not do is reported through OnError and does
 // not stop the pass; the error is the store's, met reading the work, or
@@ -318,22 +318,31 @@ func (e *Engine) Tick(ctx context.Context) error {
 	return p.err
 }
 
-// walk is one pass: the stages the tick runs itself, which need nothing
-// from the harness, then the agent dispatch, then, last, so a harness slow
-// to abort cannot hold up the work before, the aborts still due.
+// walk is one pass. Turns in flight come first, so a continuation or
+// retry they submit is dispatched in the same pass; then the stages the
+// tick runs itself, which need nothing from the harness; then the agent
+// dispatch; then, last, so a harness slow to abort cannot hold up the work
+// before, the aborts still due. Without the harness's capabilities,
+// deadlines are still enforced and the stages still run; turn ends,
+// dispatch and aborts wait for them.
 func (e *Engine) walk(ctx context.Context) error {
+	var known *adapter.Capabilities
 	caps, capsErr := e.capabilities(ctx)
 	if capsErr != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		// Dispatch and aborts wait for the capabilities; the stages do not.
 		e.report(errorText(capsErr), capsErr)
+	} else {
+		known = &caps
+	}
+	if err := e.observeTurns(ctx, known); err != nil {
+		return err
 	}
 	if err := e.runStages(ctx); err != nil {
 		return err
 	}
-	if capsErr != nil {
+	if known == nil {
 		return nil
 	}
 	if err := e.dispatchAgents(ctx, caps); err != nil {

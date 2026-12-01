@@ -6,13 +6,83 @@ import (
 
 	"github.com/d3vn0mi/sekaisen/adapter"
 	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/internal/limits"
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
-// Turns: what the engine decides about an agent stage run's turn, each the
-// body of one transaction. The harness calls happen around them; every
-// body re-reads the stage run and does nothing when it moved on since the
-// harness was asked.
+// Turns: what the engine decides about an agent stage run's turn in
+// flight, each the body of one transaction. The harness calls happen
+// around them; every body re-reads the stage run and does nothing when it
+// moved on since the harness was asked.
+
+// observeTurns is the first pass of a tick: every stage run with a turn in
+// flight, up to Concurrency at once. When more are in flight than one pass
+// reads, the least recently observed are taken, and marked, so every one is
+// read in turn. caps is nil when the harness's capabilities could not be
+// read: deadlines are still enforced, but no turn is read or aborted. One
+// stage run that fails is reported and does not hold up the others; only a
+// store error reading the work or an ended ctx comes back.
+func (e *Engine) observeTurns(ctx context.Context, caps *adapter.Capabilities) error {
+	var rows []store.StageRun
+	if err := e.commit(ctx, func(c *txc) error {
+		var err error
+		rows, err = c.tx.ListStageRuns(c.ctx, store.StageRunFilter{InFlight: true, Limit: tickBatch + 1})
+		if err != nil || len(rows) <= tickBatch {
+			return err
+		}
+		rows = rows[:tickBatch]
+		for i := range rows {
+			rows[i].ObservedAt = c.now
+			if err := c.update(&rows[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return eachLimit(ctx, rows, e.concurrency, func(sr store.StageRun) error {
+		if err := e.observe(ctx, sr, caps); err != nil && ctx.Err() == nil {
+			e.report(errorText(err), err)
+		}
+		return ctx.Err()
+	})
+}
+
+// observe is one stage run with a turn in flight: an attempt past its
+// deadline times out; otherwise the turn's end, once the harness reports
+// it, is recorded. A turn the harness no longer knows is left to its
+// deadline, unless its stage run completed, when there is nothing left to
+// learn. A read that fails is tried again on the next tick.
+func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.Capabilities) error {
+	if sr.State == store.StateWorking && deadlinePassed(sr, instant(e.clock.Now())) {
+		return e.timeOut(ctx, sr, caps)
+	}
+	if caps == nil {
+		return nil
+	}
+	if sr.AdapterRunID == "" || (sr.State != store.StateWorking && sr.State != store.StateCompleted) {
+		return e.commit(ctx, func(c *txc) error { return c.forgetTurn(sr) })
+	}
+	o, err := call(ctx, e.callTimeout, "readRunOutcome", func(ctx context.Context) (adapter.RunOutcome, error) {
+		return e.harness.ReadRunOutcome(ctx, sr.AdapterRunID)
+	})
+	if err != nil {
+		return ctx.Err()
+	}
+	switch o.State {
+	case adapter.StateUnknown:
+		if sr.State == store.StateCompleted {
+			return e.commit(ctx, func(c *txc) error { return c.forgetTurn(sr) })
+		}
+		return nil
+	case adapter.StateEnded:
+		tok := e.tokenOf(sr.IdempotencyKey)
+		return e.commit(ctx, func(c *txc) error { return c.recordTurnEnd(sr, o, *caps, tok) })
+	}
+	// Running, or a state the harness should not report: read again later.
+	return nil
+}
 
 // deadlinePassed reports whether the attempt's deadline has passed. A
 // stage run a pause holds is not running down its deadline, which moves
@@ -52,18 +122,130 @@ func (c *txc) onTurn(seen store.StageRun) (*runc, store.StageRun, *format.AgentS
 	return rc, sr, stage, nil
 }
 
+// recordTurnEnd records the end o of the turn seen had in flight. On a
+// stage run that is no longer working it only records the provider, and
+// applies the provider policy; on a working one it classifies the ending
+// and continues, pauses, retries or exhausts the attempt. tok is the
+// attempt's token, kept out of the error text recorded.
+func (c *txc) recordTurnEnd(seen store.StageRun, o adapter.RunOutcome, caps adapter.Capabilities, tok string) error {
+	rc, sr, stage, err := c.onTurn(seen)
+	if err != nil || rc == nil {
+		return err
+	}
+	detail := object("adapterRunId", sr.AdapterRunID, "ending", string(o.Ending))
+	if o.Error != "" {
+		detail.Set("error", harnessText(o.Error, tok))
+	}
+	if o.Runtime != nil {
+		sr.Runtime = &store.Runtime{Provider: o.Runtime.Provider, Model: o.Runtime.Model}
+		detail.Set("provider", o.Runtime.Provider)
+		detail.Set("model", o.Runtime.Model)
+	}
+
+	// A turn outside the pipeline's providers pauses that policy. With
+	// stage_complete its work stands; without, it is a usage limit.
+	var policyPause *pause
+	if o.Ending == adapter.EndingOK {
+		key, degraded := limits.DegradedPolicy(rc.pin.def.Providers, o.Runtime, caps)
+		if o.Runtime != nil {
+			detail.Set("degraded", degraded)
+		}
+		if degraded {
+			policyPause = &pause{
+				scope: limits.PolicyScope, key: key, until: c.now.Add(limits.DefaultPause),
+				reason: "a turn ran on " + o.Runtime.Provider + ", outside the pipeline's providers",
+			}
+		}
+	}
+
+	if sr.State != store.StateWorking || rc.run.Status != store.RunWorking {
+		if policyPause != nil {
+			if err := c.tx.PutLimit(c.ctx, store.Limit{
+				Scope: policyPause.scope, Key: policyPause.key, PausedUntil: policyPause.until,
+				Reason: policyPause.reason, SetAt: c.now,
+			}); err != nil {
+				return err
+			}
+			detail.Set("paused", policyPause.scope+":"+policyPause.key)
+		}
+		return c.closeTurn(sr, "turn_ended", detail)
+	}
+
+	ending, err := limits.Classify(o, sr)
+	if err != nil {
+		return err
+	}
+	turns := object("used", float64(sr.TurnsUsed), "max", float64(stage.Turns.Max))
+	canContinue := sr.TurnsUsed < stage.Turns.Max && !deadlinePassed(sr, c.now)
+	if policyPause != nil {
+		return rc.pauseAttempt(sr, *policyPause, ending == limits.Continue && canContinue, detail)
+	}
+	if ending == limits.Continue {
+		if canContinue {
+			detail.Set("turns", turns)
+			return rc.continueAttempt(sr, detail)
+		}
+		ending = limits.NoResult
+		detail.Set("turns", turns)
+	}
+	if ending == limits.UsageLimited {
+		reason, ok := limits.RefusalLine(o.Error)
+		if !ok {
+			reason = o.Error
+		}
+		return rc.pauseAttempt(sr, pause{
+			scope: limits.ProviderScope, key: limits.RefusedProvider(o.Runtime, caps),
+			until: limits.ParseReset(o.Error, c.now), reason: harnessText(reason, tok),
+		}, false, detail)
+	}
+	return rc.endAttempt(sr, policyOf(stage), store.Ending(ending), "", detail)
+}
+
+// closeTurn stops watching the turn of sr, which is no longer working, and
+// logs event against it.
+func (c *txc) closeTurn(sr store.StageRun, event string, detail *format.Object) error {
+	sr.DispatchedAt = time.Time{}
+	if err := c.update(&sr); err != nil {
+		return err
+	}
+	return c.appendTransition(stageTransition(sr, sr.State, sr.State, event, c.actorName()), detail)
+}
+
+// recordLost ends a working attempt whose turn the harness no longer
+// knows, as after a restart that killed it: the attempt is lost and the
+// retry policy applies. The token keeps its hash, so a late completion is
+// refused.
+func (c *txc) recordLost(seen store.StageRun) error {
+	rc, sr, stage, err := c.onTurn(seen)
+	if err != nil || rc == nil || sr.State != store.StateWorking || rc.run.Status != store.RunWorking {
+		return err
+	}
+	return rc.endAttempt(sr, policyOf(stage), store.EndingLost, "", object("adapterRunId", sr.AdapterRunID))
+}
+
+// forgetTurn stops watching a turn there is nothing more to learn about.
+func (c *txc) forgetTurn(seen store.StageRun) error {
+	sr, ok, err := c.tx.StageRun(c.ctx, seen.ID)
+	if err != nil || !ok || !sameTurn(sr, seen) || sr.DispatchedAt.IsZero() {
+		return err
+	}
+	sr.DispatchedAt = time.Time{}
+	return c.update(&sr)
+}
+
 // timeOut ends the attempt of seen once its deadline has passed, and asks
-// the harness to abort the turn it had in flight.
-func (e *Engine) timeOut(ctx context.Context, seen store.StageRun, caps adapter.Capabilities) error {
+// the harness to abort the turn it had in flight. Without the capabilities
+// (caps nil) the abort request waits in the store for a later tick.
+func (e *Engine) timeOut(ctx context.Context, seen store.StageRun, caps *adapter.Capabilities) error {
 	var req *abortRequest
 	if err := e.commit(ctx, func(c *txc) error {
 		var err error
 		req, err = c.recordTimeout(seen)
 		return err
-	}); err != nil || req == nil {
+	}); err != nil || req == nil || caps == nil {
 		return err
 	}
-	return e.abort(ctx, *req, caps)
+	return e.abort(ctx, *req, *caps)
 }
 
 // recordTimeout ends an attempt whose deadline passed, and returns the

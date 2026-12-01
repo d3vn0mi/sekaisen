@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/internal/limits"
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
@@ -100,6 +101,53 @@ func (rc *runc) endAttempt(sr store.StageRun, p attemptPolicy, ending store.Endi
 		return rc.failRun("exhausted_no_failed_end", actor, object("stage", sr.Stage))
 	}
 	return rc.enter(target, actor)
+}
+
+// continueAttempt sends the attempt sr back for a continuation turn in the
+// same session.
+func (rc *runc) continueAttempt(sr store.StageRun, detail *format.Object) error {
+	from := sr.State
+	sr.DispatchedAt = time.Time{}
+	if err := rc.move(&sr, store.StateSubmitted); err != nil {
+		return err
+	}
+	return rc.appendTransition(stageTransition(sr, from, store.StateSubmitted, "continue", rc.actorName()), withDetail(detail))
+}
+
+// pause is a limit to write, and to hold an attempt on.
+type pause struct {
+	scope, key string
+	until      time.Time
+	reason     string
+}
+
+// pauseAttempt writes p and sends the attempt sr back to wait for it; a
+// pause never costs a retry. A turn that did no usable work (refused, or
+// ended without a fresh note) is not counted, and the deadline starts again
+// with the next turn. A turn that left a fresh note keeps its count
+// (keepTurn), and the attempt continues from the note once released; its
+// deadline moves by the time it is held.
+func (rc *runc) pauseAttempt(sr store.StageRun, p pause, keepTurn bool, detail *format.Object) error {
+	if err := rc.tx.PutLimit(rc.ctx, store.Limit{
+		Scope: p.scope, Key: p.key, PausedUntil: p.until, Reason: p.reason, SetAt: rc.now,
+	}); err != nil {
+		return err
+	}
+	from := sr.State
+	sr.WaitReason = limits.PausedReason(p.scope, p.key)
+	sr.HeldSince = rc.now
+	sr.DispatchedAt = time.Time{}
+	if !keepTurn {
+		sr.TurnsUsed = max(0, sr.TurnsUsed-1)
+		sr.DeadlineAt = time.Time{}
+	}
+	if err := rc.move(&sr, store.StateSubmitted); err != nil {
+		return err
+	}
+	d := withDetail(detail)
+	d.Set(p.scope, p.key)
+	d.Set("until", millis(p.until))
+	return rc.appendTransition(stageTransition(sr, from, store.StateSubmitted, "usage_limited", rc.actorName()), d)
 }
 
 // stageTransition is a transition of the stage run sr from one state to
