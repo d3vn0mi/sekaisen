@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/d3vn0mi/sekaisen/store"
 )
@@ -51,6 +52,11 @@ func TestClaimSkipsHeld(t *testing.T) {
 			ctx := testCtx(t)
 
 			held, release := make(chan struct{}), make(chan struct{})
+			// The holder lets go on every way out of the test, so its row
+			// lock never outlives it.
+			var once sync.Once
+			free := func() { once.Do(func() { close(release) }) }
+			defer free()
 			done := make(chan error, 1)
 			go func() {
 				done <- s.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
@@ -75,8 +81,16 @@ func TestClaimSkipsHeld(t *testing.T) {
 				t.Fatalf("holder ended early: %v", err)
 			}
 
-			err := s.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-				if sr, ok, err := tx.ClaimStageRun(ctx, "s1"); err != nil || ok {
+			// A claim that waits for the held row instead of skipping it
+			// fails here, within seconds.
+			claimCtx, cancelClaim := context.WithTimeout(ctx, 5*time.Second)
+			defer cancelClaim()
+			err := s.InTx(claimCtx, func(ctx context.Context, tx store.Tx) error {
+				sr, ok, err := tx.ClaimStageRun(ctx, "s1")
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if err != nil || ok {
 					t.Errorf("claim of a held row = %+v, found %v, err %v; want not found", sr, ok, err)
 				}
 				if _, ok, err := tx.ClaimStageRun(ctx, "s2"); err != nil || !ok {
@@ -88,11 +102,14 @@ func TestClaimSkipsHeld(t *testing.T) {
 				}
 				return nil
 			})
+			if claimCtx.Err() != nil {
+				t.Fatalf("claim of a held row blocked: %v", err)
+			}
 			if err != nil {
 				t.Fatalf("second transaction: %v", err)
 			}
 
-			close(release)
+			free()
 			if err := <-done; tc.commit && err != nil {
 				t.Fatalf("holder: %v", err)
 			}
