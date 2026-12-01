@@ -56,10 +56,11 @@ type faultStore struct {
 	inFlightErr, dispatchableErr error
 	listFailures                 int
 	// lockErr fails every LockDispatch while set; locks counts the
-	// transactions that took the dispatch lock, and reserved the
-	// transactions that listed the reserved stage runs after taking it.
-	lockErr         error
-	locks, reserved int
+	// transactions that took the dispatch lock, reserved the transactions
+	// that listed the reserved stage runs after taking it, and pages the
+	// pages of dispatchable stage runs listed after taking it.
+	lockErr                error
+	locks, reserved, pages int
 	// heldStageRunID makes every claim of that stage run read as not
 	// found, as when another transaction holds it, while set.
 	heldStageRunID string
@@ -125,6 +126,11 @@ func (f *faultStore) listErr(err *error) error {
 func (t *faultTx) ListDispatchable(ctx context.Context, limit, offset int) ([]store.StageRun, error) {
 	if err := t.f.listErr(&t.f.dispatchableErr); err != nil {
 		return nil, err
+	}
+	if t.locked {
+		t.f.mu.Lock()
+		t.f.pages++
+		t.f.mu.Unlock()
 	}
 	return t.Tx.ListDispatchable(ctx, limit, offset)
 }

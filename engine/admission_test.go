@@ -420,16 +420,21 @@ func TestReleasedPastDeadline(t *testing.T) {
 	if len(r.h.Calls()) != 0 || r.run(t, id).Status != store.RunFailed {
 		t.Errorf("calls %q, run %+v", keys(r), r.run(t, id))
 	}
+	// It timed out before its dispatch was recorded.
+	if sr := r.rows(t, id)[0]; sr.DispatchSeq != 0 || sr.TokenHash != "" {
+		t.Errorf("dispatch recorded: %+v", sr)
+	}
 	if got := r.find(t, id, "timeout"); got != `submitted>failed engine  {"deadlineAt":`+msText(t0.Add(9*time.Second))+`,"exhausted":true,"next":"failed"}` {
 		t.Errorf("timeout: %s", got)
 	}
 }
 
 // Each reserved turn is read again just before it is sent: one whose
-// stage run moved on, or whose deadline passed, while an earlier turn of
-// the pass was being started is not sent.
+// stage run moved on, whose deadline passed, or whose dispatch was
+// recorded again (another engine derived a new token for it), while an
+// earlier turn of the pass was being started is not sent.
 func TestSendRechecks(t *testing.T) {
-	for _, c := range []string{"canceled", "past its deadline"} {
+	for _, c := range []string{"canceled", "past its deadline", "dispatched again"} {
 		t.Run(c, func(t *testing.T) {
 			r := newRig(t, agentSrc(""), nil)
 			a := r.start(t, "draft", nil)
@@ -438,10 +443,13 @@ func TestSendRechecks(t *testing.T) {
 			edit(t, r.st, r.live(t, b).ID, func(sr *store.StageRun) { sr.DeadlineAt = t0.Add(time.Minute) })
 			r.h.BeforeStart(func(context.Context, adapter.StartTurn) error {
 				r.h.BeforeStart(nil)
-				if c == "canceled" {
+				switch c {
+				case "canceled":
 					cancel(t, r.e, b, "test")
-				} else {
+				case "past its deadline":
 					r.advance(t, 2*time.Minute)
+				default:
+					edit(t, r.st, r.live(t, b).ID, func(sr *store.StageRun) { sr.DispatchSeq++ })
 				}
 				return nil
 			})
@@ -449,13 +457,20 @@ func TestSendRechecks(t *testing.T) {
 			if got := keys(r); !reflect.DeepEqual(got, []string{a + ":draft:1"}) {
 				t.Errorf("calls %q", got)
 			}
-			want := store.RunCanceled
-			if c != "canceled" {
-				want = store.RunFailed
+			switch c {
+			case "canceled":
+				if got := r.run(t, b).Status; got != store.RunCanceled {
+					t.Errorf("b: %s", got)
+				}
+			case "past its deadline":
 				r.find(t, b, "timeout")
-			}
-			if got := r.run(t, b).Status; got != want {
-				t.Errorf("b: %s", got)
+				if got := r.run(t, b).Status; got != store.RunFailed {
+					t.Errorf("b: %s", got)
+				}
+			default:
+				if sr := r.live(t, b); sr.State != store.StateSubmitted || sr.DispatchSeq != 2 || sr.AdapterRunID != "" {
+					t.Errorf("b: %+v", sr)
+				}
 			}
 			noReports(t, r)
 		})
@@ -598,4 +613,49 @@ func TestReservationInFlightKeepsItsLane(t *testing.T) {
 		t.Errorf("x: %+v", sr)
 	}
 	noReports(t, r)
+}
+
+// The pass pages on only while its new admissions leave a lane free, and
+// a reservation takes no new lane: it is resent, it is counted, and the
+// lanes it holds are not free. Page one holds a reservation in a project
+// session and a full page of runs refused on that session; page two holds
+// a run in another session.
+func TestPagingCountsReservations(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		lanes int
+		// pages is how many pages the pass lists; sent whether page
+		// two's run is started.
+		pages int
+		sent  bool
+	}{
+		{name: "a lane free", lanes: 2, pages: 2, sent: true},
+		{name: "every lane reserved", lanes: 1, pages: 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, f := faultRig(t, agentSrc("    session: project\n"), nil)
+			lanes(r, c.lanes)
+			p := map[string]any{"project": "p"}
+			reserved := r.start(t, "draft", p)
+			edit(t, r.st, r.live(t, reserved).ID, func(sr *store.StageRun) { sr.DispatchSeq = 1 })
+			for range tickBatch - 1 {
+				r.start(t, "draft", p)
+			}
+			next := r.start(t, "draft", map[string]any{"project": "q"})
+			r.tick(t)
+			want := []string{reserved + ":draft:1"}
+			if c.sent {
+				want = append(want, next+":draft:1")
+			}
+			if got := keys(r); !reflect.DeepEqual(got, want) {
+				t.Errorf("calls %q, want %q", got, want)
+			}
+			if f.pages != c.pages {
+				t.Errorf("%d pages listed, want %d", f.pages, c.pages)
+			}
+			if w := r.live(t, next); !c.sent && w.WaitReason != "" {
+				t.Errorf("next: %+v", w)
+			}
+		})
+	}
 }
