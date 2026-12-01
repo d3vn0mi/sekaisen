@@ -88,8 +88,9 @@ a body that lost a compare-and-set it cannot continue past, and a store returns 
 a race itself. `ErrImmutable` is checked before the version, so it is returned whatever the version.
 `ErrTxDone` is any `Tx` call after its `InTx` returned. An error from a `Tx` method ends the
 transaction: the body returns it, and a store may refuse every later call of that transaction.
-Run ids, stage-run ids and limit keys longer than 1,024 bytes are refused at insert, naming the
-length. The contract has no foreign keys: an insert
+Run ids and stage-run ids longer than 1,024 bytes are refused at insert, naming the length.
+Limit keys are not bounded: the engine's keys carry clipped provider and model names (up to about
+3,000 bytes, as in the reference). The contract has no foreign keys: an insert
 that names a missing run or stage run is the caller's error, and a store may refuse it or not.
 
 ## Row types

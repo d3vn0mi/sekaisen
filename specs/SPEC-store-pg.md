@@ -100,7 +100,9 @@ once, from one process or several, end with the schema applied once.
   rows; it is never an error.
 - **Claims:** `ClaimStageRun` is `SELECT … FOR UPDATE SKIP LOCKED`; a held row reads as not
   found.
-- **Limits:** `PutLimit` is `INSERT … ON CONFLICT (scope, key) DO UPDATE`, keeping the later
+- **Limits:** `limits` is keyed by `(scope, sha256(key))`, so a key of any length fits an index,
+  and keeps `key` as a plain `bytea` column for the listing order. `PutLimit` is `INSERT … ON
+  CONFLICT (scope, key_hash) DO UPDATE`, keeping the later
   `paused_until` and taking the reason and set time from whichever pause ends later (a `CASE` on
   `excluded`, not `GREATEST` alone). `Limits` returns pauses with `paused_until > now`.
 - **NOTIFY:** `AppendTransition` runs `pg_notify(<channel>, '<id>:<run id>')` in the same
