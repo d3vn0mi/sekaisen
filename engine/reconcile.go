@@ -46,8 +46,11 @@ type reconciliation struct {
 // A later call only checks again the turns the first could not settle; it
 // never takes in turns started since, so their deadlines apply as on any
 // tick, and a call with nothing left to settle writes nothing. A call made
-// while a reconciliation is in progress shares it, and a tick waits for
-// it. A completion-only engine has nothing to reconcile.
+// while a reconciliation is in progress shares it and returns its error,
+// or its own ctx's error if ctx ends first; a tick waits for it. A shared
+// reconciliation runs on the ctx of the call that started it and ends
+// with it, so a call that shares it gets that ctx's error once that call
+// gives up. A completion-only engine has nothing to reconcile.
 //
 // The error is the store's, met taking stock or reading the aborts due,
 // or ctx's once it ends; what one stage run could not do is reported
