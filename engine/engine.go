@@ -117,6 +117,9 @@ type Engine struct {
 	// and said so.
 	capReported atomic.Bool
 
+	// recon is the start-up reconciliation's state.
+	recon reconciliation
+
 	// ticking is the pass in flight, which a concurrent Tick shares.
 	tickMu  sync.Mutex
 	ticking *pass
@@ -260,13 +263,20 @@ type pass struct {
 	err  error
 }
 
-// Run ticks at once and then every TickInterval until ctx ends, and
-// returns nil then. A tick that fails is reported through OnError and the
-// next one runs on time. A completion-only engine has nothing to run: Run
-// returns at once.
+// Run reconciles the store (see Reconcile), then ticks at once and every
+// TickInterval until ctx ends, and returns nil then. A reconciliation that
+// fails returns its error before any tick; a tick that fails is reported
+// through OnError and the next one runs on time. A completion-only engine
+// has nothing to run: Run returns at once.
 func (e *Engine) Run(ctx context.Context) error {
 	if e.completionOnly {
 		return nil
+	}
+	if err := e.Reconcile(ctx); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
 	}
 	t := time.NewTicker(e.tickInterval)
 	defer t.Stop()
@@ -327,6 +337,13 @@ func (e *Engine) Tick(ctx context.Context) error {
 // deadlines are still enforced and the stages still run; turn ends,
 // dispatch and aborts wait for them.
 func (e *Engine) walk(ctx context.Context) error {
+	// A reconciliation in progress settles the start-up turns first.
+	if err := e.awaitReconcile(ctx); err != nil {
+		return err
+	}
+	if err := e.pruneSettled(ctx); err != nil {
+		return err
+	}
 	var known *adapter.Capabilities
 	caps, capsErr := e.capabilities(ctx)
 	if capsErr != nil {

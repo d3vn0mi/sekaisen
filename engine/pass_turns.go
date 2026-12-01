@@ -70,35 +70,85 @@ func (e *Engine) observeTurns(ctx context.Context, caps *adapter.Capabilities) e
 // it, is recorded. A turn the harness no longer knows is left to its
 // deadline, unless its stage run completed, when there is nothing left to
 // learn. A read that fails is tried again on the next tick.
+//
+// A start-up turn reconciliation has not settled yet is settled here as
+// reconciliation would, with its transitions named engine:reconcile: a
+// turn the harness does not know is lost, even past its deadline, since
+// the restart killed it rather than the clock; past its deadline it waits
+// for a harness that cannot be read at most reconcileGraceCalls call
+// timeouts; and a failed read is reported.
 func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.Capabilities) error {
-	if sr.State == store.StateWorking && deadlinePassed(sr, instant(e.clock.Now())) {
-		return e.timeOut(ctx, sr, caps)
+	settling := e.settling(sr.ID)
+	actor := ""
+	if settling {
+		actor = reconcileActor
+	}
+	now := instant(e.clock.Now())
+	overdue := sr.State == store.StateWorking && deadlinePassed(sr, now)
+	if overdue && !settling {
+		return e.timeOut(ctx, sr, caps, "")
+	}
+	graceOver := overdue && now.After(sr.DeadlineAt.Add(reconcileGraceCalls*e.callTimeout))
+	giveUp := func() error {
+		e.settled(sr.ID)
+		return e.timeOut(ctx, sr, caps, actor)
 	}
 	if caps == nil {
+		if graceOver {
+			return giveUp()
+		}
 		return nil
 	}
 	if sr.AdapterRunID == "" || (sr.State != store.StateWorking && sr.State != store.StateCompleted) {
+		e.settled(sr.ID)
 		return e.commit(ctx, func(c *txc) error { return c.forgetTurn(sr) })
 	}
 	o, err := call(ctx, e.callTimeout, "readRunOutcome", func(ctx context.Context) (adapter.RunOutcome, error) {
 		return e.harness.ReadRunOutcome(ctx, sr.AdapterRunID)
 	}, e.abandoned)
 	if err != nil {
-		return ctx.Err()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if settling {
+			e.report("reading turn "+sr.AdapterRunID+": "+e.harnessError(err, sr.IdempotencyKey), nil)
+			if graceOver {
+				return giveUp()
+			}
+		}
+		return nil
 	}
 	switch o.State {
 	case adapter.StateUnknown:
-		if sr.State == store.StateCompleted {
+		e.settled(sr.ID)
+		switch {
+		case sr.State == store.StateCompleted:
 			return e.commit(ctx, func(c *txc) error { return c.forgetTurn(sr) })
+		case settling:
+			return e.commit(ctx, func(c *txc) error {
+				c.actor = actor
+				return c.recordLost(sr)
+			})
 		}
 		return nil
-	case adapter.StateEnded:
-		tok := e.tokenOf(sr.IdempotencyKey)
-		o = bounded(o, tok)
-		return e.commit(ctx, func(c *txc) error { return c.recordTurnEnd(sr, o, *caps, tok) })
+	case adapter.StateRunning, adapter.StateEnded:
+		e.settled(sr.ID)
+	default:
+		// A state the harness should not report: read again later.
+		return nil
 	}
-	// Running, or a state the harness should not report: read again later.
-	return nil
+	if overdue {
+		return e.timeOut(ctx, sr, caps, actor)
+	}
+	if o.State == adapter.StateRunning {
+		return nil
+	}
+	tok := e.tokenOf(sr.IdempotencyKey)
+	o = bounded(o, tok)
+	return e.commit(ctx, func(c *txc) error {
+		c.actor = actor
+		return c.recordTurnEnd(sr, o, *caps, tok)
+	})
 }
 
 // deadlinePassed reports whether the attempt's deadline has passed. A
@@ -252,10 +302,12 @@ func (c *txc) forgetTurn(seen store.StageRun) error {
 
 // timeOut ends the attempt of seen once its deadline has passed, and asks
 // the harness to abort the turn it had in flight. Without the capabilities
-// (caps nil) the abort request waits in the store for a later tick.
-func (e *Engine) timeOut(ctx context.Context, seen store.StageRun, caps *adapter.Capabilities) error {
+// (caps nil) the abort request waits in the store for a later tick. actor
+// names the transitions; the engine's own when empty.
+func (e *Engine) timeOut(ctx context.Context, seen store.StageRun, caps *adapter.Capabilities, actor string) error {
 	var req *abortRequest
 	if err := e.commit(ctx, func(c *txc) error {
+		c.actor = actor
 		var err error
 		req, err = c.recordTimeout(seen)
 		return err

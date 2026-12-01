@@ -246,7 +246,7 @@ func TestRecordTimeout(t *testing.T) {
 	caps := fakeharness.DefaultCapabilities()
 	timeOut := func(sr store.StageRun) {
 		t.Helper()
-		if err := r.e.timeOut(context.Background(), sr, &caps); err != nil {
+		if err := r.e.timeOut(context.Background(), sr, &caps, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
