@@ -118,7 +118,7 @@ JSON and pointers. A store maps each to NULL.
   `IdempotencyKey`, `InsertSeq`), lifecycle (`State`, `Outcome`, `Ending`, `Fields
   json.RawMessage`), turns (`TokenHash`, `AdapterRunID`, `SessionKey`, `TurnsUsed`,
   `DispatchSeq`, `DispatchedAt`, `ObservedAt`, `StartError`, `Runtime *Runtime`), time
-  (`CreatedAt`, `StartedAt`, `EndedAt`, `DeadlineAt`, `HeldSince`, `WakeAt`), progress
+  (`CreatedAt`, `StartedAt`, `EndedAt`, `DeadlineAt`, `HeldSince`, `WakeAt`, `ReservedAt`), progress
   (`ProgressNote`, `ProgressAt`, `ProgressSeq`), `WaitReason`, abort (`AbortRunID`,
   `AbortAttempts`, `AbortNextAt`), `Version int64`.
 - `Transition`: `ID int64` (assigned, increasing across the store), `RunID`, `StageRunID`, `From`,
