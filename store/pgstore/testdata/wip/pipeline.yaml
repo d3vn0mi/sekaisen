@@ -1,0 +1,15 @@
+format: 1
+id: wip
+version: 1
+inputs: { type: object }
+start: draft
+stages:
+  draft:
+    type: agent
+    agent: drafter
+    brief: briefs/draft.md
+    session: project
+    outcomes:
+      drafted: { next: done }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }

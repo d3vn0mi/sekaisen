@@ -187,6 +187,18 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 		return p, err
 	}
 	d := &describer{ctx: ctx, tx: tx, pins: pins, runs: map[string]store.Run{}, slots: map[string]described{}, work: &p}
+	// The listings are read in the order a stage run moves through them:
+	// reserved, then working, then holding a lane. Under READ COMMITTED each
+	// read sees its own snapshot, and a turn is recorded without the
+	// dispatch lock, so a row can move on between two reads; it moves only
+	// forward, into a list read later, so it is seen at least once. The
+	// scheduler counts by id, so one seen twice counts once. Any other order
+	// can miss a row that moved, and admit a second turn into its session
+	// or its lane.
+	reserved, err := tx.ListReserved(ctx)
+	if err != nil {
+		return p, err
+	}
 	working, err := tx.ListWorking(ctx)
 	if err != nil {
 		return p, err
@@ -197,6 +209,25 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 	}
 	in := AdmitInput{Now: now, Capabilities: caps}
 	lanes := map[string]bool{}
+	// A reservation a pause now holds is released: no turn starts for it
+	// until the pause ends. Every other one counts, however far down the
+	// candidate pages it is.
+	isReserved := map[string]bool{}
+	for _, sr := range reserved {
+		s, ok, err := d.describe(sr)
+		if err != nil {
+			return p, err
+		}
+		if !ok {
+			continue
+		}
+		if _, held := limits.PauseReason(sr, s.providers, lims, caps, now); held {
+			continue
+		}
+		in.Reserved = append(in.Reserved, s.slot)
+		isReserved[sr.ID] = true
+		lanes[sr.ID] = true
+	}
 	for i, rows := range [][]store.StageRun{working, holding} {
 		for _, sr := range rows {
 			s, ok, err := d.describe(sr)
@@ -215,29 +246,6 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 				lanes[sr.ID] = true
 			}
 		}
-	}
-	// A reservation a pause now holds is released: no turn starts for it
-	// until the pause ends. Every other one counts, however far down the
-	// candidate pages it is.
-	reserved, err := tx.ListReserved(ctx)
-	if err != nil {
-		return p, err
-	}
-	isReserved := map[string]bool{}
-	for _, sr := range reserved {
-		s, ok, err := d.describe(sr)
-		if err != nil {
-			return p, err
-		}
-		if !ok {
-			continue
-		}
-		if _, held := limits.PauseReason(sr, s.providers, lims, caps, now); held {
-			continue
-		}
-		in.Reserved = append(in.Reserved, s.slot)
-		isReserved[sr.ID] = true
-		lanes[sr.ID] = true
 	}
 	free := caps.MaxConcurrent - len(lanes)
 
