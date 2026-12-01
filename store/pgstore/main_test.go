@@ -42,6 +42,10 @@ func run(m *testing.M) int {
 	if reason != "" {
 		if os.Getenv("SEKAISEN_PG_REQUIRED") == "1" {
 			fmt.Fprintln(os.Stderr, "SEKAISEN_PG_REQUIRED=1 and PostgreSQL is not available:", reason)
+			// A start that failed while waiting may still have left a
+			// container behind, which the reaper would not remove when it
+			// is disabled.
+			stopContainer(ctx)
 			return 1
 		}
 		skipReason = reason
