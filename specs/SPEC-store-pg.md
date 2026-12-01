@@ -1,0 +1,192 @@
+# Spec: store-pg — V1
+
+Solution status: mandatory
+
+Part of [the Go port](SPEC-go-port.md). Build step 3. Implements the interface of
+[`SPEC-store.md`](SPEC-store.md) on PostgreSQL; the TypeScript reference has no counterpart (its store
+is SQLite), so the contract suite, not a golden, is what it is checked against.
+
+## Objective
+
+A persistent store several engine processes can share. Everything `store` promises holds as it
+does in memory: complete orders, compare-and-set, byte-exact values, millisecond times, rollback on
+error or panic. In addition, a row another engine has claimed is skipped rather than waited for,
+every transition wakes listeners on commit, and an engine killed at any point and started again
+finishes its runs without starting any turn twice.
+
+## Interface
+
+```go
+package pgstore // github.com/d3vn0mi/sekaisen/store/pgstore
+
+// Open checks the server, creates or migrates the schema, and returns the store. The pool stays
+// the host's: Close does not close it. Open refuses a database whose encoding is not UTF8, a
+// server older than PostgreSQL 15, and a schema written by a newer sekaisen.
+func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error)
+
+type Options struct {
+	// Schema holds sekaisen's tables; default "sekaisen". It must match [a-z_][a-z0-9_]{0,62}.
+	Schema string
+}
+
+// Channel is the NOTIFY channel of the schema: "<schema>_transitions".
+func (s *Store) Channel() string
+
+func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error) error
+func (s *Store) Close() error // later InTx calls return an error; idempotent
+```
+
+`*Store` satisfies `store.Store`. `pgstore` imports `store` and `format` from the module, and
+`pgx/v5`.
+
+## Schema
+
+- **Every statement names its tables with the schema** (a quoted identifier), never through
+  `search_path`, so a pooled connection is never changed for the host's other users.
+- **Tables:** `meta` (schema and engine version), `definitions` (`source bytea`), `briefs` (one
+  row per brief: definition, name, `bytes bytea`), `runs`, `stage_runs`, `transitions`, `gates`,
+  `limits`. Columns follow the row types of `SPEC-store.md`, one column per field.
+- **Values:** inputs, fields, details, runtime, a gate's outcomes and prompt are `json` columns,
+  which PostgreSQL keeps byte for byte; never `jsonb`. The UTF8 check at `Open` is what makes
+  `json` safe for non-ASCII text. Briefs and sources are `bytea`, since a brief need not be UTF-8.
+- **Times** are `timestamptz`. A zero `time.Time` is NULL. Every time read is returned in UTC,
+  whatever the session's `TimeZone`.
+- **Text** columns that any listing orders by are `COLLATE "C"`.
+- **Ids.** `insert_seq` and a transition's `id` come from identity columns. They increase in the
+  order rows are inserted, may have gaps (a rolled-back insert spends a number), and are **not**
+  in commit order across concurrent transactions. Within one run's history read after commit,
+  `Transitions` is complete and ordered by `id`. A reader that follows the log by "id greater than
+  the last I saw" can miss a late commit; the event stream that will need this is deferred, and
+  documents its own rule.
+- **No foreign keys**, as the contract allows: a store shared by several engines must not
+  serialise inserts on parent rows.
+- **Indexes** serve each listing in the order table of `SPEC-store.md` and each lookup (`token_hash`,
+  `idempotency_key` unique, run and stage, `wake_at`, `abort_next_at`, `observed_at`).
+
+## Migrations
+
+Embedded SQL files, `migrations/0001_*.sql` onwards, applied in order; a shipped file is never
+edited. `Open` takes `pg_advisory_xact_lock` on a key derived from the schema name, then creates
+the schema if missing, reads `meta.schema_version`, refuses a newer one, applies the missing files
+and records the version and the engine version, all in one transaction. Several `Open` calls at
+once, from one process or several, end with the schema applied once.
+
+## Transactions and errors
+
+- `InTx` begins a `READ COMMITTED` transaction explicitly, so a server default of `SERIALIZABLE`
+  changes nothing. It carries the transaction in ctx: `InTx` with such a ctx returns `ErrNested`.
+  Commit, rollback, panic and `ErrTxDone` behave as `SPEC-store.md` says.
+- **Compare-and-set** reads the stored identity columns first, so `ErrImmutable` is returned
+  before the version is looked at, then runs `UPDATE … WHERE id = $1 AND version = $2`; zero rows is
+  `false`. An update of a row another open transaction holds waits for it and then loses as zero
+  rows; it is never an error.
+- **Claims:** `ClaimStageRun` is `SELECT … FOR UPDATE SKIP LOCKED`; a held row reads as not
+  found.
+- **Limits:** `PutLimit` is `INSERT … ON CONFLICT (scope, key) DO UPDATE`, keeping the later
+  `paused_until` and taking the reason and set time from whichever pause ends later (a `CASE` on
+  `excluded`, not `GREATEST` alone). `Limits` returns pauses with `paused_until > now`.
+- **NOTIFY:** `AppendTransition` runs `pg_notify(<channel>, '<id>:<run id>')` in the same
+  transaction, so the notification is delivered on commit and never after a rollback. The id makes
+  each payload unique, so PostgreSQL does not merge two of one transaction. A run id longer than
+  7,000 bytes is left out (`'<id>:'`), keeping the payload under PostgreSQL's 8,000-byte limit.
+- **Error mapping:**
+
+  | PostgreSQL | Returned |
+  |---|---|
+  | `23505` unique violation (a run or stage-run id, an idempotency key, a second cancel action) | `ErrDuplicate` |
+  | `40P01` deadlock, `40001` serialization failure | `ErrConflict` from `InTx`, after rollback |
+  | `pgx.ErrTxClosed`, any call after `InTx` returned | `ErrTxDone` |
+  | ctx done | ctx's error |
+  | anything else | wrapped, with the operation named |
+
+## Several engines on one database
+
+What holds with any number of engines sharing one database **and one harness**:
+
+- A stage run is dispatched by one engine per tick: the claim skips rows another engine holds.
+- Every state change is a compare-and-set, so a race is lost as a no-op and read again.
+- A dispatch recorded but not yet answered (`DispatchSeq > 0`, no `AdapterRunID`) may be resent by
+  another engine under the **same turn key**. The adapter contract already requires that a harness
+  never starts one key twice (`adapter.StartTurn.IdempotencyKey`), so the resend joins the first
+  turn; whichever engine records it second finds it recorded and stops.
+- Start-up reconciliation reads turns another live engine also watches. Through one harness the
+  answers agree (running, ended, unknown), and the writes are compare-and-set.
+
+Engines that use different harnesses on one database are not supported; nothing in the schema
+records which harness owns a turn (owners are deferred, see `SPEC-go-port.md`).
+
+**Decision for approval:** step 3 supports several engines as above, with no lock between them.
+The alternative is one engine per database, enforced by a session advisory lock at start. It is
+simpler to reason about but contradicts the approved objective ("several engine processes can share
+one database"). Recommendation: several engines, proven by the two-engine test below.
+
+## Tests
+
+PostgreSQL runs in a throwaway container (testcontainers-go), one per test package, started in
+`TestMain`; each test gets its own schema (`Options.Schema`). Without Docker the package skips with
+the reason, as `CONSTRAINTS.md` allows; CI sets `SEKAISEN_PG_REQUIRED=1`, which turns the missing
+Docker into a failure. CI runs the newest PostgreSQL release on both Go legs and PostgreSQL 15 on
+one; both image tags are pinned and raised by PR.
+
+1. **The contract:** `storetest.Run` against `pgstore`, unchanged. It runs first in the build, so
+   anything the in-memory store's serialised transactions hid shows before PostgreSQL-only code is
+   written. A contract test that only held because memstore serialises everything is fixed in
+   `storetest`, with the reason in the commit.
+2. **PostgreSQL-only behaviour**, each with two real transactions where it needs them:
+   a claim held by an open transaction reads as not found and is found after it ends; two
+   compare-and-sets on one row, exactly one wins; a deadlock between two transactions ends one of
+   them with `ErrConflict`; one NOTIFY per transition on a separate listening connection after
+   commit, none after rollback, payloads `<id>:<run id>`; the long-run-id payload; JSON returned
+   byte for byte with whitespace, duplicate keys, key order and non-ASCII text; non-UTF-8 brief
+   bytes; times in UTC from a session whose `TimeZone` is `Asia/Tokyo`; `PutLimit` keeping the
+   later end with its reason; concurrent `Open` of a new schema; a newer schema refused; a database
+   created with `SQL_ASCII` refused.
+3. **Two engines, one database** (the decision above): two engines with one shared fake harness
+   run 20 runs of a pipeline with agent, gate and retry stages, both ticking at once. Every run
+   completes; the harness started no key twice; each attempt has one stage run; the race detector
+   is clean.
+4. **Kill and restart** (the step's gate). The test re-runs its own binary as a child engine on the
+   test's schema. The child's fake harness keeps the keys it accepts in a table of the test schema,
+   so they outlive it. At each kill point the child writes a marker row and blocks; the parent
+   waits for the marker (no sleep), kills the child with SIGKILL, starts an engine in-process on
+   the same schema with a harness that adopts the recorded keys, and runs to the end.
+
+   | Kill point | After the restart |
+   |---|---|
+   | After the dispatch's first transaction commits, before the harness sees the turn | The same turn key is sent again and starts the turn once |
+   | After the harness accepts the turn, before the engine records it | The resend gets the accepted turn back; the harness starts nothing new |
+   | After the turn is recorded, while it runs | Reconciliation reads it as running (`engine:reconcile`), then the completion ends it |
+   | Same, but the new harness does not know the turn | Reconciliation ends the attempt `lost` (`engine:reconcile`); the retry is a new attempt under a new key |
+   | Inside a transaction, after `AppendTransition`, before commit (a wrapping store blocks there) | Nothing of that transaction is in the store, and no NOTIFY was delivered for it |
+
+   Each case asserts: the run completes; no turn key was started twice; one stage run per
+   attempt; the transition log is the one a run without the kill writes, apart from the
+   `engine:reconcile` rows the table names.
+
+## Success Criteria
+
+- The contract suite, the PostgreSQL-only tests, the two-engine test and the five kill points pass
+  against PostgreSQL 15 and the newest release, with `-race`.
+- Claims use `FOR UPDATE SKIP LOCKED`; every transition sends a `NOTIFY` (`SPEC-go-port.md`, step 3).
+- `go.mod` keeps `go 1.26.0`. New dependencies: `github.com/jackc/pgx/v5` (the PostgreSQL driver)
+  and `github.com/testcontainers/testcontainers-go` with its `postgres` module (tests only),
+  named in the PR with why.
+- No engine signature changes. If the two-engine or kill tests find an engine defect, it is fixed
+  in `engine` in this step, with a test there as well.
+- `CONSTRAINTS.md`'s numbers hold; package coverage for `store/pgstore` is recorded.
+
+## Out of Scope (Deferred)
+
+The event stream on `NOTIFY` and its ordering rule; run owners and workspaces; harness ownership
+of turns; connection settings (timeouts, pool size), which stay the host's through the pool it
+passes; a read-only open.
+
+## Decisions
+
+- The host owns the pool. A host already holding a PostgreSQL pool shares it, and sekaisen never
+  decides connection limits.
+- Schema-qualified SQL instead of `search_path`, for the same reason.
+- `timestamptz`, not integer milliseconds as in the SQLite store, so an operator can read the
+  tables with plain SQL; the round trip is exact for the millisecond times the engine writes.
+- PostgreSQL 15 is the floor: every feature used (`SKIP LOCKED`, identity columns, `ON CONFLICT`)
+  is older, and 14 reached end of life in November 2026, so 15 is the oldest supported release.
