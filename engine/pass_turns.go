@@ -75,7 +75,7 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 	}
 	o, err := call(ctx, e.callTimeout, "readRunOutcome", func(ctx context.Context) (adapter.RunOutcome, error) {
 		return e.harness.ReadRunOutcome(ctx, sr.AdapterRunID)
-	})
+	}, e.abandoned)
 	if err != nil {
 		return ctx.Err()
 	}

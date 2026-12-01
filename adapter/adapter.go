@@ -84,7 +84,11 @@ type ToolCall struct {
 	Tool  string
 }
 
-// Harness is the interface the engine drives.
+// Harness is the interface the engine drives. Every call is made with a
+// ctx that ends when the engine's call timeout passes, and must return once
+// it ends. Go cannot stop a call that does not: the engine stops waiting
+// for it, reports it once through its OnError, and the call's goroutine
+// runs on until it returns.
 type Harness interface {
 	Capabilities(ctx context.Context) (Capabilities, error)
 	// OpenSession may do nothing.

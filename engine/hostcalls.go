@@ -67,17 +67,17 @@ func (e *Engine) invoke(ctx context.Context, c *hostCall) (any, error) {
 	switch c.kind {
 	case checkCall:
 		if fn, ok := e.registry.Check(c.name); ok {
-			return call(ctx, e.callTimeout, name, func(ctx context.Context) (any, error) { return fn(ctx, c.sc) })
+			return call(ctx, e.callTimeout, name, func(ctx context.Context) (any, error) { return fn(ctx, c.sc) }, e.abandoned)
 		}
 	case actionCall:
 		if fn, ok := e.registry.Action(c.name); ok {
 			return call(ctx, e.callTimeout, name, func(ctx context.Context) (any, error) {
 				return nil, fn(ctx, c.sc, c.row.IdempotencyKey)
-			})
+			}, e.abandoned)
 		}
 	case factCall:
 		if fn, ok := e.registry.Fact(c.name); ok {
-			return call(ctx, e.callTimeout, name, func(ctx context.Context) (any, error) { return fn(ctx, c.sc) })
+			return call(ctx, e.callTimeout, name, func(ctx context.Context) (any, error) { return fn(ctx, c.sc) }, e.abandoned)
 		}
 	}
 	return nil, errNotRegistered

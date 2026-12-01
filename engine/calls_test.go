@@ -72,14 +72,14 @@ func TestEachLimit(t *testing.T) {
 
 func TestCall(t *testing.T) {
 	ctx := context.Background()
-	v, err := call(ctx, time.Second, "x", func(context.Context) (int, error) { return 7, nil })
+	v, err := call(ctx, time.Second, "x", func(context.Context) (int, error) { return 7, nil }, nil)
 	if v != 7 || err != nil {
 		t.Errorf("a call: %d %v", v, err)
 	}
 	_, err = call(ctx, 10*time.Millisecond, "check demo.slow", func(ctx context.Context) (int, error) {
 		<-ctx.Done()
 		return 0, errors.New("gave up")
-	})
+	}, nil)
 	var te *timeoutError
 	if !errors.As(err, &te) || err.Error() != "check demo.slow timed out after 10 ms" {
 		t.Errorf("past the timeout: %v", err)
@@ -87,26 +87,26 @@ func TestCall(t *testing.T) {
 	_, err = call(ctx, 1500*time.Microsecond, "abortTurn", func(ctx context.Context) (int, error) {
 		<-ctx.Done()
 		return 0, ctx.Err()
-	})
+	}, nil)
 	if err == nil || err.Error() != "abortTurn timed out after 1.5 ms" {
 		t.Errorf("a fraction of a millisecond: %v", err)
 	}
 	// A deadline the function keeps itself is its own error, not a timeout.
-	_, err = call(ctx, time.Second, "x", func(context.Context) (int, error) { return 0, context.DeadlineExceeded })
+	_, err = call(ctx, time.Second, "x", func(context.Context) (int, error) { return 0, context.DeadlineExceeded }, nil)
 	if !errors.Is(err, context.DeadlineExceeded) || errors.As(err, &te) || callEnding(err) != store.EndingTurnError {
 		t.Errorf("its own deadline: %v", err)
 	}
-	_, err = call(ctx, time.Second, "x", func(context.Context) (int, error) { panic("boom") })
+	_, err = call(ctx, time.Second, "x", func(context.Context) (int, error) { panic("boom") }, nil)
 	if err == nil || err.Error() != "boom" {
 		t.Errorf("a panic: %v", err)
 	}
 	parent, cancel := context.WithCancel(ctx)
 	go func() { time.Sleep(5 * time.Millisecond); cancel() }()
-	_, err = call(parent, time.Minute, "x", func(context.Context) (int, error) { select {} })
+	_, err = call(parent, time.Minute, "x", func(context.Context) (int, error) { select {} }, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("an ended parent: %v", err)
 	}
-	_, err = call(parent, time.Minute, "x", func(context.Context) (int, error) { return 0, errors.New("late") })
+	_, err = call(parent, time.Minute, "x", func(context.Context) (int, error) { return 0, errors.New("late") }, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("an ended parent, answered: %v", err)
 	}
@@ -284,5 +284,46 @@ func TestRun(t *testing.T) {
 	}
 	if err := testEngine(t, r.st).Run(context.Background()); err != nil {
 		t.Errorf("a completion-only Run: %v", err)
+	}
+}
+
+// A host function that ignores its ctx is reported once, through OnError,
+// when it still has not returned a while after its call was abandoned; one
+// that returns once its ctx ends is not.
+func TestAbandonedCallReported(t *testing.T) {
+	release := make(chan struct{})
+	r := newRig(t, flowSrc("c", "  c: { type: check, check: demo.slow, outcomes: { yes: done } }\n"), func(reg *host.Registry) {
+		_ = reg.RegisterCheck("demo.slow", func(context.Context, host.StageCtx) (string, error) {
+			<-release
+			return "yes", nil
+		})
+	}, func(o *Options) { o.CallTimeout = 20 * time.Millisecond })
+	r.start(t, "flow", nil)
+	r.tick(t)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.errs.got()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	want := []string{"check demo.slow did not return 20 ms after the engine stopped waiting for it; it ignores its ctx and its goroutine runs until it returns"}
+	if got := r.errs.got(); !reflect.DeepEqual(got, want) {
+		t.Errorf("reported %q", got)
+	}
+	close(release)
+	time.Sleep(50 * time.Millisecond)
+	if got := r.errs.got(); len(got) != 1 {
+		t.Errorf("reported again: %q", got)
+	}
+
+	p := newRig(t, flowSrc("c", "  c: { type: check, check: demo.slow, outcomes: { yes: done } }\n"), func(reg *host.Registry) {
+		_ = reg.RegisterCheck("demo.slow", func(ctx context.Context, _ host.StageCtx) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		})
+	}, func(o *Options) { o.CallTimeout = 20 * time.Millisecond })
+	p.start(t, "flow", nil)
+	p.tick(t)
+	time.Sleep(100 * time.Millisecond)
+	if got := p.errs.got(); len(got) != 0 {
+		t.Errorf("a call that honours its ctx was reported: %q", got)
 	}
 }

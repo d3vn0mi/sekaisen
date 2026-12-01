@@ -82,7 +82,7 @@ func (e *Engine) dispatch(ctx context.Context, stageRunID string, caps adapter.C
 func (e *Engine) startTurn(ctx context.Context, p *prepared) (string, error) {
 	if _, err := call(ctx, e.callTimeout, "openSession", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, e.harness.OpenSession(ctx, p.agent, p.sessionKey)
-	}); err != nil {
+	}, e.abandoned); err != nil {
 		return "", err
 	}
 	runID, err := call(ctx, e.callTimeout, "startTurn", func(ctx context.Context) (string, error) {
@@ -90,7 +90,7 @@ func (e *Engine) startTurn(ctx context.Context, p *prepared) (string, error) {
 			Agent: p.agent, SessionKey: p.sessionKey, Message: p.message, Cap: p.cap,
 			IdempotencyKey: p.key, Tools: slices.Clone(completionTools),
 		})
-	})
+	}, e.abandoned)
 	if err == nil && runID == "" {
 		err = errNoRunID
 	}

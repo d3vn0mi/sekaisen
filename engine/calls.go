@@ -39,7 +39,11 @@ func (e *timeoutError) Error() string {
 //
 // When ctx itself ends, the call is abandoned and ctx's error returned; the
 // caller records nothing, and the next tick asks again.
-func call[T any](ctx context.Context, timeout time.Duration, name string, fn func(ctx context.Context) (T, error)) (T, error) {
+//
+// Go cannot stop a call that ignores its ctx. An abandoned call that still
+// has not returned once timeout has passed again is handed to abandoned,
+// once, when abandoned is not nil.
+func call[T any](ctx context.Context, timeout time.Duration, name string, fn func(ctx context.Context) (T, error), abandoned func(name string, after time.Duration)) (T, error) {
 	cctx, cancel := context.WithTimeoutCause(ctx, timeout, errCallTimeout)
 	defer cancel()
 	type answer struct {
@@ -70,11 +74,34 @@ func call[T any](ctx context.Context, timeout time.Duration, name string, fn fun
 		}
 		return zero, a.err
 	case <-cctx.Done():
+		if abandoned != nil {
+			go watchAbandoned(done, timeout, func() { abandoned(name, timeout) })
+		}
 		if ctx.Err() != nil {
 			return zero, ctx.Err()
 		}
 		return zero, &timeoutError{name: name, after: timeout}
 	}
+}
+
+// watchAbandoned waits up to grace for an abandoned call to return, and
+// calls report when it has not.
+func watchAbandoned[A any](done <-chan A, grace time.Duration, report func()) {
+	t := time.NewTimer(grace)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+		report()
+	}
+}
+
+// abandoned reports, through OnError, a call the engine stopped waiting for
+// that did not return once its ctx ended.
+func (e *Engine) abandoned(name string, after time.Duration) {
+	e.report(fmt.Sprintf("%s did not return %s ms after the engine stopped waiting for it; "+
+		"it ignores its ctx and its goroutine runs until it returns",
+		name, numberText(float64(after)/float64(time.Millisecond))), nil)
 }
 
 // panicked is a recovered panic as an error with the panic's own text, as
@@ -274,7 +301,7 @@ func (e *Engine) capabilities(ctx context.Context) (adapter.Capabilities, error)
 // readCapabilities makes the read r and hands its answer to every caller
 // waiting on it.
 func (e *Engine) readCapabilities(ctx context.Context, r *capsRead) {
-	caps, err := call(ctx, e.callTimeout, "capabilities", e.harness.Capabilities)
+	caps, err := call(ctx, e.callTimeout, "capabilities", e.harness.Capabilities, e.abandoned)
 	caps.SubscriptionProvider = clip(caps.SubscriptionProvider)
 	e.capsMu.Lock()
 	if err == nil {

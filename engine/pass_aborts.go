@@ -143,7 +143,7 @@ func (e *Engine) abort(ctx context.Context, req abortRequest, caps adapter.Capab
 	}
 	aborted, err := call(ctx, e.callTimeout, "abortTurn", func(ctx context.Context) (bool, error) {
 		return aborter.AbortTurn(ctx, req.adapterRunID)
-	})
+	}, e.abandoned)
 	if ctx.Err() != nil {
 		return nil
 	}

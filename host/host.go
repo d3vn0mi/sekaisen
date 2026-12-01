@@ -42,6 +42,11 @@ type HostCheck func(ctx context.Context, def *format.Definition, loaded *format.
 // Registry holds the registered functions. The zero Registry is empty and
 // ready to use. It is safe for concurrent reads once filled; registration
 // is not synchronised.
+//
+// Every function is called with a ctx that ends when the engine's call
+// timeout passes, and must return once it ends. Go cannot stop a function
+// that does not: the engine stops waiting for it, reports it once through
+// its OnError, and the function's goroutine runs on until it returns.
 type Registry struct {
 	checks     map[string]CheckFunc
 	actions    map[string]ActionFunc
