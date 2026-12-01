@@ -623,6 +623,133 @@ func TestReservationInFlightKeepsItsLane(t *testing.T) {
 	noReports(t, r)
 }
 
+// Two engines resend one reservation while a limit is written: engine A
+// is inside X's harness call, and engine B ticks twice meanwhile. B's
+// recheck finds the pause on X, a reservation B did not make, and leaves
+// it reserved, so B's second tick still counts X. At no moment are more
+// turns live than the harness has lanes, or two live in one session: W,
+// which the limit does not hold, waits.
+func TestReservationResentWhileALimitIsWritten(t *testing.T) {
+	for _, c := range []struct {
+		name, session string
+		lanes         int
+		reason        string
+	}{
+		{name: "the lane", lanes: 1, reason: scheduler.LaneFull},
+		{name: "the session", session: "    session: project\n", lanes: 2, reason: scheduler.WIPReason("drafter")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, agentSrc(c.session), nil)
+			r.addPipeline(t, strings.Replace(agentSrc(c.session), "id: draft\n", "id: keyed\nproviders: { allow: [key-1] }\n", 1))
+			lanes(r, c.lanes)
+			b := r.engine(t, r.h)
+			project := map[string]any{"project": "p"}
+			x := r.start(t, "draft", project)
+			r.advance(t, time.Millisecond)
+			w := r.start(t, "keyed", project)
+			var once atomic.Bool
+			r.h.BeforeStart(func(context.Context, adapter.StartTurn) error {
+				if !once.CompareAndSwap(false, true) {
+					return nil
+				}
+				putLimit(t, r.st, store.Limit{Scope: "provider", Key: "included", PausedUntil: t0.Add(time.Hour), Reason: "limit", SetAt: t0})
+				for range 2 {
+					if err := b.Tick(context.Background()); err != nil {
+						t.Error(err)
+					}
+				}
+				if sr := r.live(t, x); !reservation(sr) {
+					t.Errorf("x released while its turn starts: %+v", sr)
+				}
+				return nil
+			})
+			r.tick(t)
+			turns, sessions := map[string]bool{}, map[string]string{}
+			for _, call := range r.h.Calls() {
+				turns[call.IdempotencyKey] = true
+				if k, ok := sessions[call.SessionKey]; ok && k != call.IdempotencyKey {
+					t.Errorf("two turns in session %s: %s and %s", call.SessionKey, k, call.IdempotencyKey)
+				}
+				sessions[call.SessionKey] = call.IdempotencyKey
+			}
+			if len(turns) > c.lanes {
+				t.Errorf("%d turns live on %d lanes: %q", len(turns), c.lanes, keys(r))
+			}
+			if got := keys(r); !reflect.DeepEqual(got, []string{x + ":draft:1"}) {
+				t.Errorf("calls %q", got)
+			}
+			if sr := r.live(t, x); sr.State != store.StateWorking {
+				t.Errorf("x: %+v", sr)
+			}
+			if sr := r.live(t, w); sr.State != store.StateSubmitted || sr.WaitReason != c.reason {
+				t.Errorf("w: %+v", sr)
+			}
+			noReports(t, r)
+		})
+	}
+}
+
+// A reservation this engine's pass made is released by its recheck: a
+// limit written while the pass starts an earlier turn records the pause on
+// the later one, which then waits like any candidate the pause holds and
+// goes out under the same turn key once the pause ends.
+func TestPausedReservationReleasedByItsMaker(t *testing.T) {
+	r := newRig(t, agentSrc(""), nil)
+	lanes(r, 2)
+	a := r.start(t, "draft", nil)
+	r.advance(t, time.Millisecond)
+	b := r.start(t, "draft", nil)
+	r.h.BeforeStart(func(context.Context, adapter.StartTurn) error {
+		r.h.BeforeStart(nil)
+		putLimit(t, r.st, store.Limit{Scope: "provider", Key: "included", PausedUntil: t0.Add(time.Hour), Reason: "limit", SetAt: t0})
+		return nil
+	})
+	r.tick(t)
+	if got := keys(r); !reflect.DeepEqual(got, []string{a + ":draft:1"}) {
+		t.Errorf("calls %q", got)
+	}
+	if w := r.live(t, b); reservation(w) || w.WaitReason != "paused:provider:included" || w.HeldSince.IsZero() || w.DispatchSeq != 1 {
+		t.Errorf("b: %+v", w)
+	}
+	r.tick(t)
+	if got := keys(r); len(got) != 1 {
+		t.Errorf("calls %q", got)
+	}
+	r.advance(t, time.Hour)
+	r.tick(t)
+	if got := keys(r); !reflect.DeepEqual(got, []string{a + ":draft:1", b + ":draft:1"}) || r.live(t, b).State != store.StateWorking {
+		t.Errorf("calls %q, b %+v", got, r.live(t, b))
+	}
+}
+
+// A scheduler that refuses a reservation gets no wait written on it and
+// it is not sent: it stays reserved and keeps counting. A refused
+// candidate that is no reservation records its wait.
+func TestRefusedReservationKept(t *testing.T) {
+	s := &recordingScheduler{refuse: func(Candidate) string { return "no" }}
+	r := newRig(t, agentSrc(""), nil, scheduled(s))
+	a := r.start(t, "draft", nil)
+	id := r.live(t, a).ID
+	edit(t, r.st, id, func(sr *store.StageRun) { sr.DispatchSeq = 1 })
+	r.advance(t, time.Millisecond)
+	b := r.start(t, "draft", nil)
+	for tick := range 2 {
+		r.tick(t)
+		if got := slotIDs(s.last().Reserved); !reflect.DeepEqual(got, []string{id}) {
+			t.Errorf("tick %d: reserved %q", tick, got)
+		}
+		if sr := r.live(t, a); !reservation(sr) || sr.DispatchSeq != 1 {
+			t.Errorf("tick %d: a %+v", tick, sr)
+		}
+		if w := r.live(t, b); w.WaitReason != "no" {
+			t.Errorf("tick %d: b %+v", tick, w)
+		}
+		if len(r.h.Calls()) != 0 {
+			t.Errorf("tick %d: calls %q", tick, keys(r))
+		}
+	}
+}
+
 // The pass pages on only while its new admissions leave a lane free, and
 // a reservation takes no new lane: it is resent, it is counted, and the
 // lanes it holds are not free. Page one holds a reservation in a project
