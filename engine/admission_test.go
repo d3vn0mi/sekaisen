@@ -141,6 +141,22 @@ func TestAdmissionPartialFailure(t *testing.T) {
 		dispatched(t, r, ids[0], ids[2], ids[1])
 	})
 
+	t.Run("a lost claim", func(t *testing.T) {
+		r, f, ids := three(t)
+		held := r.live(t, ids[1])
+		f.set(func(f *faultStore) { f.heldStageRunID = held.ID })
+		r.tick(t)
+		noReports(t, r)
+		dispatched(t, r, ids[0], ids[2])
+		if sr := r.live(t, ids[1]); sr.DispatchSeq != 0 || sr.TokenHash != "" {
+			t.Errorf("the unclaimed row was reserved: %+v", sr)
+		}
+		f.set(func(f *faultStore) { f.heldStageRunID = "" })
+		r.tick(t)
+		noReports(t, r)
+		dispatched(t, r, ids[0], ids[2], ids[1])
+	})
+
 	t.Run("a row that always loses", func(t *testing.T) {
 		r, f, ids := three(t)
 		lost := r.live(t, ids[0])

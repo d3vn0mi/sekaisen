@@ -334,6 +334,8 @@ type described struct {
 // pass's problems). The error is the store's.
 func (d *describer) describe(sr store.StageRun) (agentSlot, bool, error) {
 	if s, ok := d.slots[sr.ID]; ok {
+		// The row as this listing read it.
+		s.slot.slot.StageRun = sr
 		return s.slot, s.ok, nil
 	}
 	s, ok, err := d.slotOf(sr)

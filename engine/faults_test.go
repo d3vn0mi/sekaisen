@@ -60,6 +60,9 @@ type faultStore struct {
 	// transactions that listed the reserved stage runs after taking it.
 	lockErr         error
 	locks, reserved int
+	// heldStageRunID makes every claim of that stage run read as not
+	// found, as when another transaction holds it, while set.
+	heldStageRunID string
 	// writes are the stage-run and gate writes of each committed
 	// transaction that made any, in order, as "stage_run <id>" and
 	// "gate <id>".
@@ -124,6 +127,16 @@ func (t *faultTx) ListDispatchable(ctx context.Context, limit, offset int) ([]st
 		return nil, err
 	}
 	return t.Tx.ListDispatchable(ctx, limit, offset)
+}
+
+func (t *faultTx) ClaimStageRun(ctx context.Context, id string) (store.StageRun, bool, error) {
+	t.f.mu.Lock()
+	held := t.f.heldStageRunID == id
+	t.f.mu.Unlock()
+	if held {
+		return store.StageRun{}, false, nil
+	}
+	return t.Tx.ClaimStageRun(ctx, id)
 }
 
 func (t *faultTx) LockDispatch(ctx context.Context) error {
