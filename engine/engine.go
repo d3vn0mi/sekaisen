@@ -232,6 +232,19 @@ func (e *Engine) report(msg string, err error) {
 	e.onError(msg, err)
 }
 
+// reportFailure hands a failed unit of tick work to OnError. A race lost
+// to another engine (store.ErrConflict) is not a failure: the row is read
+// again on the next tick.
+func (e *Engine) reportFailure(err error) {
+	if lostRace(err) {
+		return
+	}
+	e.report(errorText(err), err)
+}
+
+// lostRace reports whether err is a compare-and-set lost to another writer.
+func lostRace(err error) bool { return errors.Is(err, store.ErrConflict) }
+
 func toStderr(msg string, err error) {
 	if err != nil && err.Error() != msg {
 		msg += ": " + err.Error()
@@ -282,7 +295,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	defer t.Stop()
 	for {
 		if err := e.Tick(ctx); err != nil && ctx.Err() == nil {
-			e.report(errorText(err), err)
+			e.reportFailure(err)
 		}
 		select {
 		case <-ctx.Done():
@@ -368,7 +381,7 @@ func (e *Engine) walk(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		e.report(errorText(err), err)
+		e.reportFailure(err)
 	}
 	return e.flushAborts(ctx, caps)
 }

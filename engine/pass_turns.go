@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
@@ -51,7 +50,7 @@ func (e *Engine) observeTurns(ctx context.Context, caps *adapter.Capabilities) e
 			switch {
 			case err == nil && found:
 				marked = append(marked, sr)
-			case err != nil && !errors.Is(err, store.ErrConflict):
+			case err != nil && !lostRace(err):
 				return err
 			}
 		}
@@ -59,7 +58,7 @@ func (e *Engine) observeTurns(ctx context.Context, caps *adapter.Capabilities) e
 	}
 	return eachLimit(ctx, rows, e.concurrency, func(sr store.StageRun) error {
 		if err := e.observe(ctx, sr, caps); err != nil && ctx.Err() == nil {
-			e.report(errorText(err), err)
+			e.reportFailure(err)
 		}
 		return ctx.Err()
 	})

@@ -163,13 +163,16 @@ func TestStaleRunConflictsEverywhere(t *testing.T) {
 	before = r.run(t, id)
 	f.set(func(f *faultStore) { f.staleRuns = map[string]store.Run{id: older(before)} })
 	r.tick(t)
-	if errs := r.errs.got(); len(errs) != 1 || !strings.Contains(errs[0], "changed during the transaction") {
-		t.Errorf("reported: %q", errs)
+	if errs := r.errs.got(); len(errs) != 0 {
+		t.Errorf("a race lost in a tick was reported: %q", errs)
 	}
 	if run, srs, _ := snapshot(t, r.st, id); !reflect.DeepEqual(run, before) || srs[0].State != store.StateSubmitted {
 		t.Errorf("a rejection on a stale run wrote: run %+v, stage run %+v", run, srs[0])
 	}
 	r.tick(t)
+	if errs := r.errs.got(); len(errs) != 0 {
+		t.Errorf("the next tick reported: %q", errs)
+	}
 	if run := r.run(t, id); run.Status != store.RunFailed {
 		t.Errorf("the next tick read again: run %+v", run)
 	}

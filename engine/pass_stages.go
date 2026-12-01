@@ -45,7 +45,7 @@ func (e *Engine) runStages(ctx context.Context) error {
 	// Each failure is reported here, so only an ended ctx comes back.
 	return eachLimit(ctx, due, e.concurrency, func(sr store.StageRun) error {
 		if err := e.runStage(ctx, sr); err != nil && ctx.Err() == nil {
-			e.report(errorText(err), err)
+			e.reportFailure(err)
 		}
 		return ctx.Err()
 	})
