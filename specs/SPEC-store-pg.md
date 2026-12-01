@@ -27,7 +27,8 @@ package pgstore // github.com/d3vn0mi/sekaisen/store/pgstore
 func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error)
 
 type Options struct {
-	// Schema holds sekaisen's tables; default "sekaisen". It must match [a-z_][a-z0-9_]{0,50}:
+	// Schema holds sekaisen's tables; default "sekaisen". It must match [a-z_][a-z0-9_]{0,50} and
+	// not start with pg_:
 	// with the "_transitions" suffix the channel name fits PostgreSQL's 63 bytes.
 	Schema string
 	// Harness names the harness instance the engines on this schema dispatch through, such as
@@ -56,7 +57,8 @@ func (s *Store) Close() error // later InTx calls return an error; idempotent
 - **Values:** inputs, fields, details, and a gate's outcomes are `json` columns,
   which PostgreSQL keeps byte for byte; never `jsonb`. The UTF8 check at `Open` is what makes
   `json` safe for non-ASCII text. Briefs and sources are `bytea`, since a brief need not be UTF-8.
-- **Times** are `timestamptz`. A zero `time.Time` is NULL. Every time read is returned in UTC,
+- **Times** are `timestamptz`. A zero `time.Time` is NULL; in a column the engine always sets
+  (created, loaded, set, at) it is refused, as a malformed row. Every time read is returned in UTC,
   whatever the session's `TimeZone`.
 - **Strings:** a string the engine or the validated definition produces (ids, pipeline and stage
   names, states, events, outcomes, endings, hashes, idempotency keys) is a `text` column; one that
