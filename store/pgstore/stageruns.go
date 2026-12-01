@@ -17,7 +17,7 @@ var stageRunMutable = []string{
 	"state", "outcome", "ending", "fields", "token_hash", "adapter_run_id", "session_key", "turns_used",
 	"dispatch_seq", "dispatched_at", "observed_at", "start_error", "runtime_provider", "runtime_model",
 	"started_at", "ended_at", "deadline_at", "held_since", "wake_at", "progress_note", "progress_at",
-	"progress_seq", "wait_reason", "abort_run_id", "abort_attempts", "abort_next_at",
+	"progress_seq", "wait_reason", "abort_run_id", "abort_attempts", "abort_next_at", "reserved_until",
 }
 
 // stageRunValues is the values of stageRunMutable for sr.
@@ -33,6 +33,7 @@ func stageRunValues(sr *store.StageRun) []any {
 		timeArg(sr.StartedAt), timeArg(sr.EndedAt), timeArg(sr.DeadlineAt), timeArg(sr.HeldSince), timeArg(sr.WakeAt),
 		bytesArg(sr.ProgressNote), timeArg(sr.ProgressAt),
 		intArg(sr.ProgressSeq), bytesArg(sr.WaitReason), bytesArg(sr.AbortRunID), sr.AbortAttempts, timeArg(sr.AbortNextAt),
+		timeArg(sr.ReservedUntil),
 	}
 }
 
@@ -67,7 +68,7 @@ const stageRunColumns = `sr.id, sr.run_id, sr.stage, sr.attempt, sr.visit, sr.re
 	sr.dispatch_seq, sr.dispatched_at, sr.observed_at, sr.start_error, sr.runtime_provider, sr.runtime_model,
 	sr.created_at, sr.started_at, sr.ended_at, sr.deadline_at, sr.held_since, sr.wake_at,
 	sr.progress_note, sr.progress_at, sr.progress_seq, sr.wait_reason, sr.abort_run_id, sr.abort_attempts,
-	sr.abort_next_at, sr.version`
+	sr.abort_next_at, sr.reserved_until, sr.version`
 
 func scanStageRun(r row) (store.StageRun, error) {
 	var x store.StageRun
@@ -78,7 +79,7 @@ func scanStageRun(r row) (store.StageRun, error) {
 		&x.DispatchSeq, utc{&x.DispatchedAt}, utc{&x.ObservedAt}, bytesText{&x.StartError}, &provider, &model,
 		utc{&x.CreatedAt}, utc{&x.StartedAt}, utc{&x.EndedAt}, utc{&x.DeadlineAt}, utc{&x.HeldSince}, utc{&x.WakeAt},
 		bytesText{&x.ProgressNote}, utc{&x.ProgressAt}, optInt{&x.ProgressSeq}, bytesText{&x.WaitReason}, bytesText{&x.AbortRunID},
-		&x.AbortAttempts, utc{&x.AbortNextAt}, &x.Version)
+		&x.AbortAttempts, utc{&x.AbortNextAt}, utc{&x.ReservedUntil}, &x.Version)
 	// A stage run without a runtime has both columns NULL; one with a
 	// runtime has both set, even to empty text.
 	if provider != nil || model != nil {

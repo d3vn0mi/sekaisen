@@ -94,7 +94,12 @@ func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openWith(ctx, pool, o, migrations)
+}
 
+// openWith is Open with the migrations this sekaisen knows, so a test can
+// open a schema as an older one would.
+func openWith(ctx context.Context, pool *pgxpool.Pool, o Options, migrations []migration) (*Store, error) {
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return nil, fmt.Errorf("pgstore: open: begin: %w", err)

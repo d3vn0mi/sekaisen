@@ -336,6 +336,7 @@ func fullStageRun() store.StageRun {
 		sr.DeadlineAt = ms(1003)
 		sr.HeldSince = ms(1004)
 		sr.WakeAt = ms(1005)
+		sr.ReservedUntil = ms(1008)
 		sr.ProgressNote = "half"
 		sr.ProgressAt = ms(1006)
 		sr.ProgressSeq = 1
@@ -987,7 +988,7 @@ func testValuesUnchanged(t *testing.T, s store.Store) {
 	sr.Fields = fields
 	for i, p := range []*time.Time{
 		&sr.DispatchedAt, &sr.ObservedAt, &sr.CreatedAt, &sr.StartedAt, &sr.EndedAt,
-		&sr.DeadlineAt, &sr.HeldSince, &sr.WakeAt, &sr.ProgressAt, &sr.AbortNextAt,
+		&sr.DeadlineAt, &sr.HeldSince, &sr.WakeAt, &sr.ProgressAt, &sr.AbortNextAt, &sr.ReservedUntil,
 	} {
 		*p = at(i)
 	}

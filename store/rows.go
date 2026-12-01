@@ -144,6 +144,9 @@ type StageRun struct {
 	// WakeAt is when the tick next runs the row itself; zero for agent
 	// stages and once the row has ended.
 	WakeAt time.Time
+	// ReservedUntil is when the lease of the engine sending a reserved
+	// row's turn ends, by that engine's clock; zero when no engine holds it.
+	ReservedUntil time.Time
 
 	ProgressNote string
 	ProgressAt   time.Time

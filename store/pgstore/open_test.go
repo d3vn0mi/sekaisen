@@ -61,7 +61,7 @@ func TestOpenAppliesSchema(t *testing.T) {
 		}
 		meta[k] = v
 	}
-	if meta["schema_version"] != "1" || meta["harness"] != harnessA || meta["engine_version"] == "" {
+	if meta["schema_version"] != "2" || meta["harness"] != harnessA || meta["engine_version"] == "" {
 		t.Fatalf("meta = %v", meta)
 	}
 }
@@ -206,7 +206,7 @@ func TestOpenConcurrent(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `SELECT value FROM `+pgx.Identifier{schema, "meta"}.Sanitize()+` WHERE key = 'schema_version'`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != "1" {
+	if version != "2" {
 		t.Fatalf("schema_version = %s", version)
 	}
 }
@@ -215,7 +215,7 @@ func TestOpenRefusesNewerSchema(t *testing.T) {
 	pool := pgPool(t)
 	schema := newSchema(t)
 	open(t, schema, harnessA)
-	if _, err := pool.Exec(context.Background(), `UPDATE `+pgx.Identifier{schema, "meta"}.Sanitize()+` SET value = '2' WHERE key = 'schema_version'`); err != nil {
+	if _, err := pool.Exec(context.Background(), `UPDATE `+pgx.Identifier{schema, "meta"}.Sanitize()+` SET value = '3' WHERE key = 'schema_version'`); err != nil {
 		t.Fatal(err)
 	}
 	_, err := pgstore.Open(context.Background(), pool, pgstore.Options{Schema: schema, Harness: harnessA})
@@ -226,7 +226,7 @@ func TestOpenRefusesNewerSchema(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `SELECT value FROM `+pgx.Identifier{schema, "meta"}.Sanitize()+` WHERE key = 'schema_version'`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != "2" {
+	if version != "3" {
 		t.Fatalf("the refused Open changed schema_version to %s", version)
 	}
 }
@@ -431,7 +431,7 @@ func TestOpenProvisionedSchema(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT value FROM `+pgx.Identifier{schema, "meta"}.Sanitize()+` WHERE key = 'schema_version'`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != "1" {
+	if version != "2" {
 		t.Fatalf("schema_version = %s", version)
 	}
 	seedRun(t, s, "r1")
