@@ -20,6 +20,24 @@ import (
 // transaction, then record the turn. A dispatch recorded without its turn
 // is sent again under the same turn key, so a harness that did accept it
 // drops the duplicate.
+//
+// A recorded dispatch is a reservation, and the engine sending it holds a
+// lease on it: ReservedUntil, its own now plus leaseCalls call timeouts,
+// set when the dispatch is recorded and renewed just before the call. At
+// most one engine is in a harness call for a reservation at a time, and
+// only that one releases it: another engine leaves a live lease alone and
+// takes a lapsed or cleared one by setting it again under the dispatch
+// lock. A call that ends without a recorded turn clears the lease, so the
+// next pass of any one engine sends it again; recording the turn ends the
+// reservation. After a crash the reservation waits for its lease to lapse.
+
+// leaseCalls is how many call timeouts a lease lasts: the holder renews it
+// just before its two calls, openSession and startTurn, each bounded by one
+// call timeout, so the third covers recording the turn.
+const leaseCalls = 3
+
+// lease is how long this engine's lease on a reservation lasts.
+func (e *Engine) lease() time.Duration { return leaseCalls * e.callTimeout }
 
 // completionTools are the tools a dispatched turn needs to report back.
 var completionTools = []string{"stage_complete", "stage_progress"}
@@ -47,10 +65,10 @@ type prepared struct {
 	token string
 	// providers are the provider policy of the run's definition.
 	providers format.Providers
-	// own is set when this pass made the reservation: the row was no
-	// reservation before the pass recorded its dispatch. Only then does a
-	// pause found just before the call release it.
-	own bool
+	// version is the row's version as this engine last wrote its lease: a
+	// row at another version was written since, by whoever, and this
+	// engine no longer holds it.
+	version int64
 }
 
 // send starts the turn p, whose dispatch the admission transaction
@@ -59,8 +77,8 @@ type prepared struct {
 // and so does a deadline passed meanwhile, or a stage run that moved on. A
 // start that fails is recorded on the row, which keeps its dispatch
 // sequence, so the next tick sends the same message under the same key. A
-// call abandoned because ctx ended records nothing. The error is the
-// store's.
+// call abandoned because ctx ended records nothing, and the lease lapses.
+// The error is the store's.
 func (e *Engine) send(ctx context.Context, p *prepared, caps adapter.Capabilities) error {
 	var (
 		sr store.StageRun
@@ -68,9 +86,14 @@ func (e *Engine) send(ctx context.Context, p *prepared, caps adapter.Capabilitie
 	)
 	if err := e.commit(ctx, func(c *txc) error {
 		var err error
-		sr, ok, err = c.recheck(p, caps)
+		sr, ok, err = c.recheck(p, caps, e.lease())
 		return err
 	}); err != nil || !ok {
+		// A row written between the recheck's read and its renewal is
+		// another engine's now.
+		if lostRace(err) {
+			return nil
+		}
 		return err
 	}
 	if deadlinePassed(sr, instant(e.clock.Now())) {
@@ -94,15 +117,15 @@ func (e *Engine) send(ctx context.Context, p *prepared, caps adapter.Capabilitie
 	return e.abort(ctx, *req, caps)
 }
 
-// recheck is the stage run of p as it is now, with ok true when it still
-// waits for the turn p, under p's dispatch, and no pause holds it. A pause
-// that does is recorded, as recordWait records it, when this pass made the
-// reservation. Any other reservation is left as it is and not sent: the
-// engine that made it may be inside its harness call, and a pause would
-// free its lane and session slot before that turn is recorded.
-func (c *txc) recheck(p *prepared, caps adapter.Capabilities) (store.StageRun, bool, error) {
+// recheck is the stage run of p as it is now, with ok true when this
+// engine still holds it, it still waits for the turn p, under p's
+// dispatch, and no pause holds it; the lease is then renewed for the call.
+// A row written since this engine's lease, by anyone, is no longer held
+// and is left as it is. A pause is recorded, as recordWait records it,
+// which releases the reservation: no other engine is in a call for it.
+func (c *txc) recheck(p *prepared, caps adapter.Capabilities, lease time.Duration) (store.StageRun, bool, error) {
 	sr, ok, err := c.tx.StageRun(c.ctx, p.stageRunID)
-	if err != nil || !ok || sr.State != store.StateSubmitted || sr.Attempt != p.attempt ||
+	if err != nil || !ok || sr.Version != p.version || sr.State != store.StateSubmitted || sr.Attempt != p.attempt ||
 		sr.DispatchSeq != p.dispatchSeq || sr.AdapterRunID != "" {
 		return store.StageRun{}, false, err
 	}
@@ -111,11 +134,13 @@ func (c *txc) recheck(p *prepared, caps adapter.Capabilities) (store.StageRun, b
 		return store.StageRun{}, false, err
 	}
 	if reason, held := limits.PauseReason(sr, p.providers, lims, caps, c.now); held {
-		if !p.own {
-			return store.StageRun{}, false, nil
-		}
 		return store.StageRun{}, false, c.writeWait(sr, reason, true)
 	}
+	sr.ReservedUntil = c.now.Add(lease)
+	if err := c.update(&sr); err != nil {
+		return store.StageRun{}, false, err
+	}
+	p.version = sr.Version
 	return sr, true, nil
 }
 
@@ -141,12 +166,13 @@ func (e *Engine) startTurn(ctx context.Context, p *prepared) (string, error) {
 }
 
 // prepareTurn is step one: it records the dispatch of sr, a submitted
-// stage run the transaction claimed and read, returning the turn to start,
-// or nil when there is none. The token is derived from the attempt, so a
-// resent message is the same one and a later turn carries the first turn's
-// token. Store errors come back, and the row is tried again on the next
-// tick; only a brief that can never be rendered rejects the stage run.
-func (c *txc) prepareTurn(secret []byte, sr store.StageRun, caps adapter.Capabilities) (*prepared, error) {
+// stage run the transaction claimed and read, with this engine's lease on
+// it until until, returning the turn to start, or nil when there is none.
+// The token is derived from the attempt, so a resent message is the same
+// one and a later turn carries the first turn's token. Store errors come
+// back, and the row is tried again on the next tick; only a brief that can
+// never be rendered rejects the stage run.
+func (c *txc) prepareTurn(secret []byte, sr store.StageRun, caps adapter.Capabilities, until time.Time) (*prepared, error) {
 	run, ok, err := c.tx.Run(c.ctx, sr.RunID)
 	if err != nil || !ok || run.Status != store.RunWorking {
 		return nil, err
@@ -194,14 +220,12 @@ func (c *txc) prepareTurn(secret []byte, sr store.StageRun, caps adapter.Capabil
 		seq = sr.DispatchSeq
 	}
 	fromSeq := sr.DispatchSeq
-	if sr.TokenHash != hash || seq != sr.DispatchSeq {
-		if seq != sr.DispatchSeq {
-			sr.DispatchSeq, sr.AdapterRunID = seq, ""
-		}
-		sr.TokenHash = hash
-		if err := c.update(&sr); err != nil {
-			return nil, err
-		}
+	if seq != sr.DispatchSeq {
+		sr.DispatchSeq, sr.AdapterRunID = seq, ""
+	}
+	sr.TokenHash, sr.ReservedUntil = hash, until
+	if err := c.update(&sr); err != nil {
+		return nil, err
 	}
 	if rederived {
 		if err := c.appendTransition(stageTransition(sr, sr.State, sr.State, "token_rederived", engineActor),
@@ -216,7 +240,7 @@ func (c *txc) prepareTurn(secret []byte, sr store.StageRun, caps adapter.Capabil
 	return &prepared{
 		stageRunID: sr.ID, attempt: sr.Attempt, dispatchSeq: seq, agent: stage.Agent,
 		sessionKey: sessionKey(run.ID, inputs, stage), message: text, cap: turnCap,
-		key: token.TurnKey(sr.IdempotencyKey, seq), token: tok,
+		key: token.TurnKey(sr.IdempotencyKey, seq), token: tok, version: sr.Version,
 	}, nil
 }
 
@@ -251,16 +275,26 @@ func (rc *runc) firstTurn(sr store.StageRun, stage *format.AgentStage, tok strin
 
 // recordStartError records a turn that could not be started against the
 // stage run in the state it is now in; text is the error as harnessText
-// keeps it, so it compares with the stored one. It is logged once, and again only
-// when its error changes, so a harness down for hours does not grow the
+// keeps it, so it compares with the stored one. The call has ended, so the
+// lease is cleared when this engine still holds it, and the next pass of
+// any one engine sends the turn again. The error is logged once, and again only
+// when it changes, so a harness down for hours does not grow the
 // log every tick.
 func (c *txc) recordStartError(p *prepared, text string) error {
 	sr, ok, err := c.tx.StageRun(c.ctx, p.stageRunID)
-	if err != nil || !ok || sr.StartError == text {
+	if err != nil || !ok {
 		return err
 	}
+	release := sr.Version == p.version && !sr.ReservedUntil.IsZero()
+	if sr.StartError == text && !release {
+		return nil
+	}
+	logged := sr.StartError != text
 	sr.StartError = text
-	if err := c.update(&sr); err != nil {
+	if release {
+		sr.ReservedUntil = time.Time{}
+	}
+	if err := c.update(&sr); err != nil || !logged {
 		return err
 	}
 	return c.appendTransition(stageTransition(sr, sr.State, sr.State, "turn_start_failed", engineActor),
@@ -334,6 +368,8 @@ func (c *txc) recordTurn(p *prepared, adapterRunID string) (*abortRequest, error
 // takeTurn records on sr the turn adapterRunID as started now.
 func (c *txc) takeTurn(sr *store.StageRun, p *prepared, adapterRunID string) {
 	sr.AdapterRunID, sr.SessionKey = adapterRunID, p.sessionKey
+	// The reservation ends with its turn recorded.
+	sr.ReservedUntil = time.Time{}
 	sr.TurnsUsed++
 	if sr.StartedAt.IsZero() {
 		sr.StartedAt = c.now

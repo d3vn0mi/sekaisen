@@ -51,6 +51,10 @@ const (
 
 const restartPipeline = "testdata/restart/pipeline.yaml"
 
+// childCallTimeout is the child's call timeout: long, so a call held at a
+// kill point is never abandoned.
+const childCallTimeout = time.Hour
+
 // restartSecret is the token secret of the child and of the engine that
 // takes over from it: one fixed secret, so a turn sent again after the
 // restart keeps its turn key.
@@ -205,7 +209,7 @@ func TestRestartChild(_ *testing.T) {
 	}
 	e, err := engine.New(engine.Options{
 		Store: s, Harness: h, Definitions: oneDefinition{def},
-		TickInterval: 20 * time.Millisecond, CallTimeout: time.Hour, TokenSecret: restartSecret,
+		TickInterval: 20 * time.Millisecond, CallTimeout: childCallTimeout, TokenSecret: restartSecret,
 		OnError: func(msg string, err error) { fmt.Fprintln(os.Stderr, "restart child reported:", msg, err) },
 	})
 	if err != nil {

@@ -287,26 +287,25 @@ func TestFailedStartHoldsThenReleases(t *testing.T) {
 	}
 }
 
-// A reservation this engine's pass did not make (another engine's, or one
-// a stopped engine left) still counts while a pause holds it, and is
-// admitted as it is, but it is not sent and the pause is not recorded on
-// it: the engine that made it may be inside its harness call. It stays
-// reserved, holding its lane, and goes out under the same turn key once
-// the pause ends.
+// A reservation another engine's live lease holds still counts while a
+// pause holds it, but it is no candidate: it is not sent and the pause is
+// not recorded on it, since that engine may be inside its harness call. It
+// stays reserved, holding its lane, and goes out under the same turn key
+// once the pause has ended and the lease has lapsed.
 func TestPausedReservationOfAnotherEngineKept(t *testing.T) {
 	s := &reservedSpy{}
 	r := newRig(t, agentSrc(""), nil, scheduled(s))
 	lanes(r, 1)
 	a := r.start(t, "draft", nil)
 	id := r.live(t, a).ID
-	edit(t, r.st, id, func(sr *store.StageRun) { sr.DispatchSeq = 1 })
+	edit(t, r.st, id, func(sr *store.StageRun) { sr.DispatchSeq, sr.ReservedUntil = 1, t0.Add(30*time.Minute) })
 	want := readStageRun(t, r.st, id)
 	putLimit(t, r.st, store.Limit{Scope: "provider", Key: "included", PausedUntil: t0.Add(time.Hour), Reason: "limit", SetAt: t0})
 	r.advance(t, time.Millisecond)
 	b := r.start(t, "draft", nil)
 	for tick := range 2 {
 		r.tick(t)
-		if got := s.last(); !reflect.DeepEqual(slotIDs(got.Reserved), []string{id}) || !slices.Contains(candidateIDs(got), id) {
+		if got := s.last(); !reflect.DeepEqual(slotIDs(got.Reserved), []string{id}) || slices.Contains(candidateIDs(got), id) {
 			t.Errorf("tick %d: input: reserved %q, candidates %q", tick, slotIDs(got.Reserved), candidateIDs(got))
 		}
 		if got := readStageRun(t, r.st, id); !reservation(got) || got.DispatchSeq != 1 || !got.HeldSince.IsZero() || !got.DeadlineAt.Equal(want.DeadlineAt) {

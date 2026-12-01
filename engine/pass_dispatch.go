@@ -15,15 +15,18 @@ import (
 // The agent pass of a tick: the submitted agent stage runs that may start
 // a turn, in admission order. A pause holds a stage run before the
 // scheduler sees it: it records why it waits, and its deadline stops
-// running down. A reservation is the exception: it reaches the scheduler
-// as it is, a refusal of it is not recorded, and a pause is recorded on it,
-// just before its call, only by the engine whose pass made it; any other
-// engine leaves it reserved and does not send it. One whose deadline passed while nothing held it times out
+// running down. A reservation is the exception. One whose lease is live
+// is another engine's, which may be inside its harness call: it counts,
+// and is otherwise left alone, no candidate. One whose lease lapsed or was
+// cleared reaches the scheduler as it is, a refusal of it is not recorded,
+// and the engine that takes it records a pause on it just before its call.
+// One whose deadline passed while nothing held it times out
 // and takes no lane. The scheduler decides the rest, and the dispatch of
 // every admitted one is recorded in the same transaction, under the
-// store's dispatch lock, so another engine's pass sees those reservations
-// before it decides. The turns are then started one at a time, outside
-// any transaction; a refused stage run records why it waits.
+// store's dispatch lock, with this engine's lease, so another engine's
+// pass sees those reservations before it decides. The turns are then
+// started one at a time, outside any transaction; a refused stage run
+// records why it waits.
 
 // candidatePages is how many pages of tickBatch submitted stage runs one
 // pass may look at, so a deep queue of refused ones at the head cannot
@@ -80,7 +83,7 @@ func (e *Engine) dispatchAgents(ctx context.Context, caps adapter.Capabilities) 
 			if p, err = readDispatch(c.ctx, c.tx, e.pins, e.scheduler, caps, c.now, skip); err != nil {
 				return err
 			}
-			turns, at, err = c.reserve(&p, e.secret, caps)
+			turns, at, err = c.reserve(&p, e.secret, caps, c.now.Add(e.lease()))
 			return err
 		})
 		if err == nil {
@@ -141,13 +144,14 @@ func (e *Engine) dispatchAgents(ctx context.Context, caps adapter.Capabilities) 
 }
 
 // reserve records the dispatch of every admitted stage run of p, in the
-// pass's transaction, and returns the turns to start. On an error it also
-// returns the stage run it met the error on.
-func (c *txc) reserve(p *dispatchWork, secret []byte, caps adapter.Capabilities) ([]*prepared, string, error) {
+// pass's transaction, with this engine's lease until until, and returns
+// the turns to start. On an error it also returns the stage run it met the
+// error on.
+func (c *txc) reserve(p *dispatchWork, secret []byte, caps adapter.Capabilities, until time.Time) ([]*prepared, string, error) {
 	var turns []*prepared
 	for _, a := range p.admitted {
 		id := a.slot.StageRun.ID
-		t, err := c.reserveOne(p, a, secret, caps)
+		t, err := c.reserveOne(p, a, secret, caps, until)
 		if err != nil {
 			return nil, id, err
 		}
@@ -159,14 +163,20 @@ func (c *txc) reserve(p *dispatchWork, secret []byte, caps adapter.Capabilities)
 }
 
 // reserveOne claims an admitted stage run, takes it off its wait and
-// records its dispatch. Nil is a stage run with no turn to start: claimed
-// by another transaction, no longer the submitted attempt the pass read,
-// past its deadline once a hold is released (left in p's expired), or
-// rejected for a brief that can never be rendered.
-func (c *txc) reserveOne(p *dispatchWork, a agentSlot, secret []byte, caps adapter.Capabilities) (*prepared, error) {
+// records its dispatch, with this engine's lease. Nil is a stage run with
+// no turn to start: claimed by another transaction, held by another
+// engine's live lease, no longer the submitted attempt the pass read, past
+// its deadline once a hold is released (left in p's expired), or rejected
+// for a brief that can never be rendered.
+func (c *txc) reserveOne(p *dispatchWork, a agentSlot, secret []byte, caps adapter.Capabilities, until time.Time) (*prepared, error) {
 	claimed, ok, err := c.tx.ClaimStageRun(c.ctx, a.slot.StageRun.ID)
 	if err != nil || !ok {
 		return nil, err
+	}
+	// The lease as the row lock reads it: its holder renews it without the
+	// dispatch lock, so the listings may have read it lapsed.
+	if leased(claimed, c.now) {
+		return nil, nil
 	}
 	sr, ok, err := c.recordAdmit(a.slot.StageRun)
 	if err != nil || !ok {
@@ -176,15 +186,18 @@ func (c *txc) reserveOne(p *dispatchWork, a agentSlot, secret []byte, caps adapt
 		p.expired = append(p.expired, sr)
 		return nil, nil
 	}
-	t, err := c.prepareTurn(secret, sr, caps)
+	t, err := c.prepareTurn(secret, sr, caps, until)
 	if err != nil || t == nil {
 		return nil, err
 	}
 	t.providers = a.providers
-	// A row that was a reservation already is another engine's, or one a
-	// stopped engine left, even when this pass records its dispatch again.
-	t.own = !reservation(claimed)
 	return t, nil
+}
+
+// leased reports whether sr is a reservation another engine's lease holds
+// at now.
+func leased(sr store.StageRun, now time.Time) bool {
+	return reservation(sr) && sr.ReservedUntil.After(now)
 }
 
 // reservation reports whether sr is reserved: submitted, with a dispatch
@@ -228,10 +241,10 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 	in := AdmitInput{Now: now, Capabilities: caps}
 	lanes := map[string]bool{}
 	// Every reservation counts, however far down the candidate pages it is,
-	// and also when a pause now holds it: another engine may be inside its
-	// harness call, and only the engine whose pass made it records the
-	// pause, just before the call.
-	isReserved := map[string]bool{}
+	// and also when a pause now holds it: only the engine holding it records
+	// the pause, just before its call. One another engine's live lease holds
+	// is no candidate: that engine may be inside its harness call.
+	isReserved, held := map[string]bool{}, map[string]bool{}
 	for _, sr := range reserved {
 		s, ok, err := d.describe(sr)
 		if err != nil {
@@ -242,6 +255,7 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 		}
 		in.Reserved = append(in.Reserved, s.slot)
 		isReserved[sr.ID] = true
+		held[sr.ID] = leased(sr, now)
 		lanes[sr.ID] = true
 	}
 	for i, rows := range [][]store.StageRun{working, holding} {
@@ -276,7 +290,7 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 			return p, err
 		}
 		for _, sr := range rows {
-			if skip[sr.ID] {
+			if skip[sr.ID] || held[sr.ID] {
 				continue
 			}
 			s, ok, err := d.describe(sr)
@@ -287,7 +301,7 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 				continue
 			}
 			// A reservation is admitted as it is, and the recheck of the
-			// engine that made it applies the pause.
+			// engine that takes it applies the pause.
 			if reason, held := limits.PauseReason(sr, s.providers, lims, caps, now); held && !isReserved[sr.ID] {
 				p.waits = append(p.waits, waiting{sr: sr, reason: reason, paused: true})
 				continue
@@ -324,9 +338,8 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 		case v.Admit:
 			p.admitted = append(p.admitted, s)
 		case isReserved[v.StageRunID]:
-			// A refused reservation is neither sent nor released: a wait
-			// would free its lane while another engine may be inside its
-			// harness call. It stays reserved.
+			// A refused reservation is neither sent nor released: it stays
+			// reserved, and a later pass decides again.
 		default:
 			// A scheduler's refusal is an ordinary wait, never a pause,
 			// whatever its reason says.
@@ -444,7 +457,10 @@ func (c *txc) writeWait(sr store.StageRun, reason string, paused bool) error {
 		release(&sr, c.now)
 	}
 	sr.WaitReason = reason
-	if sr.HeldSince.Equal(was.HeldSince) && sr.DeadlineAt.Equal(was.DeadlineAt) && sr.WaitReason == was.WaitReason {
+	// A row that waits is no reservation, and no engine holds it.
+	sr.ReservedUntil = time.Time{}
+	if sr.HeldSince.Equal(was.HeldSince) && sr.DeadlineAt.Equal(was.DeadlineAt) && sr.WaitReason == was.WaitReason &&
+		sr.ReservedUntil.Equal(was.ReservedUntil) {
 		return nil
 	}
 	return c.update(&sr)

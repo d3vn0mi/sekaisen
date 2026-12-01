@@ -229,6 +229,13 @@ func TestDispatchCtxEnds(t *testing.T) {
 		t.Errorf("live: %+v", live)
 	}
 	r.h.BeforeStart(nil)
+	// The abandoned call may still be in the harness: the lease it took
+	// holds the reservation until it lapses.
+	r.tick(t)
+	if calls := r.h.Calls(); len(calls) != 1 {
+		t.Errorf("sent again inside the lease: %+v", calls)
+	}
+	r.advance(t, leaseCalls*DefaultCallTimeout)
 	r.tick(t)
 	if calls := r.h.Calls(); len(calls) != 2 || calls[1].IdempotencyKey != id+":draft:1" || r.live(t, id).State != store.StateWorking {
 		t.Errorf("calls: %+v", calls)

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,11 +85,24 @@ func loadRestart(t *testing.T) *format.Loaded {
 	return def
 }
 
-func restartEngine(t *testing.T, st store.Store, h adapter.Harness, def *format.Loaded, errs *reports) *engine.Engine {
+// aheadClock is real time moved on by an offset, so the engine that takes
+// over can be past the lease the child took without the test waiting for
+// it.
+type aheadClock struct{ by atomic.Int64 }
+
+func (c *aheadClock) Now() time.Time { return time.Now().Add(time.Duration(c.by.Load())) }
+
+func (c *aheadClock) set(d time.Duration) { c.by.Store(int64(d)) }
+
+// childLease is how long the child's lease on a reservation lasts: three of
+// its call timeouts.
+const childLease = 3 * childCallTimeout
+
+func restartEngine(t *testing.T, st store.Store, h adapter.Harness, def *format.Loaded, errs *reports, clock engine.Clock) *engine.Engine {
 	t.Helper()
 	e, err := engine.New(engine.Options{
 		Store: st, Harness: h, Definitions: oneDefinition{def},
-		TokenSecret: restartSecret, OnError: errs.add,
+		TokenSecret: restartSecret, OnError: errs.add, Clock: clock,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +195,7 @@ func baselineLog(t *testing.T, def *format.Loaded) []step {
 	st := open(t, newSchema(t), harnessA)
 	h := fakeharness.New()
 	errs := &reports{}
-	e := restartEngine(t, st, h, def, errs)
+	e := restartEngine(t, st, h, def, errs, nil)
 	id, err := e.StartRun(ctx, "restart", restartInputs, engine.StartOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -491,7 +505,8 @@ func restartAt(t *testing.T, def *format.Loaded, point int, baseline []step) {
 		}
 	}
 	errs := &reports{}
-	e := restartEngine(t, st2, h, def, errs)
+	clock := &aheadClock{}
+	e := restartEngine(t, st2, h, def, errs, clock)
 	// What Run does first, before any tick.
 	if err := e.Reconcile(ctx); err != nil {
 		t.Fatalf("reconcile: %v", err)
@@ -509,6 +524,10 @@ func restartAt(t *testing.T, def *format.Loaded, point int, baseline []step) {
 		if got := readHistory(t, st2, runID); !slices.Equal(steps(got), steps(before)) || got.srs[0].State != store.StateWorking {
 			t.Fatalf("reconciliation changed a running turn: %v", steps(got))
 		}
+	}
+	if !recorded {
+		// The child's reservation is sent again once its lease lapses.
+		clock.set(childLease + time.Minute)
 	}
 	if err := finish(ctx, e, st2, h, runID); err != nil {
 		dumpHistory(t, readHistory(t, st2, runID))

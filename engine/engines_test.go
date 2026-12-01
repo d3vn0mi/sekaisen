@@ -18,13 +18,17 @@ import (
 // Two engines on one store, as several engine processes share one
 // database: each must leave the other's work standing.
 
-// Engine B ticks while engine A's StartTurn is in flight, so both dispatch
-// the same stage run under the same turn key and the harness hands both
-// the same turn. B records it first; A's record finds it already recorded
-// and leaves it: the turn is not aborted and no retry or turn is spent.
+// Engine B ticks while engine A's StartTurn is in flight, with a clock
+// ahead of A's by more than a lease, so A's lease has lapsed by B's clock:
+// both dispatch the same stage run under the same turn key and the harness
+// hands both the same turn. B records it first; A's record finds it
+// already recorded and leaves it: the turn is not aborted and no retry or
+// turn is spent.
 func TestDispatchTwoEngines(t *testing.T) {
+	// ahead is B's clock, a lease and a minute ahead of A's.
+	ahead := func(o *Options) { o.Clock = NewManualClock(t0.Add(leaseCalls*DefaultCallTimeout + time.Minute)) }
 	r := newRig(t, agentSrc(""), nil)
-	b := r.engine(t, r.h)
+	b := r.engine(t, r.h, ahead)
 	var once atomic.Bool
 	r.h.BeforeStart(func(context.Context, adapter.StartTurn) error {
 		if once.CompareAndSwap(false, true) {
@@ -60,7 +64,7 @@ func TestDispatchTwoEngines(t *testing.T) {
 	// The agent completed the turn B recorded before A's record: the turn
 	// is not counted twice.
 	r = newRig(t, agentSrc(""), nil)
-	b = r.engine(t, r.h)
+	b = r.engine(t, r.h, ahead)
 	once.Store(false)
 	r.h.BeforeStart(func(_ context.Context, p adapter.StartTurn) error {
 		if once.CompareAndSwap(false, true) {
@@ -82,7 +86,7 @@ func TestDispatchTwoEngines(t *testing.T) {
 	// The turn B recorded ended and was continued: the row is submitted
 	// again for its next turn, and A's record does not take the ended turn.
 	r = newRig(t, agentSrc(""), nil)
-	b = r.engine(t, r.h)
+	b = r.engine(t, r.h, ahead)
 	once.Store(false)
 	r.h.BeforeStart(func(_ context.Context, p adapter.StartTurn) error {
 		if once.CompareAndSwap(false, true) {
