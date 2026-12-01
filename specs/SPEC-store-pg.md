@@ -20,7 +20,8 @@ finishes its runs without starting any turn twice.
 package pgstore // github.com/d3vn0mi/sekaisen/store/pgstore
 
 // Open checks the server, creates or migrates the schema, and returns the store. The pool stays
-// the host's: Close does not close it. Open refuses a database whose encoding is not UTF8, a
+// the host's: Close does not close it. Open refuses a database whose encoding is not UTF8, a schema or table owned by a role
+// the current user is not a member of, a
 // server older than PostgreSQL 15, a schema written by a newer sekaisen, and a schema bound to
 // another harness.
 func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error)
@@ -52,7 +53,7 @@ func (s *Store) Close() error // later InTx calls return an error; idempotent
 - **Tables:** `meta` (schema version, engine version, harness name), `definitions` (`source bytea`), `briefs` (one
   row per brief: definition, name, `bytes bytea`), `runs`, `stage_runs`, `transitions`, `gates`,
   `limits`. Columns follow the row types of `SPEC-store.md`, one column per field.
-- **Values:** inputs, fields, details, runtime and a gate's outcomes are `json` columns,
+- **Values:** inputs, fields, details, and a gate's outcomes are `json` columns,
   which PostgreSQL keeps byte for byte; never `jsonb`. The UTF8 check at `Open` is what makes
   `json` safe for non-ASCII text. Briefs and sources are `bytea`, since a brief need not be UTF-8.
 - **Times** are `timestamptz`. A zero `time.Time` is NULL. Every time read is returned in UTC,
@@ -61,7 +62,8 @@ func (s *Store) Close() error // later InTx calls return an error; idempotent
   names, states, events, outcomes, endings, hashes, idempotency keys) is a `text` column; one that
   orders a listing is `COLLATE "C"`. Every other string, text a harness, an agent, a host function
   or a caller supplies (adapter run ids, session keys, start, poll and abort errors, wait reasons,
-  progress notes, actors, gate waiting-on, resolved-by and prompt, limit keys and reasons), is a
+  progress notes, actors, gate waiting-on, resolved-by and prompt, the runtime's provider and model,
+  limit keys and reasons), is a
   `bytea` column: PostgreSQL `text` refuses NUL bytes and the lone surrogates the JavaScript-
   compatible decoder keeps in a Go string (WTF-8), and a refused write would fail the same
   dispatch or completion on every tick. `bytea` orders by bytes, as the Order table requires. A
