@@ -85,7 +85,10 @@ see a free session and both start a turn in it. Two rules close that:
   it records a wait (a pause found just before the call). Recording a reservation clears the wait
   reason; a refused or paused row has one, so it is an ordinary candidate, not a reservation.
   Another engine never pauses or refuses a reservation: a reserved candidate skips the pause step
-  and is admitted as it is, and the pause is applied only by the engine about to send it. The engine reads them with a new unbounded listing, `Tx.ListReserved(ctx)`
+  and is admitted as it is, a scheduler's refusal of it is not recorded, and a pause found just
+  before the call is recorded only by the engine that made the reservation in that pass. Any other
+  engine skips sending it and leaves it reserved until the pause lifts (after a crash that
+  coincides with a pause, the reservation keeps its slot for the rest of the pause). The engine reads them with a new unbounded listing, `Tx.ListReserved(ctx)`
   (ordered `CreatedAt`, `InsertSeq`), and passes them as `Reserved`, so a reservation far down the
   candidate pages still counts. A stage run paused after a refused turn keeps its turn's
   `AdapterRunID` and a `paused:` reason, and is never a reservation. A start that failed keeps its reservation until it is
