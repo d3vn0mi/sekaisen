@@ -132,11 +132,23 @@ func TestEnginesTakeALapsedLeaseOnce(t *testing.T) {
 		for _, e := range []*engine.Engine{a, b} {
 			go func() { done <- e.Tick(ctx) }()
 		}
-		<-gate.entered
+		select {
+		case <-gate.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no engine sent x")
+		}
 		// The engine that did not take it ends its tick while the other is
-		// still inside the call.
-		if err := <-done; err != nil {
-			t.Fatal(err)
+		// still inside the call. One that sends x as well blocks behind the
+		// gate: the test fails then rather than wait for its call timeout.
+		select {
+		case err := <-done:
+			if err != nil {
+				close(gate.release)
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			close(gate.release)
+			t.Fatal("both engines are inside a call for x")
 		}
 		close(gate.release)
 		if err := <-done; err != nil {

@@ -394,6 +394,11 @@ func (p *program) check(t *testing.T) map[string]store.StageRun {
 	}
 	t.Logf("%s: %d turns, %d resent under the same key, turns started per engine %v, completions per engine %v",
 		p.name, len(keys), resent, started, p.completions)
+	// No start fails here, so a key sent twice is two engines sending one
+	// reservation.
+	if resent > 0 {
+		t.Errorf("%s: %d turns resent under the same key", p.name, resent)
+	}
 	if got := p.h.Aborted(); len(got) > 0 {
 		t.Errorf("%s harness aborted %v", p.name, got)
 	}
