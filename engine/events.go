@@ -93,11 +93,16 @@ func (l *listeners) snapshot() []listener {
 }
 
 // Subscribe calls fn with every event from now on, after the transaction
-// that made it commits, in commit order and on the goroutine that
-// committed. fn must not block for long: the call that committed waits for
-// it. A listener that panics is recovered and reported through OnError; the
-// other listeners still get the event. cancel stops the calls; it may be
-// called more than once.
+// that made it commits, on the goroutine that committed. The events of one
+// goroutine's commits come in their commit order; commits made on several
+// goroutines at once (a tick runs several stage runs at once, and calls
+// may arrive together) are delivered as they come, so fn may be called
+// from several goroutines at once and must be safe for that. fn must not
+// block for long: the call that committed waits for it. fn must not call
+// Tick: the pass would wait on fn and fn on the pass. A listener that
+// panics is recovered and reported through OnError; the other listeners
+// still get the event. cancel stops the calls; it may be called more than
+// once.
 func (e *Engine) Subscribe(fn func(Event)) (cancel func()) {
 	return e.listeners.add(fn)
 }
