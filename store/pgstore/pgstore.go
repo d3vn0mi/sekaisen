@@ -50,6 +50,14 @@ type Options struct {
 }
 
 // Store is the PostgreSQL store of one schema. The pool stays the host's.
+//
+// No row is shared across schemas, but two things are database-wide and need
+// no privilege. Any role connected to the database can listen to the
+// schema's NOTIFY channel, so it sees each transition's id and run id, and
+// can send a forged payload on it: a payload is only a wake-up hint, and a
+// listener re-reads the store before it acts. Any role can also hold the
+// advisory lock Open takes for the schema name, and so delay another
+// program's Open; a host bounds Open with its ctx.
 type Store struct {
 	pool    *pgxpool.Pool
 	schema  string // quoted identifier
@@ -64,6 +72,8 @@ type Store struct {
 // database whose encoding is not UTF8, a schema or table owned by a role the
 // current user is not a member of, a server older than PostgreSQL 15, a
 // schema written by a newer sekaisen, and a schema bound to another harness.
+// Open waits for a lock on the schema name, which any role on the database
+// can hold, so a host bounds it with ctx.
 func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
 	if pool == nil {
 		return nil, errors.New("pgstore: Open needs a pool")
@@ -144,7 +154,9 @@ func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
 	return &Store{pool: pool, schema: quoted, channel: o.Schema + channelSuffix}, nil
 }
 
-// Channel is the NOTIFY channel of the schema: "<schema>_transitions".
+// Channel is the NOTIFY channel of the schema: "<schema>_transitions". Its
+// payloads are wake-up hints any role on the database can read or forge, so a
+// listener re-reads the store before it acts on one.
 func (s *Store) Channel() string { return s.channel }
 
 // Close marks the store closed: a later InTx returns an error. The pool
