@@ -98,10 +98,7 @@ func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pgstore: open: begin: %w", err)
 	}
-	defer func() {
-		// After a commit, or on a lost connection, there is nothing left to undo.
-		_ = tx.Rollback(context.WithoutCancel(ctx))
-	}()
+	defer rollback(ctx, tx)
 
 	if err := checkServer(ctx, tx); err != nil {
 		return nil, err

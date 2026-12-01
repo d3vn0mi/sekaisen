@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -88,9 +89,7 @@ func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx *Tx) e
 	// runtime.Goexit takes the same path.
 	defer func() {
 		if !finished || err != nil {
-			// A failed rollback closes the connection, and PostgreSQL ends
-			// the transaction with it, so there is nothing left to undo.
-			_ = ptx.Rollback(context.WithoutCancel(ctx))
+			rollback(ctx, ptx)
 		}
 		tx.done.Store(true)
 	}()
@@ -106,6 +105,27 @@ func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx *Tx) e
 		return tx.bodyErr(fmt.Errorf("pgstore: commit: %w", err))
 	}
 	return nil
+}
+
+// rollbackTimeout bounds a rollback, which runs after the caller's ctx may
+// have ended.
+const rollbackTimeout = 10 * time.Second
+
+// rollbackContext is the ctx a rollback runs on: it outlives ctx, so a body
+// whose ctx was cancelled still rolls back, and it ends after
+// rollbackTimeout, so a lost connection cannot hold the caller until the
+// kernel gives up on it.
+func rollbackContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+}
+
+// rollback ends tx. A failed or timed-out rollback closes the connection,
+// and PostgreSQL ends the transaction with it, so there is nothing left to
+// undo; after a commit there is nothing to roll back.
+func rollback(ctx context.Context, tx pgx.Tx) {
+	rctx, cancel := rollbackContext(ctx)
+	defer cancel()
+	_ = tx.Rollback(rctx)
 }
 
 // bodyErr is the error InTx returns for a transaction that did not commit:
