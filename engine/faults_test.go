@@ -47,6 +47,11 @@ type faultStore struct {
 	// stored row of their id: a listing taken before another transaction
 	// committed.
 	staleListed map[string]store.StageRun
+	// inFlightErr fails every listing of the stage runs with a turn in
+	// flight, and dispatchableErr every listing of the dispatchable ones,
+	// while set; listFailures counts the listings they failed.
+	inFlightErr, dispatchableErr error
+	listFailures                 int
 	// writes are the stage-run and gate writes of each committed
 	// transaction that made any, in order, as "stage_run <id>" and
 	// "gate <id>".
@@ -94,7 +99,29 @@ func (t *faultTx) PutGate(ctx context.Context, g store.Gate) error {
 	return t.Tx.PutGate(ctx, g)
 }
 
+// listErr is the error a listing fails with, counted, or nil.
+func (f *faultStore) listErr(err *error) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if *err != nil {
+		f.listFailures++
+	}
+	return *err
+}
+
+func (t *faultTx) ListDispatchable(ctx context.Context, limit, offset int) ([]store.StageRun, error) {
+	if err := t.f.listErr(&t.f.dispatchableErr); err != nil {
+		return nil, err
+	}
+	return t.Tx.ListDispatchable(ctx, limit, offset)
+}
+
 func (t *faultTx) ListStageRuns(ctx context.Context, f store.StageRunFilter) ([]store.StageRun, error) {
+	if f.InFlight {
+		if err := t.f.listErr(&t.f.inFlightErr); err != nil {
+			return nil, err
+		}
+	}
 	rows, err := t.Tx.ListStageRuns(ctx, f)
 	for i, sr := range rows {
 		if old, ok := serveStale(t.f, t.f.staleListed, sr.ID); ok {
