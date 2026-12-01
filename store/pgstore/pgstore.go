@@ -136,8 +136,8 @@ func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
 // Channel is the NOTIFY channel of the schema: "<schema>_transitions".
 func (s *Store) Channel() string { return s.channel }
 
-// Close marks the store closed. The pool stays the host's, so it is not
-// closed. Closing twice is fine.
+// Close marks the store closed: a later InTx returns an error. The pool
+// stays the host's, so it is not closed. Closing twice is fine.
 func (s *Store) Close() error {
 	s.closed.Store(true)
 	return nil

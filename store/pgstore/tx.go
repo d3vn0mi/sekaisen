@@ -26,6 +26,21 @@ type Tx struct {
 	conflict atomic.Bool
 }
 
+var (
+	_ store.Store = (*Store)(nil)
+	_ store.Tx    = (*Tx)(nil)
+)
+
+// InTx runs fn once in one transaction: it commits when fn returns nil and
+// rolls back when fn returns an error or panics (the panic is re-raised). It
+// returns store.ErrNested without running fn when ctx already carries a
+// transaction of the store, an error once the store is closed, and ctx's
+// error when ctx is done. A deadlock or a serialization failure comes back
+// as store.ErrConflict, after the rollback.
+func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error) error {
+	return s.inTx(ctx, func(ctx context.Context, tx *Tx) error { return fn(ctx, tx) })
+}
+
 // txKey marks a ctx that carries a pgstore transaction.
 type txKey struct{}
 

@@ -96,7 +96,7 @@ CREATE TABLE {{schema}}.transitions (
     id           bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     run_id       text        COLLATE "C" NOT NULL,
     stage_run_id text        COLLATE "C",
-    from_state   text        NOT NULL,
+    from_state   text,
     to_state     text        NOT NULL,
     event        text        NOT NULL,
     outcome      text,
