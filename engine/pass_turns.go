@@ -87,6 +87,7 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 		return nil
 	case adapter.StateEnded:
 		tok := e.tokenOf(sr.IdempotencyKey)
+		o = bounded(o, tok)
 		return e.commit(ctx, func(c *txc) error { return c.recordTurnEnd(sr, o, *caps, tok) })
 	}
 	// Running, or a state the harness should not report: read again later.

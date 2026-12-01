@@ -77,7 +77,8 @@ func (e *Engine) dispatch(ctx context.Context, stageRunID string, caps adapter.C
 }
 
 // startTurn is step two: the session opened and the turn started, each
-// call bounded by the call timeout.
+// call bounded by the call timeout. The run id the harness names is clipped
+// like an error text before anything keeps it.
 func (e *Engine) startTurn(ctx context.Context, p *prepared) (string, error) {
 	if _, err := call(ctx, e.callTimeout, "openSession", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, e.harness.OpenSession(ctx, p.agent, p.sessionKey)
@@ -93,7 +94,7 @@ func (e *Engine) startTurn(ctx context.Context, p *prepared) (string, error) {
 	if err == nil && runID == "" {
 		err = errNoRunID
 	}
-	return runID, err
+	return clip(runID), err
 }
 
 // prepareTurn is step one: it claims the stage run and records the

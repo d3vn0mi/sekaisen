@@ -174,6 +174,38 @@ func clip(text string) string {
 	return text[:end] + "…"
 }
 
+// maxClassifiedBytes is how much of a harness error text, in bytes, the
+// engine reads to classify how a turn ended. The refusal line of a usage
+// limit sits near the start of a real error.
+const maxClassifiedBytes = 64 * 1024
+
+// cutBytes is text cut to at most n bytes, never inside a character.
+func cutBytes(text string, n int) string {
+	if len(text) <= n {
+		return text
+	}
+	for n > 0 && text[n]&0xC0 == 0x80 { // a continuation byte
+		n--
+	}
+	return text[:n]
+}
+
+// bounded is what a harness said a turn ended with, as the engine reads
+// it: the provider and model clipped, and the error text, with the token
+// tok replaced first so a token echoed across the cut cannot leave a part
+// behind, cut to what classifying it reads. The harness's own value is not
+// changed.
+func bounded(o adapter.RunOutcome, tok string) adapter.RunOutcome {
+	if tok != "" {
+		o.Error = strings.ReplaceAll(o.Error, tok, tokenMark)
+	}
+	o.Error = cutBytes(o.Error, maxClassifiedBytes)
+	if o.Runtime != nil {
+		o.Runtime = &adapter.Runtime{Provider: clip(o.Runtime.Provider), Model: clip(o.Runtime.Model)}
+	}
+	return o
+}
+
 // tokenMark stands in a harness error text for the attempt's token.
 const tokenMark = "[token]"
 
@@ -243,6 +275,7 @@ func (e *Engine) capabilities(ctx context.Context) (adapter.Capabilities, error)
 // waiting on it.
 func (e *Engine) readCapabilities(ctx context.Context, r *capsRead) {
 	caps, err := call(ctx, e.callTimeout, "capabilities", e.harness.Capabilities)
+	caps.SubscriptionProvider = clip(caps.SubscriptionProvider)
 	e.capsMu.Lock()
 	if err == nil {
 		e.caps, e.capsKnown = caps, true
