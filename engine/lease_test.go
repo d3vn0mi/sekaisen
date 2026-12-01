@@ -480,3 +480,34 @@ func TestPauseKeepsATakenReservation(t *testing.T) {
 		})
 	}
 }
+
+// A start error answered after the engine's lease lapsed, once another
+// engine has taken the reservation over, writes nothing: no error text, no
+// log entry, no lease change, so the new holder's version still holds,
+// whether the late call was answered or abandoned.
+func TestLateStartErrorWritesNothing(t *testing.T) {
+	for _, abandoned := range []bool{false, true} {
+		t.Run(map[bool]string{false: "answered", true: "abandoned"}[abandoned], func(t *testing.T) {
+			r := newRig(t, agentSrc(""), nil)
+			x := r.start(t, "draft", nil)
+			id := r.live(t, x).ID
+			edit(t, r.st, id, func(sr *store.StageRun) { sr.DispatchSeq, sr.ReservedUntil = 1, t0.Add(time.Minute) })
+			former := readStageRun(t, r.st, id)
+			// Another engine takes it over once the lease has lapsed.
+			edit(t, r.st, id, func(sr *store.StageRun) { sr.ReservedUntil = t0.Add(time.Hour) })
+			want := readStageRun(t, r.st, id)
+			p := &prepared{stageRunID: id, attempt: former.Attempt, dispatchSeq: 1, version: former.Version}
+			if err := r.e.commit(context.Background(), func(tc *txc) error {
+				return tc.recordStartError(p, "a late answer", abandoned)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got := readStageRun(t, r.st, id); !reflect.DeepEqual(got, want) {
+				t.Errorf("the former holder wrote x:\n got %+v\nwant %+v", got, want)
+			}
+			if got := startFailures(t, r, x); len(got) != 0 {
+				t.Errorf("start failures logged %q", got)
+			}
+		})
+	}
+}

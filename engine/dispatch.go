@@ -297,21 +297,23 @@ func (rc *runc) firstTurn(sr store.StageRun, stage *format.AgentStage, tok strin
 	return brief.WithRetryNote(text, prev.Ending), "", nil
 }
 
-// recordStartError records a turn that could not be started against the
-// stage run in the state it is now in; text is the error as harnessText
-// keeps it, so it compares with the stored one. When the harness answered
-// the call, it has ended, so the lease is cleared when this engine still
-// holds it, and the next pass of any one engine sends the turn again. An
+// recordStartError records a turn that could not be started, when this
+// engine still holds the stage run: a row written since its lease, as by
+// another engine that took it over once the lease lapsed, is left as it
+// is, so a late answer does not move the row under its new holder. text
+// is the error as harnessText keeps it, so it compares with the stored
+// one. When the harness answered the call, it has ended, so the lease is
+// cleared, and the next pass of any one engine sends the turn again. An
 // abandoned call (no answer within the call timeout) may still be in the
-// harness: the lease is kept until it lapses. The error is logged once, and again only
-// when it changes, so a harness down for hours does not grow the
-// log every tick.
+// harness: the lease is kept until it lapses. The error is logged once,
+// and again only when it changes, so a harness down for hours does not
+// grow the log every tick.
 func (c *txc) recordStartError(p *prepared, text string, abandoned bool) error {
 	sr, ok, err := c.tx.StageRun(c.ctx, p.stageRunID)
-	if err != nil || !ok {
+	if err != nil || !ok || sr.Version != p.version {
 		return err
 	}
-	release := !abandoned && sr.Version == p.version && !sr.ReservedUntil.IsZero()
+	release := !abandoned && !sr.ReservedUntil.IsZero()
 	if sr.StartError == text && !release {
 		return nil
 	}
@@ -334,7 +336,12 @@ func (c *txc) recordStartError(p *prepared, text string, abandoned bool) error {
 // that already holds this very turn under this dispatch, as when another
 // engine sent the same turn key meanwhile and recorded the answer first,
 // is left as it is, whatever happened to the turn since. One engine never
-// meets that: recording the dispatch clears the turn it held.
+// meets that: recording the dispatch clears the turn it held. The turn is
+// recorded whatever the row's version: an engine whose lease lapsed may
+// record it while another engine, which took the reservation over, is in
+// its own call for it. Ending the reservation there is safe only because
+// both calls carry the same turn key, which the harness deduplicates into
+// one turn.
 func (c *txc) recordTurn(p *prepared, adapterRunID string) (*abortRequest, error) {
 	sr, ok, err := c.tx.StageRun(c.ctx, p.stageRunID)
 	if err != nil || !ok {

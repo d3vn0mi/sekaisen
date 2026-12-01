@@ -143,16 +143,24 @@ func TestHarnessEdgeAnswers(t *testing.T) {
 		}
 	})
 
-	t.Run("a failed start names the real state", func(t *testing.T) {
+	// The row moved on while the turn was being started: the engine no
+	// longer holds it, so the failure is neither written nor logged.
+	t.Run("a failed start on a row that moved on writes nothing", func(t *testing.T) {
 		r := newRig(t, agentSrc(""), nil)
 		id := r.start(t, "draft", nil)
+		srID := r.live(t, id).ID
+		var moved store.StageRun
 		r.h.BeforeStart(func(context.Context, adapter.StartTurn) error {
-			setState(t, r.st, r.live(t, id).ID, store.StateCanceled)
+			setState(t, r.st, srID, store.StateCanceled)
+			moved = readStageRun(t, r.st, srID)
 			return errors.New("harness down")
 		})
 		r.tick(t)
-		if got := startFailures(t, r, id); !reflect.DeepEqual(got, []string{`canceled>canceled {"dispatchSeq":1,"error":"harness down"}`}) {
+		if got := startFailures(t, r, id); len(got) != 0 {
 			t.Errorf("failures %q", got)
+		}
+		if got := readStageRun(t, r.st, srID); !reflect.DeepEqual(got, moved) {
+			t.Errorf("the row was written:\n got %+v\nwant %+v", got, moved)
 		}
 	})
 }
