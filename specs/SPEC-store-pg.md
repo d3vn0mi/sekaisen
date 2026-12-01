@@ -167,13 +167,13 @@ one; both image tags are pinned and raised by PR.
    |---|---|
    | After the dispatch's first transaction commits, before the harness sees the turn | The same turn key is sent again and starts the turn once |
    | After the harness accepts the turn, before the engine records it | The resend gets the accepted turn back; the harness starts nothing new |
-   | After the turn is recorded, while it runs | Reconciliation reads it as running (`engine:reconcile`), then the completion ends it |
+   | After the turn is recorded, while it runs | Reconciliation reads it as running and keeps it; the completion ends it |
    | Same, but the new harness does not know the turn | Reconciliation ends the attempt `lost` (`engine:reconcile`); the retry is a new attempt under a new key |
    | Inside a transaction, after `AppendTransition`, before commit (a wrapping store blocks there) | Nothing of that transaction is in the store, and no NOTIFY was delivered for it |
 
    Each case asserts: the run completes; no turn key was started twice; one stage run per
    attempt; the transition log is the one a run without the kill writes, apart from the
-   `engine:reconcile` rows the table names.
+   `engine:reconcile` rows of the lost case.
 
 ## Success Criteria
 
