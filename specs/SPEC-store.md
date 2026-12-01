@@ -58,8 +58,8 @@ type Tx interface {
 	// LockDispatch takes the store's dispatch lock, held to the end of the transaction, so one
 	// dispatch pass at a time reads capacity and reserves turns (see SPEC-scheduler.md).
 	LockDispatch(ctx context.Context) error
-	// ListReserved lists submitted stage runs with a recorded dispatch, no turn and a wait reason
-	// that is not a pause; unbounded, ordered CreatedAt, InsertSeq.
+	// ListReserved lists submitted stage runs with a recorded dispatch, no turn and no wait
+	// reason; unbounded, ordered CreatedAt, InsertSeq.
 	ListReserved(ctx context.Context) ([]StageRun, error)
 
 	PutGate(ctx context.Context, g Gate) error

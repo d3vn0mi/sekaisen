@@ -80,15 +80,20 @@ Admission reads capacity and then dispatches; two engines that read at the same 
 see a free session and both start a turn in it. Two rules close that:
 
 - **A reserved stage run counts.** A submitted stage run whose dispatch is recorded but whose turn
-  is not (`DispatchSeq > 0`, no `AdapterRunID`, a wait reason that is not a pause) may have a turn
-  starting: it takes a lane and its session slot until its turn is recorded, its attempt ends or a
-  pause holds it. The engine reads them with a new unbounded listing, `Tx.ListReserved(ctx)`
+  is not (`DispatchSeq > 0`, no `AdapterRunID`, no wait reason) may have a turn starting: it takes
+  a lane and its session slot until its turn is recorded, its attempt ends, or the engine sending
+  it records a wait (a pause found just before the call). Recording a reservation clears the wait
+  reason; a refused or paused row has one, so it is an ordinary candidate, not a reservation.
+  Another engine never pauses or refuses a reservation: a reserved candidate skips the pause step
+  and is admitted as it is, and the pause is applied only by the engine about to send it. The engine reads them with a new unbounded listing, `Tx.ListReserved(ctx)`
   (ordered `CreatedAt`, `InsertSeq`), and passes them as `Reserved`, so a reservation far down the
   candidate pages still counts. A stage run paused after a refused turn keeps its turn's
-  `AdapterRunID` and is never a reservation. A start that failed keeps its reservation until it is
+  `AdapterRunID` and a `paused:` reason, and is never a reservation. A start that failed keeps its reservation until it is
   sent again, because the harness may have started the turn anyway: the safe side of an ambiguous
   answer (a difference from the reference, whose `holdsLane` ignores submitted rows).
-- **Admission is serialised.** The dispatch pass reads capacity, asks `Admit`, and records the
+- **Admission is serialised.** The dispatch pass reads reservations, then working stage runs, then
+  lane holders (so a stage run that moves on between two reads is seen at least once; each is
+  counted once), reads capacity, asks `Admit`, and records the
   dispatch of every admitted stage run (the first step of dispatch: the claim and the dispatch
   sequence) in **one transaction** that first takes the schema's dispatch lock,
   `Tx.LockDispatch(ctx)`. A second engine's pass waits for that transaction and then sees the
