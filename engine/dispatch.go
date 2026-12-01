@@ -104,7 +104,13 @@ func (e *Engine) send(ctx context.Context, p *prepared, caps adapter.Capabilitie
 		return ctx.Err()
 	}
 	if err != nil {
-		return e.commit(ctx, func(c *txc) error { return c.recordStartError(p, harnessText(errorText(err), p.token)) })
+		// A call abandoned at the call timeout was not answered and may
+		// still be in the harness: its lease stays until it lapses.
+		var timedOut *timeoutError
+		abandoned := errors.As(err, &timedOut)
+		return e.commit(ctx, func(c *txc) error {
+			return c.recordStartError(p, harnessText(errorText(err), p.token), abandoned)
+		})
 	}
 	var req *abortRequest
 	if err := e.commit(ctx, func(c *txc) error {
@@ -275,17 +281,19 @@ func (rc *runc) firstTurn(sr store.StageRun, stage *format.AgentStage, tok strin
 
 // recordStartError records a turn that could not be started against the
 // stage run in the state it is now in; text is the error as harnessText
-// keeps it, so it compares with the stored one. The call has ended, so the
-// lease is cleared when this engine still holds it, and the next pass of
-// any one engine sends the turn again. The error is logged once, and again only
+// keeps it, so it compares with the stored one. When the harness answered
+// the call, it has ended, so the lease is cleared when this engine still
+// holds it, and the next pass of any one engine sends the turn again. An
+// abandoned call (no answer within the call timeout) may still be in the
+// harness: the lease is kept until it lapses. The error is logged once, and again only
 // when it changes, so a harness down for hours does not grow the
 // log every tick.
-func (c *txc) recordStartError(p *prepared, text string) error {
+func (c *txc) recordStartError(p *prepared, text string, abandoned bool) error {
 	sr, ok, err := c.tx.StageRun(c.ctx, p.stageRunID)
 	if err != nil || !ok {
 		return err
 	}
-	release := sr.Version == p.version && !sr.ReservedUntil.IsZero()
+	release := !abandoned && sr.Version == p.version && !sr.ReservedUntil.IsZero()
 	if sr.StartError == text && !release {
 		return nil
 	}

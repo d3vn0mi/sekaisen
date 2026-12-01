@@ -192,9 +192,15 @@ func TestHarnessCallIgnoresContext(t *testing.T) {
 		t.Errorf("row moved: %+v", got)
 	}
 
-	// The next start goes out under the same key, and the harness drops the
-	// duplicate: one turn.
+	// The abandoned call may still be in the harness, so the start waits
+	// for its lease. It then goes out under the same key, and the harness
+	// drops the duplicate: one turn.
 	s.start = nil
+	r.tick(t)
+	if n := len(r.h.Calls()); n != 1 { // the abandoned call itself
+		t.Errorf("%d calls inside the lease, want the abandoned one only", n)
+	}
+	r.advance(t, leaseCalls*50*time.Millisecond)
 	r.tick(t)
 	calls := r.h.Calls()
 	if len(calls) != 2 || calls[0].IdempotencyKey != id+":draft:1" || calls[1].IdempotencyKey != calls[0].IdempotencyKey {

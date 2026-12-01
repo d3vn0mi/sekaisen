@@ -320,3 +320,54 @@ func TestMakerDoesNotReleaseATakenReservation(t *testing.T) {
 	}
 	noReports(t, r)
 }
+
+// A start abandoned at the call timeout keeps its lease: the harness may
+// still be starting the turn, so another engine neither resends it nor
+// clears it before the lease lapses, and sends it, under the same key,
+// once it has.
+func TestAbandonedStartKeepsItsLease(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	hung := &scripted{}
+	hung.start = func(context.Context, adapter.StartTurn) (string, error) {
+		<-release // ignores its ctx
+		return "", errStoreDown
+	}
+	r := newRig(t, agentSrc(""), nil)
+	hung.Harness = r.h
+	const callTimeout = 50 * time.Millisecond
+	a := r.engine(t, r.h, func(o *Options) { o.Harness, o.CallTimeout = hung, callTimeout })
+	b := r.engine(t, r.h, func(o *Options) { o.CallTimeout = callTimeout })
+	x := r.start(t, "draft", nil)
+	xID := r.live(t, x).ID
+
+	if err := a.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	held := readStageRun(t, r.st, xID)
+	if !reservation(held) || !strings.Contains(held.StartError, "timed out") || !held.ReservedUntil.Equal(t0.Add(leaseCalls*callTimeout)) {
+		t.Fatalf("after the abandoned start: %+v", held)
+	}
+	for range 2 {
+		if err := b.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := keys(r); len(got) != 0 {
+		t.Errorf("resent inside the lease: %q", got)
+	}
+	if got := readStageRun(t, r.st, xID); !reflect.DeepEqual(got, held) {
+		t.Errorf("B wrote x:\n got %+v\nwant %+v", got, held)
+	}
+
+	r.advance(t, leaseCalls*callTimeout)
+	if err := b.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(r); !reflect.DeepEqual(got, []string{x + ":draft:1"}) {
+		t.Errorf("calls after the lease lapsed %q", got)
+	}
+	if sr := r.live(t, x); sr.State != store.StateWorking || sr.DispatchSeq != 1 || !sr.ReservedUntil.IsZero() {
+		t.Errorf("x: %+v", sr)
+	}
+}
