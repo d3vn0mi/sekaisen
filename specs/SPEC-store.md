@@ -86,7 +86,10 @@ var ErrNested, ErrDuplicate, ErrImmutable, ErrConflict, ErrTxDone error
 `DefHash`, `CreatedAt`). `ErrConflict` is not returned by a `Tx` method: the engine returns it from
 a body that lost a compare-and-set it cannot continue past, and a store returns it when it detects
 a race itself. `ErrImmutable` is checked before the version, so it is returned whatever the version.
-`ErrTxDone` is any `Tx` call after its `InTx` returned. The contract has no foreign keys: an insert
+`ErrTxDone` is any `Tx` call after its `InTx` returned. An error from a `Tx` method ends the
+transaction: the body returns it, and a store may refuse every later call of that transaction.
+Run ids, stage-run ids and limit keys longer than 1,024 bytes are refused at insert, naming the
+length. The contract has no foreign keys: an insert
 that names a missing run or stage run is the caller's error, and a store may refuse it or not.
 
 ## Row types

@@ -51,7 +51,7 @@ func (s *Store) Close() error // later InTx calls return an error; idempotent
 - **Every statement names its tables with the schema** (a quoted identifier), never through
   `search_path`, so a pooled connection is never changed for the host's other users.
 - **Tables:** `meta` (schema version, engine version, harness name), `definitions` (`source bytea`), `briefs` (one
-  row per brief: definition, name, `bytes bytea`), `runs`, `stage_runs`, `transitions`, `gates`,
+  row per brief: definition, `name bytea`, `bytes bytea`), `runs`, `stage_runs`, `transitions`, `gates`,
   `limits`. Columns follow the row types of `SPEC-store.md`, one column per field.
 - **Values:** inputs, fields, details, and a gate's outcomes are `json` columns,
   which PostgreSQL keeps byte for byte; never `jsonb`. The UTF8 check at `Open` is what makes
@@ -105,8 +105,13 @@ once, from one process or several, end with the schema applied once.
   `excluded`, not `GREATEST` alone). `Limits` returns pauses with `paused_until > now`.
 - **NOTIFY:** `AppendTransition` runs `pg_notify(<channel>, '<id>:<run id>')` in the same
   transaction, so the notification is delivered on commit and never after a rollback. The id makes
-  each payload unique, so PostgreSQL does not merge two of one transaction. A run id longer than
-  7,000 bytes is left out (`'<id>:'`), keeping the payload under PostgreSQL's 8,000-byte limit.
+  each payload unique, so PostgreSQL does not merge two of one transaction. With run ids bounded at
+  1,024 bytes (`SPEC-store.md`) a payload always fits PostgreSQL's 8,000-byte limit. The channel
+  is database-wide: any role connected to the database can listen to it and send a forged payload,
+  so a payload is only a wake-up hint, and a listener re-reads the store before acting.
+- **Pool modes:** JSON goes to pgx as text, and the contract suite runs on pools in every
+  `DefaultQueryExecMode`, so a host behind a transaction-mode pooler works; a mode the store cannot
+  serve exactly is refused by `Open`, naming it.
 - **Error mapping:**
 
   | PostgreSQL | Returned |
@@ -137,9 +142,11 @@ its own schema, and a schema belongs to one harness instance.
   resend by a second engine derives another token, logs `token_rederived` and sends under a new
   turn key, so a second turn starts. Hosts running more than one engine per schema configure the
   secret; the PR's notes say so.
-- **Across schemas** nothing is shared: each program's runs, migrations and schema version are its
+- **Across schemas** no row is shared: each program's runs, migrations and schema version are its
   own, so one program upgrades sekaisen without the others, and a database role can be granted one
-  schema only.
+  schema only. Two things are database-wide: the NOTIFY channel (see above) and the advisory-lock
+  key `Open` takes, which any role can hold and so delay another program's `Open`; a host bounds
+  `Open` with its ctx.
 - **Why the binding:** an engine reconciling through a harness that never saw a turn reads it as
   unknown and ends it `lost`, and would dispatch another program's stages through the wrong
   runtime. Two programs on one schema with different harnesses would do exactly that, so `Open`
@@ -164,7 +171,7 @@ one; both image tags are pinned and raised by PR.
    a claim held by an open transaction reads as not found and is found after it ends; two
    compare-and-sets on one row, exactly one wins; a deadlock between two transactions ends one of
    them with `ErrConflict`; one NOTIFY per transition on a separate listening connection after
-   commit, none after rollback, payloads `<id>:<run id>`; the long-run-id payload; JSON returned
+   commit, none after rollback, payloads `<id>:<run id>`; JSON returned
    byte for byte with whitespace, duplicate keys, key order and non-ASCII text; non-UTF-8 brief
    bytes; times in UTC from a session whose `TimeZone` is `Asia/Tokyo`; `PutLimit` keeping the
    later end with its reason; concurrent `Open` of a new schema; a newer schema refused; a database
