@@ -451,3 +451,50 @@ func TestAdmissionTakesTheLock(t *testing.T) {
 		t.Errorf("calls %q, locks %d, listings under the lock %d", keys(r), f.locks, f.reserved)
 	}
 }
+
+// A wait is decided under the dispatch lock but written after it is
+// released. A row reserved since by another engine keeps its reservation:
+// the wait, decided on the older row, is not written, whichever reason it
+// has, and also when the reservation reuses the row's dispatch sequence.
+func TestWaitLeavesANewerReservation(t *testing.T) {
+	for _, c := range []struct {
+		name, reason string
+		paused       bool
+		// before is the row as the waiting pass read it, reserved the
+		// row as the other engine's admission left it.
+		before, reserved func(sr *store.StageRun)
+	}{
+		{
+			name: "refused", reason: scheduler.LaneFull,
+			before:   func(*store.StageRun) {},
+			reserved: func(sr *store.StageRun) { sr.DispatchSeq = 1 },
+		},
+		{
+			name: "paused", reason: "paused:provider:included", paused: true,
+			before:   func(*store.StageRun) {},
+			reserved: func(sr *store.StageRun) { sr.DispatchSeq = 1 },
+		},
+		{
+			name: "the same sequence", reason: scheduler.WIPReason("drafter"),
+			before: func(sr *store.StageRun) {
+				sr.DispatchSeq, sr.WaitReason, sr.HeldSince = 1, "paused:provider:included", t0
+			},
+			reserved: func(sr *store.StageRun) { sr.WaitReason, sr.HeldSince = "", time.Time{} },
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, agentSrc(""), nil)
+			id := r.live(t, r.start(t, "draft", nil)).ID
+			edit(t, r.st, id, c.before)
+			seen := readStageRun(t, r.st, id)
+			edit(t, r.st, id, c.reserved)
+			want := readStageRun(t, r.st, id)
+			if err := r.e.commit(context.Background(), func(tc *txc) error { return tc.recordWait(seen, c.reason, c.paused) }); err != nil {
+				t.Fatal(err)
+			}
+			if got := readStageRun(t, r.st, id); !reflect.DeepEqual(got, want) {
+				t.Errorf("the reservation was written over: %+v", got)
+			}
+		})
+	}
+}

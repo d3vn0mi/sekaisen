@@ -315,7 +315,8 @@ func TestWaitBookkeeping(t *testing.T) {
 	}
 	wait := func(reason string, paused bool) store.StageRun {
 		t.Helper()
-		body(func(c *txc) error { return c.recordWait(seen, reason, paused) })
+		now := readStageRun(t, r.st, seen.ID)
+		body(func(c *txc) error { return c.recordWait(now, reason, paused) })
 		return readStageRun(t, r.st, seen.ID)
 	}
 	r.advance(t, time.Second)

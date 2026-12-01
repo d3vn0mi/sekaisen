@@ -396,10 +396,13 @@ func slotOf(ctx context.Context, tx store.Tx, pins *pins, run store.Run, sr stor
 // recordWait records why a submitted stage run waits. A pause holds it:
 // HeldSince is set, so its deadline does not run down. Any other reason
 // releases a hold, moving the deadline on by the time held. Nothing is
-// written when nothing changed.
+// written when nothing changed, or when the row changed since seen was
+// read: the wait was decided after the dispatch lock was released, and
+// another engine may have reserved the row since, which a wait would undo.
+// The next pass decides again.
 func (c *txc) recordWait(seen store.StageRun, reason string, paused bool) error {
 	sr, ok, err := c.submittedNow(seen)
-	if err != nil || !ok {
+	if err != nil || !ok || sr.Version != seen.Version {
 		return err
 	}
 	return c.writeWait(sr, reason, paused)
