@@ -442,6 +442,8 @@ func txCalls() map[string]func(ctx context.Context, tx store.Tx) error {
 		"ListDispatchable": func(ctx context.Context, tx store.Tx) error { return two(tx.ListDispatchable(ctx, 10, 0)) },
 		"ListWorking":      func(ctx context.Context, tx store.Tx) error { return two(tx.ListWorking(ctx)) },
 		"ListLaneHolders":  func(ctx context.Context, tx store.Tx) error { return two(tx.ListLaneHolders(ctx)) },
+		"ListReserved":     func(ctx context.Context, tx store.Tx) error { return two(tx.ListReserved(ctx)) },
+		"LockDispatch":     func(ctx context.Context, tx store.Tx) error { return tx.LockDispatch(ctx) },
 		"InFlightTurnIDs":  func(ctx context.Context, tx store.Tx) error { return two(tx.InFlightTurnIDs(ctx)) },
 		"UpdateStageRun": func(ctx context.Context, tx store.Tx) error {
 			sr := newStageRun("s1", func(x *store.StageRun) {

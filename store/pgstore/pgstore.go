@@ -63,6 +63,7 @@ type Options struct {
 type Store struct {
 	pool    *pgxpool.Pool
 	schema  string // quoted identifier
+	name    string // the schema name, for the advisory lock key
 	channel string
 	closed  atomic.Bool
 }
@@ -150,7 +151,7 @@ func Open(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("pgstore: open: commit: %w", err)
 	}
-	return &Store{pool: pool, schema: quoted, channel: o.Schema + channelSuffix}, nil
+	return &Store{pool: pool, schema: quoted, name: o.Schema, channel: o.Schema + channelSuffix}, nil
 }
 
 // Channel is the NOTIFY channel of the schema: "<schema>_transitions". Its

@@ -58,6 +58,8 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 		{"Dispatchable", testDispatchable},
 		{"Working", testWorking},
 		{"LaneHolders", testLaneHolders},
+		{"Reserved", testReserved},
+		{"LockDispatch", testLockDispatch},
 		{"InFlightTurnIDs", testInFlightTurnIDs},
 		{"AbortRequests", testAbortRequests},
 		{"LimitGuards", testLimitGuards},
@@ -709,6 +711,43 @@ func testLaneHolders(t *testing.T, s store.Store) {
 		add("live-abort", func(sr *store.StageRun) { sr.State = store.StateWorking; sr.AbortRunID = "h_3" })
 		add("ended", func(sr *store.StageRun) { sr.State = store.StateFailed; turn(sr) })
 		equal(t, "lane holders", ids(val(tx.ListLaneHolders(ctx)).must(t)), []string{"abort", "done"})
+	})
+}
+
+// testReserved checks each exclusion of ListReserved and its order.
+func testReserved(t *testing.T, s store.Store) {
+	inTx(t, s, func(ctx context.Context, tx store.Tx) {
+		seed(ctx, t, tx)
+		add := func(id string, mod func(*store.StageRun)) {
+			insert(ctx, t, tx, newStageRun(id, func(sr *store.StageRun) { sr.Stage = id; mod(sr) }))
+		}
+		dispatched := func(sr *store.StageRun) { sr.DispatchSeq = 1; sr.DispatchedAt = ms(5) }
+		add("late", func(sr *store.StageRun) { dispatched(sr); sr.CreatedAt = ms(30) })
+		add("early", func(sr *store.StageRun) { dispatched(sr); sr.CreatedAt = ms(10) })
+		add("tie-b", func(sr *store.StageRun) { dispatched(sr); sr.CreatedAt = ms(20) })
+		add("tie-a", func(sr *store.StageRun) { dispatched(sr); sr.CreatedAt = ms(20); sr.WaitReason = "wip:a" })
+		add("resent", func(sr *store.StageRun) {
+			dispatched(sr)
+			sr.CreatedAt = ms(40)
+			sr.DispatchSeq = 3
+			sr.StartError = "boom"
+		})
+		add("paused-word", func(sr *store.StageRun) { dispatched(sr); sr.WaitReason = "paused" })
+		add("working", func(sr *store.StageRun) { dispatched(sr); sr.State = store.StateWorking })
+		add("fresh", func(*store.StageRun) {})
+		add("turn", func(sr *store.StageRun) { dispatched(sr); sr.AdapterRunID = "h_1" })
+		add("paused", func(sr *store.StageRun) { dispatched(sr); sr.AdapterRunID = "h_2"; sr.WaitReason = "paused:provider:x" })
+		add("paused-unturned", func(sr *store.StageRun) { dispatched(sr); sr.WaitReason = "paused:provider:x" })
+		add("done", func(sr *store.StageRun) { dispatched(sr); sr.State = store.StateCompleted })
+		equal(t, "reserved", ids(val(tx.ListReserved(ctx)).must(t)),
+			[]string{"early", "tie-b", "tie-a", "late", "resent", "paused-word"})
+	})
+}
+
+func testLockDispatch(t *testing.T, s store.Store) {
+	inTx(t, s, func(ctx context.Context, tx store.Tx) {
+		noErr(t, tx.LockDispatch(ctx))
+		noErr(t, tx.LockDispatch(ctx))
 	})
 }
 

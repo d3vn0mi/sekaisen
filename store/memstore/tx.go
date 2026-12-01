@@ -420,6 +420,19 @@ func (tx *Tx) ListLaneHolders(_ context.Context) ([]store.StageRun, error) {
 	})
 }
 
+// ListReserved lists every submitted stage run whose dispatch is recorded
+// and whose turn is not, and that no pause holds, oldest first.
+func (tx *Tx) ListReserved(_ context.Context) ([]store.StageRun, error) {
+	return tx.oldestWhere(func(sr *store.StageRun) bool {
+		return sr.State == store.StateSubmitted && sr.DispatchSeq > 0 && sr.AdapterRunID == "" &&
+			!strings.HasPrefix(sr.WaitReason, "paused:")
+	})
+}
+
+// LockDispatch does nothing: every transaction of the in-memory store is
+// already serialised.
+func (tx *Tx) LockDispatch(_ context.Context) error { return tx.live() }
+
 // InFlightTurnIDs lists the ids of every working stage run with a harness
 // turn in flight and no wake time, oldest first.
 func (tx *Tx) InFlightTurnIDs(_ context.Context) ([]string, error) {

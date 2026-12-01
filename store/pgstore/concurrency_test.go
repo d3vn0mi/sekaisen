@@ -3,6 +3,7 @@ package pgstore_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"sync"
 	"testing"
@@ -374,5 +375,89 @@ func TestDeadlockIsConflict(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A second transaction's LockDispatch waits until the first ends, and a
+// transaction that holds it takes it again without waiting for itself.
+func TestLockDispatchWaits(t *testing.T) {
+	s := open(t, newSchema(t), harnessA)
+	ctx := testCtx(t)
+
+	held, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	defer free()
+	done := make(chan error, 1)
+	go func() {
+		done <- s.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+			if err := tx.LockDispatch(ctx); err != nil {
+				return err
+			}
+			if err := tx.LockDispatch(ctx); err != nil {
+				return err
+			}
+			// What the holder writes is visible to the waiter only once
+			// the holder has committed.
+			if err := tx.PutLimit(ctx, store.Limit{Scope: "provider", Key: "held", PausedUntil: time.UnixMilli(1 << 40).UTC(), SetAt: time.UnixMilli(1).UTC()}); err != nil {
+				return err
+			}
+			close(held)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			return nil
+		})
+	}()
+	select {
+	case <-held:
+	case err := <-done:
+		t.Fatalf("holder ended early: %v", err)
+	}
+
+	// While the first holds the lock, a second with a short deadline gives
+	// up with the deadline, not with the lock.
+	short, cancelShort := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancelShort()
+	err := s.InTx(short, func(ctx context.Context, tx store.Tx) error { return tx.LockDispatch(ctx) })
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("LockDispatch while held = %v, want the deadline", err)
+	}
+
+	// A second that can wait returns only after the first has ended.
+	long, cancelLong := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelLong()
+	got := make(chan error, 1)
+	waiting := make(chan struct{})
+	go func() {
+		got <- s.InTx(long, func(ctx context.Context, tx store.Tx) error {
+			close(waiting)
+			if err := tx.LockDispatch(ctx); err != nil {
+				return err
+			}
+			limits, err := tx.Limits(ctx, time.UnixMilli(2).UTC())
+			if err != nil {
+				return err
+			}
+			if len(limits) != 1 || limits[0].Key != "held" {
+				return fmt.Errorf("LockDispatch returned before the holder committed: limits %v", limits)
+			}
+			return nil
+		})
+	}()
+	<-waiting
+	select {
+	case err := <-got:
+		t.Fatalf("second transaction ended while the lock was held: %v", err)
+	default:
+	}
+	free()
+	if err := <-done; err != nil {
+		t.Fatalf("holder: %v", err)
+	}
+	if err := <-got; err != nil {
+		t.Fatalf("second transaction: %v", err)
 	}
 }

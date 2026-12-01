@@ -103,6 +103,27 @@ func (tx *pgTx) ListLaneHolders(ctx context.Context) ([]store.StageRun, error) {
 		 ORDER BY sr.created_at, sr.insert_seq`, scanStageRun)
 }
 
+// ListReserved lists every submitted stage run whose dispatch is recorded
+// and whose turn is not, and that no pause holds, oldest first. A wait
+// reason is stored as bytes, and an empty one as NULL, which is not a pause.
+func (tx *pgTx) ListReserved(ctx context.Context) ([]store.StageRun, error) {
+	return queryAll(ctx, tx, "list reserved", `
+		SELECT `+stageRunColumns+` FROM {{schema}}.stage_runs sr
+		 WHERE sr.state = 'submitted' AND sr.dispatch_seq > 0 AND sr.adapter_run_id IS NULL
+		   AND (sr.wait_reason IS NULL OR substring(sr.wait_reason from 1 for 7) <> 'paused:'::bytea)
+		 ORDER BY sr.created_at, sr.insert_seq`, scanStageRun)
+}
+
+// LockDispatch takes the schema's dispatch lock to the end of the
+// transaction. Its key is the schema name followed by ":dispatch", apart
+// from the key Open takes for the name alone, so a pass never waits on Open
+// and the other way round. Like that one it is database-wide.
+func (tx *pgTx) LockDispatch(ctx context.Context) error {
+	_, err := tx.exec(ctx, "lock dispatch",
+		`SELECT pg_advisory_xact_lock(hashtextextended('sekaisen:' || $1::text || ':dispatch', 0))`, tx.s.name)
+	return err
+}
+
 // InFlightTurnIDs lists the ids of every working stage run with a harness
 // turn in flight and no wake time, oldest first.
 func (tx *pgTx) InFlightTurnIDs(ctx context.Context) ([]string, error) {

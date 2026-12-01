@@ -99,6 +99,17 @@ type Tx interface {
 	// (DispatchedAt and AdapterRunID set), or with an abort pending
 	// (AbortRunID set). Oldest first and unbounded.
 	ListLaneHolders(ctx context.Context) ([]StageRun, error)
+	// ListReserved lists every submitted stage run whose dispatch is
+	// recorded and whose turn is not: DispatchSeq above zero, no
+	// AdapterRunID and a wait reason that does not start with "paused:". A
+	// turn may be starting for it. Oldest first (CreatedAt, InsertSeq) and
+	// unbounded.
+	ListReserved(ctx context.Context) ([]StageRun, error)
+	// LockDispatch takes the store's dispatch lock, held to the end of the
+	// transaction, so one dispatch pass at a time reads capacity and
+	// reserves turns. Calling it again in the same transaction is allowed.
+	// A store whose transactions are serialised already may do nothing.
+	LockDispatch(ctx context.Context) error
 	// InFlightTurnIDs lists the ids of every working stage run with a
 	// harness turn in flight (DispatchedAt and AdapterRunID set) and no wake
 	// time, oldest first. Unbounded, so a restart sees all of them.
