@@ -92,11 +92,13 @@ func TestHarnessEdgeAnswers(t *testing.T) {
 	t.Run("completed by a fast agent", func(t *testing.T) {
 		r := newRig(t, agentSrc(""), nil)
 		id := r.start(t, "draft", nil)
-		r.h.BeforeStart(func(context.Context, adapter.StartTurn) error {
-			sr := r.live(t, id)
-			edit(t, r.st, sr.ID, func(sr *store.StageRun) {
-				sr.State, sr.Outcome, sr.EndedAt = store.StateCompleted, "drafted", instant(r.clock.Now())
-			})
+		r.h.BeforeStart(func(_ context.Context, p adapter.StartTurn) error {
+			// The agent reads its token from the message and completes
+			// before the harness has even answered the start.
+			res, err := r.e.Complete(context.Background(), CompleteParams{Token: tokenIn(t, p.Message), Outcome: "drafted"})
+			if err != nil || res != (Result{OK: true, Next: "done", Applied: "now"}) {
+				t.Errorf("complete: %+v %v", res, err)
+			}
 			return nil
 		})
 		r.advance(t, time.Second)
@@ -111,6 +113,10 @@ func TestHarnessEdgeAnswers(t *testing.T) {
 		}
 		if aborted := r.h.Aborted(); len(aborted) != 0 {
 			t.Errorf("aborted %q", aborted)
+		}
+		// The reference logs a completion of a submitted attempt from submitted.
+		if got := r.find(t, id, "stage_completed"); got != `submitted>completed agent:drafter drafted {"next":"done"}` {
+			t.Errorf("stage_completed: %s", got)
 		}
 	})
 

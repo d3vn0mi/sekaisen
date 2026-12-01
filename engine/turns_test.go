@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
+	"github.com/d3vn0mi/sekaisen/internal/token"
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
@@ -42,22 +43,24 @@ func (r *rig) addPipeline(t *testing.T, src string) {
 
 var ok = adapter.RunOutcome{State: adapter.StateEnded, Ending: adapter.EndingOK}
 
-// noted writes a progress note on the run's live stage run during its turn
-// in flight, as stage_progress would.
+// noted saves a progress note on the run's live attempt during its turn
+// in flight, through stage_progress.
 func noted(t *testing.T, r *rig, runID, note string) {
 	t.Helper()
-	edit(t, r.st, r.live(t, runID).ID, func(sr *store.StageRun) {
-		sr.ProgressNote, sr.ProgressSeq, sr.ProgressAt = note, sr.DispatchSeq, instant(r.clock.Now())
-	})
+	tok := token.Derive(r.e.secret, r.live(t, runID).IdempotencyKey)
+	if res, err := r.e.Progress(context.Background(), ProgressParams{Token: tok, Note: note}); err != nil || !res.OK {
+		t.Fatalf("progress: %+v %v", res, err)
+	}
 }
 
-// completed writes the run's live stage run as completed with outcome, as
-// stage_complete would; its turn stays in flight.
+// completed completes the run's live attempt with outcome through
+// stage_complete; its turn stays in flight.
 func completed(t *testing.T, r *rig, runID, outcome string) {
 	t.Helper()
-	edit(t, r.st, r.live(t, runID).ID, func(sr *store.StageRun) {
-		sr.State, sr.Outcome, sr.EndedAt = store.StateCompleted, outcome, instant(r.clock.Now())
-	})
+	tok := token.Derive(r.e.secret, r.live(t, runID).IdempotencyKey)
+	if res, err := r.e.Complete(context.Background(), CompleteParams{Token: tok, Outcome: outcome}); err != nil || !res.OK {
+		t.Fatalf("complete: %+v %v", res, err)
+	}
 }
 
 // detailOf is the detail of the run's first transition of event.
@@ -186,7 +189,7 @@ func TestTurnEndings(t *testing.T) {
 		if rows[0].State != store.StateFailed || rows[0].Ending != store.EndingNoResult || rows[0].TurnsUsed != 2 {
 			t.Errorf("first: %+v", rows[0])
 		}
-		want := []string{"run_created", "stage_submitted", "turn_started", "continue", "turn_started", "no_result", "stage_submitted", "turn_started"}
+		want := []string{"run_created", "stage_submitted", "turn_started", "progress", "continue", "turn_started", "progress", "no_result", "stage_submitted", "turn_started"}
 		if got := r.events(t, id); !reflect.DeepEqual(got, want) {
 			t.Errorf("events %q", got)
 		}
@@ -323,8 +326,9 @@ func TestTurnAfterCompletion(t *testing.T) {
 
 	unknown := r.start(t, "loop", nil)
 	r.tick(t)
+	turn := r.live(t, unknown).AdapterRunID
 	completed(t, r, unknown, "drafted")
-	r.h.SetOutcome("fr_2", adapter.RunOutcome{State: adapter.StateUnknown})
+	r.h.SetOutcome(turn, adapter.RunOutcome{State: adapter.StateUnknown})
 	r.tick(t)
 	if row := r.rows(t, unknown)[0]; !row.DispatchedAt.IsZero() || count(r.events(t, unknown), "turn_ended") != 0 {
 		t.Errorf("row: %+v, events %q", row, r.events(t, unknown))

@@ -179,6 +179,10 @@ func TestToken(t *testing.T) {
 	if live = r.live(t, id); live.DispatchSeq != 2 || live.TurnsUsed != 2 || live.TokenHash != token.Hash(tok) {
 		t.Errorf("live: %+v", live)
 	}
+	if got := r.progress(t, ProgressParams{Token: tokenIn(t, second.Message), Note: "half"}); got != done("", "now") {
+		t.Errorf("the continuation's token: %+v", got)
+	}
+	live = r.live(t, id)
 
 	// Waiting for its next turn past the deadline, it times out; its retry
 	// gets a token of its own and the retry note.
@@ -197,6 +201,13 @@ func TestToken(t *testing.T) {
 	if retry.IdempotencyKey != id+":draft:2" || again == tok || again != token.Derive(make([]byte, 32), id+":draft:2") ||
 		!strings.HasPrefix(retry.Message, brief.RenderRetryNote(store.EndingTimeout)+"\n\n") {
 		t.Errorf("retry: %+v", retry)
+	}
+
+	if got := r.complete(t, CompleteParams{Token: tok, Outcome: "drafted"}); got != deny("this attempt timed out; its deadline passed") {
+		t.Errorf("the timed-out attempt's token: %+v", got)
+	}
+	if got := r.complete(t, CompleteParams{Token: again, Outcome: "drafted"}); got != done("done", "now") {
+		t.Errorf("the retry's token: %+v", got)
 	}
 
 	// Only hashes reach the store.
@@ -276,6 +287,13 @@ func TestDispatchResend(t *testing.T) {
 		}
 		if got := r.find(t, id, "token_rederived"); got != `submitted>submitted engine  {"fromSeq":1,"toSeq":2}` {
 			t.Errorf("token_rederived: %s", got)
+		}
+		// Only the token in the resent message is live.
+		if got := r.complete(t, CompleteParams{Token: tokenIn(t, sent.Message), Outcome: "drafted"}); got.OK {
+			t.Errorf("the old token: %+v", got)
+		}
+		if got := r.complete(t, CompleteParams{Token: tok, Outcome: "drafted"}); got != done("done", "now") {
+			t.Errorf("the resent token: %+v", got)
 		}
 	})
 }
