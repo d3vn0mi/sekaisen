@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,6 +120,17 @@ func TestSameLine(t *testing.T) {
 			}
 		})
 	}
+
+	// A log compares line by line, so the line counts must match too.
+	t.Run("line counts", func(t *testing.T) {
+		log := [][]byte{[]byte(line), []byte(line)}
+		for _, got := range [][][]byte{log[:1], append(append([][]byte{}, log...), []byte(line))} {
+			says := firstDifference("happy", got, log)
+			if want := fmt.Sprintf("the log has %d lines, expected.jsonl 2", len(got)); !strings.Contains(says, want) {
+				t.Errorf("firstDifference = %q, want it to contain %q", says, want)
+			}
+		}
+	})
 }
 
 func TestFirstDifference(t *testing.T) {
