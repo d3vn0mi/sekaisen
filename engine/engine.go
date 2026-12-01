@@ -103,10 +103,11 @@ type Engine struct {
 	pins      *pins
 	listeners listeners
 
-	// The harness's capabilities, once read.
-	capsMu   sync.Mutex
-	caps     adapter.Capabilities
-	capsRead bool
+	// The harness's capabilities, once read, and the read in flight.
+	capsMu      sync.Mutex
+	caps        adapter.Capabilities
+	capsKnown   bool
+	capsReading *capsRead
 
 	// aborting holds the harness turns an abort is being asked for now.
 	abortMu  sync.Mutex

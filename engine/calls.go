@@ -203,19 +203,52 @@ func (e *Engine) tokenOf(key string) string {
 	return token.Derive(e.secret, key)
 }
 
-// capabilities are the harness's capabilities, read once. A read that
-// fails is not kept, so the next caller asks again; callers at the same
-// time share one read.
+// capsRead is a read of the harness's capabilities in flight. Every caller
+// meanwhile waits on it, and gets what it got, a failure included.
+type capsRead struct {
+	done chan struct{}
+	caps adapter.Capabilities
+	err  error
+}
+
+// capabilities are the harness's capabilities, read once. Callers at the
+// same time share one read; each waits on it only until its own ctx ends.
+// A read that fails fails for every caller waiting on it and is not kept,
+// so the next caller reads again.
 func (e *Engine) capabilities(ctx context.Context) (adapter.Capabilities, error) {
 	e.capsMu.Lock()
-	defer e.capsMu.Unlock()
-	if e.capsRead {
-		return e.caps, nil
+	if e.capsKnown {
+		caps := e.caps
+		e.capsMu.Unlock()
+		return caps, nil
 	}
+	r := e.capsReading
+	if r == nil {
+		r = &capsRead{done: make(chan struct{})}
+		e.capsReading = r
+		// The read is not cut short when the caller that started it gives
+		// up: the others wait on it. The call timeout bounds it.
+		go e.readCapabilities(context.WithoutCancel(ctx), r)
+	}
+	e.capsMu.Unlock()
+	select {
+	case <-r.done:
+		return r.caps, r.err
+	case <-ctx.Done():
+		return adapter.Capabilities{}, ctx.Err()
+	}
+}
+
+// readCapabilities makes the read r and hands its answer to every caller
+// waiting on it.
+func (e *Engine) readCapabilities(ctx context.Context, r *capsRead) {
 	caps, err := call(ctx, e.callTimeout, "capabilities", e.harness.Capabilities)
-	if err != nil {
-		return adapter.Capabilities{}, err
+	e.capsMu.Lock()
+	if err == nil {
+		e.caps, e.capsKnown = caps, true
 	}
-	e.caps, e.capsRead = caps, true
-	return caps, nil
+	r.caps, r.err = caps, err
+	e.capsReading = nil
+	e.capsMu.Unlock()
+	close(r.done)
 }
