@@ -88,10 +88,16 @@ see a free session and both start a turn in it. Two rules close that:
   reservation at any time, and only that engine may release it. Recording a reservation (a first
   dispatch or a resend) sets the stage run's `ReservedUntil` under the dispatch lock to the
   holder's now plus three of its call timeouts; just before its call the holder renews it as a
-  compare-and-set on the row's version (and skips the row if it changed). Only the holder sends it
-  or records a pause on it, which releases it. A call the harness answered without a turn (a
-  start error) and a pause found just before the call clear `ReservedUntil` (an abandoned call,
-  which may still be in the harness, keeps it until it lapses), so the next pass of any one engine
+  compare-and-set on the row's version (and skips the row if it changed). Only the holder sends it.
+  A pause found just before the call releases the reservation (records `paused:` and clears the
+  lease) only when the holder made it in this pass, so it was never sent under its sequence; on a
+  reservation taken over (after an abandoned call, a start error or a restart) a turn may be live,
+  so the holder skips the send, keeps the row reserved with its lane and session slot for the rest
+  of the pause, and clears its own lease. No lease fences the harness itself: a call that ignores
+  its timeout, or a holder stalled past its lease, can overlap the next holder's call, and only the
+  shared turn key keeps the limits then. A call the harness answered without a turn (a
+  start error) clears `ReservedUntil` (an abandoned call, which may still be in the harness, keeps
+  it until it lapses), so the next pass of any one engine
   resends it. Another engine leaves a live lease alone (no resend, no wait) and takes a lapsed or
   cleared one by re-stamping it under the lock. A scheduler's refusal of a reserved candidate is
   not recorded. After a crash a reservation is resent once its lease lapses. Engines on different
