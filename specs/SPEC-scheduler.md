@@ -89,8 +89,9 @@ see a free session and both start a turn in it. Two rules close that:
   dispatch or a resend) sets the stage run's `ReservedUntil` under the dispatch lock to the
   holder's now plus three of its call timeouts; just before its call the holder renews it as a
   compare-and-set on the row's version (and skips the row if it changed). Only the holder sends it
-  or records a pause on it, which releases it. A call that ends without a recorded turn (a failed
-  start, a pause found just before it) clears `ReservedUntil`, so the next pass of any one engine
+  or records a pause on it, which releases it. A call the harness answered without a turn (a
+  start error) and a pause found just before the call clear `ReservedUntil` (an abandoned call,
+  which may still be in the harness, keeps it until it lapses), so the next pass of any one engine
   resends it. Another engine leaves a live lease alone (no resend, no wait) and takes a lapsed or
   cleared one by re-stamping it under the lock. A scheduler's refusal of a reserved candidate is
   not recorded. After a crash a reservation is resent once its lease lapses. Engines on different
