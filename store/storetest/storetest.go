@@ -44,6 +44,7 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 		{"Definitions", testDefinitions},
 		{"RowsRoundTrip", testRowsRoundTrip},
 		{"ValuesUnchanged", testValuesUnchanged},
+		{"CallerTextBytes", testCallerTextBytes},
 		{"RowsAreCopies", testRowsAreCopies},
 		{"TokenHash", testTokenHash},
 		{"IdempotencyKey", testIdempotencyKey},
