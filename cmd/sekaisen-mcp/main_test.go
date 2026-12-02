@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -157,12 +158,15 @@ func TestPasswordRefused(t *testing.T) {
 	const secret = "s3cr3t-value"
 	for _, dsn := range []string{
 		"postgres://agent:" + secret + "@db.example.test/app",
-		"postgresql://agent:@db.example.test/app",
 		"postgres://agent@db.example.test/app?sslmode=disable&password=" + secret,
-		"postgres://%zz:" + secret + "@x/password",
+		"postgres://agent@db.example.test/app?pass%77ord=" + secret,
+		"postgresql://agent@h1,h2/app?password=" + secret,
 		"host=db.example.test password=" + secret,
 		"host=db.example.test password = '" + secret + " x'",
 		"host='a b' dbname=app\tpassword=" + secret,
+		"host=db.example.test\vpassword=" + secret + " dbname=app",
+		"host=db.example.test\fpassword=" + secret + " dbname=app",
+		"\vpassword=" + secret + " host=db.example.test",
 		"user=agent password=",
 	} {
 		code, errs := runCmd(t, "--store", dsn, "--schema", "s", "--harness", "h", "--owner", "o")
@@ -178,6 +182,12 @@ func TestPasswordRefused(t *testing.T) {
 		"host=/run/postgresql user=agent dbname='password is not a key' passfile=/x",
 		`host=a dbname='it\'s password=no'`,
 		"application_name=a\\ password=b",
+		"host=x options='-c password=y'",
+		"dbname='postgres://u:p@h/d'",
+		// An empty password in a URL is no password to pgx (or libpq).
+		"postgresql://agent:@db.example.test/app",
+		"host=x port=5432 sslmode=disable application_name=a search_path=b",
+		"postgres://agent@h1:1,h2:2/app?sslmode=disable&ssl=true&application_name=x",
 	} {
 		if hasPassword(dsn) {
 			t.Errorf("%q read as carrying a password", dsn)
@@ -185,10 +195,72 @@ func TestPasswordRefused(t *testing.T) {
 	}
 }
 
+// A passfile, named by PGPASSFILE or in the string, is where the password
+// belongs: pgx reads one from it, and the string is still accepted.
+func TestPassfileAllowed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pgpass")
+	if err := os.WriteFile(path, []byte("*:*:*:agent:from-the-passfile\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGPASSWORD", "")
+	for _, c := range []struct{ env, dsn string }{
+		{path, "host=db.example.test user=agent dbname=app"},
+		{"", "host=db.example.test user=agent dbname=app passfile=" + path},
+		{"", "postgres://agent@db.example.test/app?passfile=" + path},
+	} {
+		t.Setenv("PGPASSFILE", c.env)
+		cfg, err := pgxpool.ParseConfig(c.dsn)
+		if err != nil || cfg.ConnConfig.Password != "from-the-passfile" {
+			t.Fatalf("%q: pgx did not read the passfile: %v", c.dsn, err)
+		}
+		if hasPassword(c.dsn) {
+			t.Errorf("%q (PGPASSFILE %q) read as carrying a password", c.dsn, c.env)
+		}
+	}
+}
+
+// A password in the environment is refused before anything is parsed or
+// opened, and never repeated.
+func TestPGPASSWORDRefused(t *testing.T) {
+	const secret = "env-s3cr3t"
+	args := []string{"--store", "host=/nowhere user=agent", "--schema", "s", "--harness", "h", "--owner", "o"}
+	t.Run("in process", func(t *testing.T) {
+		t.Setenv("PGPASSWORD", secret)
+		code, errs := runCmd(t, args...)
+		if code != 2 || !strings.Contains(errs, "PGPASSWORD is set") || strings.Contains(errs, secret) {
+			t.Fatalf("exit %d, %q", code, errs)
+		}
+	})
+	t.Run("the binary", func(t *testing.T) {
+		bin := build(t)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bin, args...) //nolint:gosec // the binary this test built, with the test's own arguments
+		cmd.Env = []string{"PGPASSWORD=" + secret}
+		var out, errw bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errw
+		err := cmd.Run()
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != 2 || out.Len() != 0 {
+			t.Fatalf("exit %v, stdout %q", err, out.String())
+		}
+		if !strings.Contains(errw.String(), "PGPASSWORD is set") || strings.Contains(errw.String(), secret) {
+			t.Fatalf("stderr %q", errw.String())
+		}
+	})
+}
+
 func TestStoreNotOpened(t *testing.T) {
-	for _, dsn := range []string{"postgres://a@[::1", "host=127.0.0.1 port=1 user=a dbname=b connect_timeout=2 sslmode=disable"} {
+	const secret = "s3cr3t-value"
+	for _, dsn := range []string{
+		"postgres://a@[::1",
+		"host=127.0.0.1 port=1 user=a dbname=b connect_timeout=2 sslmode=disable",
+		// pgx cannot read it, so it connects to nothing; the password is
+		// never repeated.
+		"postgres://%zz:" + secret + "@x/password",
+	} {
 		code, errs := runCmd(t, "--store", dsn, "--schema", "s", "--harness", "h", "--owner", "o")
-		if code != 1 || !strings.HasPrefix(errs, "sekaisen-mcp: cannot open the store: ") {
+		if code != 1 || !strings.HasPrefix(errs, "sekaisen-mcp: cannot open the store: ") || strings.Contains(errs, secret) {
 			t.Errorf("%q: exit %d, %q", dsn, code, errs)
 		}
 	}
@@ -276,12 +348,14 @@ func newRig(t *testing.T) *rig {
 		t.Fatal("the brief carries another token")
 	}
 
-	// The agent-facing role: usage of the schema and DML on its tables.
+	// The agent-facing role: usage of the schema, SELECT on its tables, and
+	// INSERT and UPDATE on the three a completion writes.
 	pw := randomName(t, "pw")
 	for _, stmt := range []string{
 		"CREATE ROLE " + qr + " LOGIN PASSWORD '" + pw + "'",
 		"GRANT USAGE ON SCHEMA " + qs + " TO " + qr,
-		"GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA " + qs + " TO " + qr,
+		"GRANT SELECT ON ALL TABLES IN SCHEMA " + qs + " TO " + qr,
+		"GRANT INSERT, UPDATE ON " + qs + ".stage_runs, " + qs + ".runs, " + qs + ".transitions TO " + qr,
 	} {
 		if _, err := admin.Exec(ctx, stmt); err != nil {
 			t.Fatal(err)

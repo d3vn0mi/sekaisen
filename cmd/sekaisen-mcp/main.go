@@ -7,13 +7,15 @@
 // It holds no token secret and no pipeline definitions: a completion is
 // checked by its token's hash in the store, against the definition pinned
 // there. It attaches to the schema and never creates or migrates it, so the
-// role it connects as needs only DML on the schema's tables. The connection
-// string must not carry a password: the credentials come from peer
-// authentication or a passfile, so an agent process holds no database secret
-// in its arguments or environment.
+// role it connects as needs only USAGE on the schema, SELECT on its tables,
+// and INSERT and UPDATE on stage_runs, runs and transitions. The connection
+// string must not carry a password, nor may PGPASSWORD be set: the
+// credentials come from peer authentication or a passfile, so an agent
+// process holds no database secret in its arguments or environment.
 //
 // It exits 0 when its input ends or its output closes, 1 when the store
-// cannot be opened or serving fails, and 2 on a bad flag.
+// cannot be opened or serving fails, and 2 on a bad flag, a password in
+// --store or a PGPASSWORD.
 package main
 
 import (
@@ -22,13 +24,15 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/signal"
-	"strings"
+	"regexp"
+	"slices"
+	"strconv"
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/d3vn0mi/sekaisen/completion"
@@ -71,6 +75,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	}
 	if fs.NArg() > 0 || *dsn == "" || *schema == "" || *harness == "" || *owner == "" {
 		say(errw, "%s\n", usage)
+		return 2
+	}
+	if os.Getenv("PGPASSWORD") != "" {
+		say(errw, "sekaisen-mcp: PGPASSWORD is set; an agent's environment must not hold the database password: give the credentials through peer authentication or a passfile (PGPASSFILE) instead\n")
 		return 2
 	}
 	if hasPassword(*dsn) {
@@ -129,71 +137,45 @@ func open(ctx context.Context, dsn string, o pgstore.Options) ([]completion.Tool
 	return completion.Tools(e), closeAll, nil
 }
 
-// hasPassword reports whether a connection string, in URL or key=value
-// form, names a password, however empty.
+// hasPassword reports whether a connection string names a password,
+// however empty, as pgx reads it: in a URL's user information or query, or
+// as a key=value pair. A passfile or service file the string points to may
+// hold one; that is the host's, not the string's, and is allowed.
+//
+// pgx is asked to parse the string with every key it names allowed but
+// password: each key it refuses is allowed in turn, until it refuses
+// password, parses the string, or fails for another reason (a string pgx
+// cannot read is refused when the store is opened).
 func hasPassword(dsn string) bool {
-	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
-		u, err := url.Parse(dsn)
-		if err != nil {
-			// An unreadable URL is refused later; a password in it is
-			// still looked for in the text.
-			return strings.Contains(dsn, "password")
+	allowed := []string{}
+	for range len(dsn) + 2 {
+		_, err := pgconn.ParseConfigWithOptions(dsn, pgconn.ParseConfigOptions{ConnStringAllowedKeys: allowed})
+		key, refused := refusedKey(err)
+		if !refused {
+			return false
 		}
-		if _, set := u.User.Password(); set {
+		if key == "password" || slices.Contains(allowed, key) {
 			return true
 		}
-		return u.Query().Has("password")
+		allowed = append(allowed, key)
 	}
-	for _, key := range keywordKeys(dsn) {
-		if key == "password" {
-			return true
-		}
-	}
-	return false
+	return true // more keys than the string can name: not a string pgx reads as we do
 }
 
-// keywordKeys returns the keys of a key=value connection string: keys are
-// separated from values by "=", with spaces allowed around it; a value is
-// either single-quoted, with backslash escapes, or runs to the next space.
-func keywordKeys(s string) []string {
-	var keys []string
-	i := 0
-	skipSpace := func() {
-		for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') {
-			i++
-		}
+// refusedKeyText is how pgx names a key outside ConnStringAllowedKeys, at
+// the end of its error.
+var refusedKeyText = regexp.MustCompile(`connection string key ("(?:[^"\\]|\\.)*") is not in ConnStringAllowedKeys$`)
+
+// refusedKey is the key pgx refused as not allowed, if that is what err is.
+func refusedKey(err error) (string, bool) {
+	var pe *pgconn.ParseConfigError
+	if !errors.As(err, &pe) {
+		return "", false
 	}
-	for {
-		skipSpace()
-		if i >= len(s) {
-			return keys
-		}
-		start := i
-		for i < len(s) && s[i] != '=' && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' {
-			i++
-		}
-		keys = append(keys, s[start:i])
-		skipSpace()
-		if i < len(s) && s[i] == '=' {
-			i++
-		}
-		skipSpace()
-		if i < len(s) && s[i] == '\'' {
-			i++
-			for i < len(s) && s[i] != '\'' {
-				if s[i] == '\\' {
-					i++
-				}
-				i++
-			}
-			i++
-			continue
-		}
-		for i < len(s) && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' {
-			if s[i] == '\\' {
-				i++
-			}
-			i++
-		}
+	m := refusedKeyText.FindStringSubmatch(pe.Error())
+	if m == nil {
+		return "", false
 	}
+	key, err := strconv.Unquote(m[1])
+	return key, err == nil
 }
