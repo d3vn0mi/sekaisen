@@ -113,7 +113,8 @@ unknown ones end `lost`, running ones are kept. It shares a reconciliation alrea
 
 - The tests above pass with `-race`; conformance 9/9 and goldens unchanged.
 - `adapter/openclaw` imports `adapter` (and `engine` nowhere); one new dependency,
-  `github.com/coder/websocket` (a small, maintained WebSocket client), named in the PR with why; `go.mod` keeps `go 1.26.0`.
+  `github.com/coder/websocket` (a small, maintained WebSocket client), named in the PR with why;
+  `go.mod` keeps `go 1.26.0`.
 - `docs/openclaw.md` describes the Go adapter in step 7, when the TypeScript tree goes; until then
   this spec is the reference.
 
