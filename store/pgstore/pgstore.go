@@ -49,6 +49,11 @@ type Options struct {
 	// [A-Za-z0-9_.@:-]. The first Open records it; a later Open with another
 	// name is refused.
 	Harness string
+	// Owner is the role that owns the schema and its tables; required by
+	// Attach, ignored by Open. A role that only commits completions or reads
+	// needs USAGE on the schema, and SELECT, INSERT and UPDATE on its tables:
+	// nothing else, and DELETE only to clear a limit.
+	Owner string
 }
 
 // Store is the PostgreSQL store of one schema. The pool stays the host's.
@@ -159,6 +164,71 @@ func openWith(ctx context.Context, pool *pgxpool.Pool, o Options, migrations []m
 	return &Store{pool: pool, schema: quoted, name: o.Schema, channel: o.Schema + channelSuffix}, nil
 }
 
+// Attach opens a schema that already exists, for a process that only commits
+// completions or reads, and holds no right to change it: it never creates the
+// schema, a table or a row of meta, and never migrates. It refuses a missing
+// schema, a schema at any version but the one this sekaisen writes, older or
+// newer, a schema bound to another harness, a server older than PostgreSQL
+// 15, and a database whose encoding is not UTF8. The schema and every table
+// in it must be owned by o.Owner, a name it is given rather than the current
+// role, which owns nothing. The pool stays the host's, as with Open.
+func Attach(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
+	if pool == nil {
+		return nil, errors.New("pgstore: Attach needs a pool")
+	}
+	if o.Schema == "" {
+		o.Schema = defaultSchema
+	}
+	if !schemaPattern.MatchString(o.Schema) || strings.HasPrefix(o.Schema, "pg_") {
+		return nil, fmt.Errorf("pgstore: schema %q must match %s and not start with pg_, which PostgreSQL reserves", o.Schema, schemaPattern)
+	}
+	if !harnessPattern.MatchString(o.Harness) {
+		return nil, fmt.Errorf("pgstore: harness %q must match %s", o.Harness, harnessPattern)
+	}
+	if o.Owner == "" {
+		return nil, errors.New("pgstore: Attach needs Options.Owner, the role that owns the schema")
+	}
+	migrations, err := loadMigrations()
+	if err != nil {
+		return nil, err
+	}
+	latest := migrations[len(migrations)-1].version
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, fmt.Errorf("pgstore: attach: begin: %w", err)
+	}
+	defer rollback(ctx, tx)
+	if err := checkServer(ctx, tx); err != nil {
+		return nil, err
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)`, o.Schema).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("pgstore: attach: look for schema: %w", err)
+	}
+	if !exists {
+		return nil, fmt.Errorf("pgstore: schema %s does not exist; the program that owns it must Open it first", o.Schema)
+	}
+	if err := checkOwnedBy(ctx, tx, o.Schema, o.Owner); err != nil {
+		return nil, err
+	}
+	quoted := pgx.Identifier{o.Schema}.Sanitize()
+	current, recorded, err := readMeta(ctx, tx, quoted)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case current == 0:
+		return nil, fmt.Errorf("pgstore: schema %s holds no sekaisen tables; the program that owns it must Open it first", o.Schema)
+	case current < latest:
+		return nil, fmt.Errorf("pgstore: schema %s is at version %d, older than this sekaisen's version %d; the program that owns it must Open it to migrate", o.Schema, current, latest)
+	case current > latest:
+		return nil, fmt.Errorf("pgstore: schema %s is at version %d, written by a newer sekaisen than this one (version %d)", o.Schema, current, latest)
+	case recorded != o.Harness:
+		return nil, fmt.Errorf("pgstore: schema %s is bound to harness %q, not %q", o.Schema, recorded, o.Harness)
+	}
+	return &Store{pool: pool, schema: quoted, name: o.Schema, channel: o.Schema + channelSuffix}, nil
+}
+
 // Channel is the NOTIFY channel of the schema: "<schema>_transitions". Its
 // payloads are wake-up hints any role on the database can read or forge, so a
 // listener re-reads the store before it acts on one.
@@ -225,6 +295,32 @@ func checkOwners(ctx context.Context, tx pgx.Tx, schema string) error {
 		return fmt.Errorf("pgstore: schema %s is owned by role %q, which the current user is not a member of", schema, owner)
 	}
 	return fmt.Errorf("pgstore: table %s.%s is owned by role %q, which the current user is not a member of", schema, name, owner)
+}
+
+// checkOwnedBy refuses a schema, or a table in it, whose owner is not the
+// role named: a role that can create objects in the schema could plant a
+// table, a trigger or a function for the attaching process to run.
+func checkOwnedBy(ctx context.Context, tx pgx.Tx, schema, owner string) error {
+	var kind, name, actual string
+	err := tx.QueryRow(ctx, `
+		SELECT 'schema', n.nspname::text, pg_get_userbyid(n.nspowner)::text
+		  FROM pg_namespace n
+		 WHERE n.nspname = $1 AND pg_get_userbyid(n.nspowner)::text <> $2
+		UNION ALL
+		SELECT 'table', c.relname::text, pg_get_userbyid(c.relowner)::text
+		  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE n.nspname = $1 AND pg_get_userbyid(c.relowner)::text <> $2
+		 ORDER BY 1, 2
+		 LIMIT 1`, schema, owner).Scan(&kind, &name, &actual)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("pgstore: attach: check owners: %w", err)
+	case kind == "schema":
+		return fmt.Errorf("pgstore: schema %s is owned by role %q, not %q", schema, actual, owner)
+	}
+	return fmt.Errorf("pgstore: table %s.%s is owned by role %q, not %q", schema, name, actual, owner)
 }
 
 // readMeta returns the recorded schema version and harness name, or 0 and
