@@ -316,7 +316,7 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 				continue
 			}
 			// A reservation under a pause is never a candidate (held above).
-			if reason, held := limits.PauseReason(sr, s.providers, lims, caps, now); held {
+			if reason, paused := limits.PauseReason(sr, s.providers, lims, caps, now); paused {
 				p.waits = append(p.waits, waiting{sr: sr, reason: reason, paused: true})
 				continue
 			}
