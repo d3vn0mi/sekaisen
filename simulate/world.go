@@ -307,9 +307,10 @@ func (s *simulation) answer(ctx context.Context, p pending) error {
 			}
 			ended = adapter.RunOutcome{State: adapter.StateEnded, Ending: adapter.EndingError, Error: text}
 		case "lost":
-			// The harness forgets the turn and the engine restarts: only
-			// the start-up reconciliation classifies a turn as lost.
-			s.harness.SetOutcome(p.adapterRunID, adapter.RunOutcome{State: adapter.StateUnknown})
+			// The harness reports the turn as cut by its own restart, and
+			// the engine restarts: only the start-up reconciliation
+			// settles a turn as lost.
+			s.harness.SetOutcome(p.adapterRunID, adapter.RunOutcome{State: adapter.StateEnded, Ending: adapter.EndingLost})
 			e, err := s.newEngine()
 			if err != nil {
 				return err

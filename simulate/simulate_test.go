@@ -301,6 +301,9 @@ func TestTurnEndings(t *testing.T) {
 			t.Errorf("after lost: %+v", next)
 		}
 		equal(t, "draft turns", len(linesOf(r, "draft", "turn_started")), 2)
+		// The harness reports the cut turn, so it is settled at once, not at
+		// the stage's deadline.
+		equal(t, "elapsed", r.Elapsed, time.Duration(0))
 	})
 	t.Run("a usage limit pauses until its reset", func(t *testing.T) {
 		r := runFixLoop(t, "inputs: { topic: rust }\nstages:\n  draft: [ { ending: usage_limited, resets: 2h }, { outcome: drafted } ]")
