@@ -73,9 +73,11 @@ func (e *Engine) Reconcile(ctx context.Context) error {
 // ticks, which settle it the same way.
 //
 // A call made while a reconciliation (Reconcile's or Resettle's) is in
-// progress shares it, as Reconcile does, and returns its error, or its own
-// ctx's once ctx ends first; a tick waits for it. A completion-only engine
-// has nothing to settle. The errors are those of Reconcile.
+// progress does not share it: what that pass read may predate the restart,
+// so it waits for the pass to end (or for its own ctx, whose error it then
+// returns), and takes its own stock. A tick waits for a reconciliation in
+// progress too. A completion-only engine has nothing to settle. The errors
+// are those of Reconcile.
 func (e *Engine) Resettle(ctx context.Context) error {
 	return e.reconcile(ctx, true)
 }
@@ -88,14 +90,20 @@ func (e *Engine) reconcile(ctx context.Context, restock bool) error {
 	}
 	rs := &e.recon
 	rs.mu.Lock()
-	if p := rs.running; p != nil {
+	for rs.running != nil {
+		p := rs.running
 		rs.mu.Unlock()
 		select {
 		case <-p.done:
-			return p.err
+			if !restock {
+				return p.err
+			}
+			// A restock takes its own stock once the pass has ended: what
+			// that pass read may be older than what the host knows.
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+		rs.mu.Lock()
 	}
 	if !rs.stocked || restock {
 		// Taken under the lock, so no tick reads a start-up turn outside

@@ -203,21 +203,25 @@ func TestResettle(t *testing.T) {
 		}
 	})
 
-	t.Run("shares a reconciliation in progress", func(t *testing.T) {
+	t.Run("takes its own stock after a reconciliation in progress", func(t *testing.T) {
 		r := loopRig(t)
 		id, _ := r.started(t)
+		before := len(r.events(t, id))
 		h := fakeharness.New()
 		h.Adopt(id+":draft:1", "fr_1")
+		e := r.restarted(t, h)
 		entered, release := make(chan struct{}), make(chan struct{})
 		var reads atomic.Int32
-		var once sync.Once
-		h.BeforeRead(func(context.Context, string) error {
-			reads.Add(1)
-			once.Do(func() { close(entered) })
-			<-release
-			return nil
+		h.OnRead(func(context.Context, string) (adapter.RunOutcome, error) {
+			if reads.Add(1) == 1 {
+				// The pass reads the turn as running, and stays mid-pass
+				// while the harness forgets it.
+				close(entered)
+				<-release
+				return adapter.RunOutcome{State: adapter.StateRunning}, nil
+			}
+			return adapter.RunOutcome{State: adapter.StateUnknown}, nil
 		})
-		e := r.restarted(t, h)
 		errs := make(chan error, 2)
 		go func() { errs <- e.Reconcile(context.Background()) }()
 		<-entered
@@ -233,8 +237,35 @@ func TestResettle(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if got := reads.Load(); got != 1 {
-			t.Errorf("the turn was read %d times", got)
+		if got := byActor(t, r, id, before); len(got) == 0 || got[0] != "lost "+reconciled {
+			t.Errorf("written: %q", got)
+		}
+	})
+
+	t.Run("gives up waiting when its ctx ends", func(t *testing.T) {
+		r := loopRig(t)
+		id, _ := r.started(t)
+		h := fakeharness.New()
+		h.Adopt(id+":draft:1", "fr_1")
+		entered, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		h.BeforeRead(func(context.Context, string) error {
+			once.Do(func() { close(entered) })
+			<-release
+			return nil
+		})
+		e := r.restarted(t, h)
+		done := make(chan error, 1)
+		go func() { done <- e.Reconcile(context.Background()) }()
+		<-entered
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		if err := e.Resettle(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Resettle: %v", err)
+		}
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
 		}
 	})
 
