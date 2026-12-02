@@ -1,0 +1,500 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	"github.com/d3vn0mi/sekaisen/adapter"
+	"github.com/d3vn0mi/sekaisen/engine"
+	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/internal/brief"
+	"github.com/d3vn0mi/sekaisen/internal/fakeharness"
+	"github.com/d3vn0mi/sekaisen/internal/token"
+	"github.com/d3vn0mi/sekaisen/store"
+	"github.com/d3vn0mi/sekaisen/store/pgstore"
+)
+
+// The image the store tests run against, as the store package pins it.
+const defaultImage = "postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f"
+
+var (
+	// skipReason is why the PostgreSQL tests cannot run; empty when they can.
+	skipReason string
+	adminCfg   *pgxpool.Config
+	adminPool  *pgxpool.Pool
+	container  *postgres.PostgresContainer
+)
+
+func TestMain(m *testing.M) {
+	os.Exit(runTests(m))
+}
+
+func runTests(m *testing.M) int {
+	ctx := context.Background()
+	if reason := startContainer(ctx); reason != "" {
+		if os.Getenv("SEKAISEN_PG_REQUIRED") == "1" {
+			fmt.Fprintln(os.Stderr, "SEKAISEN_PG_REQUIRED=1 and PostgreSQL is not available:", reason)
+			stopContainer(ctx)
+			return 1
+		}
+		skipReason = reason
+	}
+	code := m.Run()
+	stopContainer(ctx)
+	return code
+}
+
+func startContainer(ctx context.Context) string {
+	provider, err := testcontainers.NewDockerProvider()
+	if err != nil {
+		return "no Docker: " + err.Error()
+	}
+	defer func() { _ = provider.Close() }() // only the probe client
+	if err := provider.Health(ctx); err != nil {
+		return "Docker is not healthy: " + err.Error()
+	}
+	image := os.Getenv("SEKAISEN_PG_IMAGE")
+	if image == "" {
+		image = defaultImage
+	}
+	container, err = postgres.Run(ctx, image, postgres.BasicWaitStrategies())
+	if err != nil {
+		return "start " + image + ": " + err.Error()
+	}
+	conn, err := container.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		return "connection string: " + err.Error()
+	}
+	if adminCfg, err = pgxpool.ParseConfig(conn); err != nil {
+		return "parse connection string: " + err.Error()
+	}
+	if adminPool, err = pgxpool.NewWithConfig(ctx, adminCfg); err != nil {
+		return "connect: " + err.Error()
+	}
+	return ""
+}
+
+func stopContainer(ctx context.Context) {
+	if adminPool != nil {
+		adminPool.Close()
+	}
+	if container != nil {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if err := testcontainers.TerminateContainer(container, testcontainers.StopContext(stopCtx)); err != nil {
+			fmt.Fprintln(os.Stderr, "terminate container:", err)
+		}
+	}
+}
+
+func pg(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	if skipReason != "" {
+		t.Skip(skipReason)
+	}
+	return adminPool
+}
+
+func randomName(t *testing.T, prefix string) string {
+	t.Helper()
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return prefix + hex.EncodeToString(b)
+}
+
+// --- flags --------------------------------------------------------------------------
+
+func runCmd(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	var errw bytes.Buffer
+	code := run(context.Background(), args, strings.NewReader(""), io.Discard, &errw)
+	return code, errw.String()
+}
+
+func TestBadFlags(t *testing.T) {
+	full := []string{"--store", "host=/nowhere", "--schema", "s", "--harness", "h", "--owner", "o"}
+	for _, args := range [][]string{
+		nil,
+		{"--bogus"},
+		append(append([]string(nil), full...), "--token-secret", "x"),
+		append(append([]string(nil), full...), "--token-secret-file", "x"),
+		append(append([]string(nil), full...), "--definitions", "x"),
+		append(append([]string(nil), full...), "extra"),
+		full[:6], // no --owner
+		{"--store", "host=/nowhere", "--owner", "o", "--harness", "h"},
+	} {
+		code, errs := runCmd(t, args...)
+		if code != 2 || !strings.Contains(errs, usage) {
+			t.Errorf("%q: exit %d, %q", args, code, errs)
+		}
+	}
+	if code, errs := runCmd(t, "--help"); code != 0 || !strings.Contains(errs, usage) {
+		t.Errorf("--help: exit %d, %q", code, errs)
+	}
+}
+
+func TestPasswordRefused(t *testing.T) {
+	const secret = "s3cr3t-value"
+	for _, dsn := range []string{
+		"postgres://agent:" + secret + "@db.example.test/app",
+		"postgresql://agent:@db.example.test/app",
+		"postgres://agent@db.example.test/app?sslmode=disable&password=" + secret,
+		"postgres://%zz:" + secret + "@x/password",
+		"host=db.example.test password=" + secret,
+		"host=db.example.test password = '" + secret + " x'",
+		"host='a b' dbname=app\tpassword=" + secret,
+		"user=agent password=",
+	} {
+		code, errs := runCmd(t, "--store", dsn, "--schema", "s", "--harness", "h", "--owner", "o")
+		if code != 2 || !strings.Contains(errs, "--store carries a password") {
+			t.Errorf("%q: exit %d, %q", dsn, code, errs)
+		}
+		if strings.Contains(errs, secret) {
+			t.Errorf("%q: the error repeats the password: %q", dsn, errs)
+		}
+	}
+	for _, dsn := range []string{
+		"postgres://agent@db.example.test/app?passfile=/run/agent/pgpass",
+		"host=/run/postgresql user=agent dbname='password is not a key' passfile=/x",
+		`host=a dbname='it\'s password=no'`,
+		"application_name=a\\ password=b",
+	} {
+		if hasPassword(dsn) {
+			t.Errorf("%q read as carrying a password", dsn)
+		}
+	}
+}
+
+func TestStoreNotOpened(t *testing.T) {
+	for _, dsn := range []string{"postgres://a@[::1", "host=127.0.0.1 port=1 user=a dbname=b connect_timeout=2 sslmode=disable"} {
+		code, errs := runCmd(t, "--store", dsn, "--schema", "s", "--harness", "h", "--owner", "o")
+		if code != 1 || !strings.HasPrefix(errs, "sekaisen-mcp: cannot open the store: ") {
+			t.Errorf("%q: exit %d, %q", dsn, code, errs)
+		}
+	}
+}
+
+// --- on PostgreSQL ------------------------------------------------------------------
+
+const pipeline = "format: 1\nid: review\nversion: 1\ninputs: { type: object }\nstart: draft\nstages:\n" +
+	"  draft:\n    type: agent\n    agent: drafter\n    brief: briefs/draft.md\n" +
+	"    outcomes:\n      drafted: { fields: { pr: string }, next: check }\n" +
+	"  check:\n    type: agent\n    agent: checker\n    brief: briefs/check.md\n" +
+	"    outcomes:\n      approved: { next: done }\n" +
+	"  done: { type: end, status: completed }\n"
+
+const harnessName = "fake@test"
+
+type definitions map[string]*format.Loaded
+
+func (d definitions) Current(id string) (*format.Loaded, bool) { l, ok := d[id]; return l, ok }
+
+// rig is a dispatching engine that owns a fresh schema, has started a run
+// and sent its first turn, and a role that may only read and write the
+// schema's rows, which logs in through a passfile.
+type rig struct {
+	schema   string
+	engine   *engine.Engine
+	harness  *fakeharness.Harness
+	run      string
+	token    string
+	role     string
+	passfile string
+}
+
+// secret is the dispatching engine's token secret.
+var secret = bytes.Repeat([]byte{7}, token.MinSecretBytes)
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	admin := pg(t)
+	ctx := context.Background()
+	r := &rig{schema: randomName(t, "t_"), role: randomName(t, "dml_")}
+	qs, qr := pgx.Identifier{r.schema}.Sanitize(), pgx.Identifier{r.role}.Sanitize()
+	t.Cleanup(func() {
+		for _, stmt := range []string{"DROP SCHEMA IF EXISTS " + qs + " CASCADE", "DROP OWNED BY " + qr, "DROP ROLE IF EXISTS " + qr} {
+			if _, err := admin.Exec(context.Background(), stmt); err != nil && !strings.Contains(err.Error(), "does not exist") {
+				t.Errorf("%s: %v", stmt, err)
+			}
+		}
+	})
+	st, err := pgstore.Open(ctx, admin, pgstore.Options{Schema: r.schema, Harness: harnessName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	loaded, err := format.LoadBytes("/p/pipeline.yaml", []byte(pipeline), func(rel string) ([]byte, error) {
+		switch rel {
+		case "briefs/draft.md":
+			return []byte("Draft it.\n"), nil
+		case "briefs/check.md":
+			return []byte("Check the draft.\n"), nil
+		}
+		return nil, fs.ErrNotExist
+	})
+	if err != nil || len(loaded.Problems) > 0 {
+		t.Fatalf("load: %v %q", err, loaded.Problems)
+	}
+	r.harness = fakeharness.New()
+	r.engine, err = engine.New(engine.Options{Store: st, Harness: r.harness, Definitions: definitions{"review": loaded}, TokenSecret: secret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.run, err = r.engine.StartRun(ctx, "review", map[string]any{}, engine.StartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.engine.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	live := r.live(t)
+	// The token is the one the test's secret derives for the attempt, and
+	// the one the brief carries.
+	r.token = token.Derive(secret, live.IdempotencyKey)
+	if calls := r.harness.Calls(); len(calls) != 1 {
+		t.Fatalf("%d turns", len(calls))
+	} else if inBrief, _ := brief.TokenFromMessage(calls[0].Message); inBrief != r.token {
+		t.Fatal("the brief carries another token")
+	}
+
+	// The agent-facing role: usage of the schema and DML on its tables.
+	pw := randomName(t, "pw")
+	for _, stmt := range []string{
+		"CREATE ROLE " + qr + " LOGIN PASSWORD '" + pw + "'",
+		"GRANT USAGE ON SCHEMA " + qs + " TO " + qr,
+		"GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA " + qs + " TO " + qr,
+	} {
+		if _, err := admin.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cc := adminCfg.ConnConfig
+	r.passfile = filepath.Join(t.TempDir(), "pgpass")
+	line := fmt.Sprintf("%s:%d:%s:%s:%s\n", cc.Host, cc.Port, cc.Database, r.role, pw)
+	if err := os.WriteFile(r.passfile, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func (r *rig) live(t *testing.T) *store.StageRun {
+	t.Helper()
+	v, err := r.engine.Status(context.Background(), r.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v.Live
+}
+
+// dsn is the role's connection string: no password, which the passfile
+// gives.
+func (r *rig) dsn() string {
+	cc := adminCfg.ConnConfig
+	return fmt.Sprintf("host=%s port=%d dbname=%s user=%s sslmode=disable", cc.Host, cc.Port, cc.Database, r.role)
+}
+
+func (r *rig) args(agent string) []string {
+	a := []string{"--store", r.dsn(), "--schema", r.schema, "--harness", harnessName, "--owner", adminCfg.ConnConfig.User}
+	if agent != "" {
+		a = append(a, "--agent", agent)
+	}
+	return a
+}
+
+func lines(msgs ...any) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		j, _ := json.Marshal(m)
+		b.Write(j)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+var initialize = map[string]any{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": map[string]any{
+	"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "test", "version": "1"},
+}}
+
+func completeCall(id int, tok string) map[string]any {
+	return map[string]any{"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": map[string]any{
+		"name": "stage_complete", "arguments": map[string]any{"token": tok, "outcome": "drafted", "fields": map[string]any{"pr": "u"}},
+	}}
+}
+
+type toolAnswer struct {
+	ID     int `json:"id"`
+	Result struct {
+		Content []struct{ Text string } `json:"content"`
+		IsError bool                    `json:"isError"`
+	} `json:"result"`
+}
+
+// answers reads the tools/call answers from the output, the initialize
+// answer skipped.
+func answers(t *testing.T, out string) []toolAnswer {
+	t.Helper()
+	var got []toolAnswer
+	sc := bufio.NewScanner(strings.NewReader(out))
+	for sc.Scan() {
+		var a toolAnswer
+		if err := json.Unmarshal(sc.Bytes(), &a); err != nil {
+			t.Fatalf("not JSON on stdout: %q", sc.Text())
+		}
+		if a.ID != 0 {
+			got = append(got, a)
+		}
+	}
+	return got
+}
+
+// The binary's own code, in process: it attaches as the role and completes.
+func TestRunCompletes(t *testing.T) {
+	r := newRig(t)
+	t.Setenv("PGPASSFILE", r.passfile)
+	var out, errw bytes.Buffer
+	in := strings.NewReader(lines(initialize, completeCall(1, r.token)))
+	if code := run(context.Background(), r.args("drafter"), in, &out, &errw); code != 0 || errw.Len() != 0 {
+		t.Fatalf("exit %d, %q", code, errw.String())
+	}
+	got := answers(t, out.String())
+	if len(got) != 1 || got[0].Result.IsError || !strings.HasPrefix(got[0].Result.Content[0].Text, "Recorded outcome drafted.") {
+		t.Fatalf("answers %+v", got)
+	}
+	if live := r.live(t); live == nil || live.Stage != "check" {
+		t.Fatalf("live = %+v", live)
+	}
+}
+
+func TestRunRefusesTheSchema(t *testing.T) {
+	r := newRig(t)
+	t.Setenv("PGPASSFILE", r.passfile)
+	args := r.args("")
+	args[7] = "someone_else" // --owner
+	var errw bytes.Buffer
+	if code := run(context.Background(), args, strings.NewReader(""), io.Discard, &errw); code != 1 ||
+		!strings.Contains(errw.String(), "cannot open the store") || !strings.Contains(errw.String(), "someone_else") {
+		t.Fatalf("exit %d, %q", code, errw.String())
+	}
+}
+
+// --- the binary, as a harness runs it ----------------------------------------------
+
+// build builds sekaisen-mcp into the test's own folder.
+func build(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "sekaisen-mcp")
+	out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput() //nolint:gosec // the go tool building this package into the test's folder
+	if err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	return bin
+}
+
+// child runs the binary over pipes, with no environment but the passfile's
+// path, writes input, closes its stdin and returns its exit code, stdout
+// and stderr.
+func child(t *testing.T, bin string, r *rig, agent, input string) (int, string, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	// The context kills a child that outlives it.
+	cmd := exec.CommandContext(ctx, bin, r.args(agent)...) //nolint:gosec // the binary this test built, with the test's own arguments
+	cmd.Env = []string{"PGPASSFILE=" + r.passfile}
+	cmd.Stdin = strings.NewReader(input)
+	var out, errw bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errw
+	err := cmd.Run()
+	code := 0
+	if err != nil {
+		ee, ok := err.(*exec.ExitError) //nolint:errorlint // Run returns the *exec.ExitError itself
+		if !ok {
+			t.Fatal(err)
+		}
+		code = ee.ExitCode()
+	}
+	return code, out.String(), errw.String()
+}
+
+func TestBinaryEndToEnd(t *testing.T) {
+	pg(t)
+	bin := build(t)
+	for _, c := range []struct {
+		name, agent string
+	}{
+		{"with its agent", "drafter"},
+		{"without an agent", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			adapterRun := r.live(t).AdapterRunID
+			if c.agent != "" {
+				// Another agent's server is refused the stage, and records
+				// nothing.
+				code, out, errs := child(t, bin, r, "checker", lines(initialize, completeCall(1, r.token)))
+				got := answers(t, out)
+				if code != 0 || errs != "" || len(got) != 1 || !got[0].Result.IsError {
+					t.Fatalf("another agent: exit %d, %q, %+v", code, errs, got)
+				}
+				if live := r.live(t); live.Stage != "draft" || live.State != store.StateWorking {
+					t.Fatalf("after the refusal: %+v", live)
+				}
+			}
+			code, out, errs := child(t, bin, r, c.agent, lines(initialize, completeCall(1, r.token), completeCall(2, r.token)))
+			got := answers(t, out)
+			if code != 0 || errs != "" || len(got) != 2 {
+				t.Fatalf("exit %d, %q, %q", code, errs, out)
+			}
+			if got[0].Result.IsError || !strings.HasPrefix(got[0].Result.Content[0].Text, "Recorded outcome drafted.") ||
+				!strings.HasPrefix(got[1].Result.Content[0].Text, "Already recorded: outcome drafted.") {
+				t.Fatalf("answers %+v", got)
+			}
+			// The dispatching engine sees the completion and goes on.
+			r.harness.SetOutcome(adapterRun, adapter.RunOutcome{State: adapter.StateEnded, Ending: adapter.EndingOK})
+			if err := r.engine.Tick(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			calls := r.harness.Calls()
+			if len(calls) != 2 || !strings.Contains(calls[1].Message, "Check the draft") {
+				t.Fatalf("%d turns", len(calls))
+			}
+		})
+	}
+}
+
+// A binary built for another schema version refuses to start, and leaves
+// the schema as it was.
+func TestBinaryRefusesAnotherVersion(t *testing.T) {
+	r := newRig(t)
+	bin := build(t)
+	meta := pgx.Identifier{r.schema}.Sanitize() + ".meta"
+	if _, err := pg(t).Exec(context.Background(), "UPDATE "+meta+" SET value = '999' WHERE key = 'schema_version'"); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := child(t, bin, r, "", lines(initialize))
+	if code != 1 || out != "" || !strings.Contains(errs, "written by a newer sekaisen") {
+		t.Fatalf("exit %d, %q, %q", code, out, errs)
+	}
+	var v string
+	if err := pg(t).QueryRow(context.Background(), "SELECT value FROM "+meta+" WHERE key = 'schema_version'").Scan(&v); err != nil || v != "999" {
+		t.Fatalf("schema_version = %q, %v", v, err)
+	}
+}
