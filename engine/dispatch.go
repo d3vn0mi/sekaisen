@@ -137,14 +137,13 @@ func (e *Engine) send(ctx context.Context, p *prepared, caps adapter.Capabilitie
 // A row written since this engine's lease, by anyone, is no longer held
 // and is left as it is: every write moves the version on, so the version
 // alone tells a cancel, a recorded turn or another engine's take-over. A
-// pause on a reservation this pass made is
-// recorded, as recordWait records it, which releases the reservation: no
-// turn was sent under its sequence. A reservation taken over (after an
-// abandoned call, a start error or a restart) may have a turn live in the
-// harness under the same sequence: it is not sent, it stays reserved, so
-// it keeps its lane and session slot for the rest of the pause, and only
-// this engine's lease is cleared, so the next pass of any one engine tries
-// again.
+// pause on a reservation this pass made is recorded, as recordWait records
+// it, which releases the reservation: no turn was sent under its sequence.
+// A reservation taken over (after an abandoned call, a start error or a
+// restart) may have a turn live in the harness under the same sequence: it
+// is not sent, it stays reserved, so it keeps its lane and session slot for
+// the rest of the pause, and only this engine's lease is cleared, so the
+// next pass of any one engine tries again.
 func (c *txc) recheck(p *prepared, caps adapter.Capabilities, lease time.Duration) (store.StageRun, bool, error) {
 	sr, ok, err := c.tx.StageRun(c.ctx, p.stageRunID)
 	if err != nil || !ok || sr.Version != p.version {
@@ -303,14 +302,13 @@ func (rc *runc) firstTurn(sr store.StageRun, stage *format.AgentStage, tok strin
 // another engine that took it over once the lease lapsed, is left as it
 // is, so a late answer does not move the row under its new holder. A row
 // that moved on (canceled, say) is not reserved by anyone: the failure is
-// recorded against its real state. text
-// is the error as harnessText keeps it, so it compares with the stored
-// one. When the harness answered the call, it has ended, so the lease is
-// cleared, and the next pass of any one engine sends the turn again. An
-// abandoned call (no answer within the call timeout) may still be in the
-// harness: the lease is kept until it lapses. The error is logged once,
-// and again only when it changes, so a harness down for hours does not
-// grow the log every tick.
+// recorded against its real state. The text is the error as harnessText
+// keeps it, so it compares with the stored one. When the harness answered
+// the call, it has ended, so the lease is cleared, and the next pass of any
+// one engine sends the turn again. An abandoned call (no answer within the
+// call timeout) may still be in the harness: the lease is kept until it
+// lapses. The error is logged once, and again only when it changes, so a
+// harness down for hours does not grow the log every tick.
 func (c *txc) recordStartError(p *prepared, text string, abandoned bool) error {
 	sr, ok, err := c.tx.StageRun(c.ctx, p.stageRunID)
 	if err != nil || !ok || (sr.Version != p.version && reservation(sr)) {

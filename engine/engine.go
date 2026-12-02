@@ -66,7 +66,11 @@ type Options struct {
 	// new turn key.
 	TokenSecret []byte
 	// CallTimeout bounds every harness call and host function; 30s when
-	// zero.
+	// zero. It also sets the reservation lease, three call timeouts (90s at
+	// the default): how long a crashed or abandoned reservation waits before
+	// any engine resends it. Engines on different hosts need clocks within
+	// one call timeout of each other, since the lease is compared with each
+	// engine's own clock.
 	CallTimeout time.Duration
 	// Concurrency is how many calls one tick pass makes at once; 4 when
 	// zero.

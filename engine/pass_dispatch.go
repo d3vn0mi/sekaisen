@@ -16,13 +16,13 @@ import (
 // a turn, in admission order. A pause holds a stage run before the
 // scheduler sees it: it records why it waits, and its deadline stops
 // running down. A reservation is the exception. One whose lease is live
-// is another engine's, which may be inside its harness call: it counts,
-// and is otherwise left alone, no candidate. One whose lease lapsed or was
-// cleared reaches the scheduler as it is, and a refusal of it is not
-// recorded. A pause found on it just before its call is recorded only when
-// the pass made it; one taken over stays reserved, since a turn sent
-// before under its sequence may be live.
-// One whose deadline passed while nothing held it times out
+// (another engine's, or this engine's own after an abandoned call) may
+// have a call in the harness: it counts, and is otherwise left alone, no
+// candidate. One whose lease lapsed or was cleared reaches the scheduler
+// as it is, and a refusal of it is not recorded. A pause found on it just
+// before its call is recorded only when the pass made it; one taken over
+// stays reserved, since a turn sent before under its sequence may be
+// live. A stage run whose deadline passed while nothing held it times out
 // and takes no lane. The scheduler decides the rest, and the dispatch of
 // every admitted one is recorded in the same transaction, under the
 // store's dispatch lock, with this engine's lease, so another engine's
@@ -166,10 +166,11 @@ func (c *txc) reserve(p *dispatchWork, secret []byte, caps adapter.Capabilities,
 
 // reserveOne claims an admitted stage run, takes it off its wait and
 // records its dispatch, with this engine's lease. Nil is a stage run with
-// no turn to start: claimed by another transaction, held by another
-// engine's live lease, no longer the submitted attempt the pass read, past
-// its deadline once a hold is released (left in p's expired), or rejected
-// for a brief that can never be rendered.
+// no turn to start: claimed by another transaction, held by a live lease
+// (another engine's, or this engine's own after an abandoned call), no
+// longer the submitted attempt the pass read, past its deadline once a hold
+// is released (left in p's expired), or rejected for a brief that can never
+// be rendered.
 func (c *txc) reserveOne(p *dispatchWork, a agentSlot, secret []byte, caps adapter.Capabilities, until time.Time) (*prepared, error) {
 	claimed, ok, err := c.tx.ClaimStageRun(c.ctx, a.slot.StageRun.ID)
 	if err != nil || !ok {
@@ -200,8 +201,8 @@ func (c *txc) reserveOne(p *dispatchWork, a agentSlot, secret []byte, caps adapt
 	return t, nil
 }
 
-// leased reports whether sr is a reservation another engine's lease holds
-// at now.
+// leased reports whether sr is a reservation a live lease holds at now:
+// another engine's, or this engine's own after an abandoned call.
 func leased(sr store.StageRun, now time.Time) bool {
 	return reservation(sr) && sr.ReservedUntil.After(now)
 }
@@ -250,10 +251,11 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 	// and also when a pause now holds it. A pause is recorded on a
 	// reservation only by the engine that made it in its own pass, just
 	// before the call; one taken over is never recorded paused, and keeps
-	// its lane and session slot. One another engine's live lease holds is
-	// no candidate: that engine may be inside its harness call. Nor is one
-	// a live pause holds: nobody holds its lease, and taking it only to
-	// give it back would write the row on every tick.
+	// its lane and session slot. One a live lease holds (another engine's,
+	// or this engine's own after an abandoned call) is no candidate: a call
+	// may be inside the harness. Nor is one a live pause holds: nobody holds
+	// its lease, and taking it only to give it back would write the row on
+	// every tick.
 	isReserved, held := map[string]bool{}, map[string]bool{}
 	for _, sr := range reserved {
 		s, ok, err := d.describe(sr)
