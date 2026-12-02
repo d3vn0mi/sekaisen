@@ -23,6 +23,10 @@ const reconcileGraceCalls = 10
 type reconciliation struct {
 	mu      sync.Mutex
 	stocked bool
+	// stock counts the stocks taken. A turn is taken out of pending only
+	// under the stock it was read from, so a read that began before a
+	// Resettle took a new stock cannot take a turn out of it.
+	stock int
 	// order is the stock in the store's order; pending holds the ids of it
 	// not settled yet.
 	order   []string
@@ -56,6 +60,29 @@ type reconciliation struct {
 // or ctx's once it ends; what one stage run could not do is reported
 // through OnError.
 func (e *Engine) Reconcile(ctx context.Context) error {
+	return e.reconcile(ctx, false)
+}
+
+// Resettle settles the turns in flight again, as after a restart of the
+// harness under a running engine, which a host calls when its harness says
+// so: it takes a fresh stock of every agent stage run with a turn in flight,
+// started since Reconcile or not, and settles each as Reconcile settles the
+// start-up turns, under engine:reconcile. A turn that ended is classified,
+// one the harness no longer knows ends lost (even past its deadline), one
+// still running is kept, and a turn that cannot be read yet is left to the
+// ticks, which settle it the same way.
+//
+// A call made while a reconciliation (Reconcile's or Resettle's) is in
+// progress shares it, as Reconcile does, and returns its error, or its own
+// ctx's once ctx ends first; a tick waits for it. A completion-only engine
+// has nothing to settle. The errors are those of Reconcile.
+func (e *Engine) Resettle(ctx context.Context) error {
+	return e.reconcile(ctx, true)
+}
+
+// reconcile is Reconcile, and Resettle when restock is set: the stock is
+// then taken again, whether or not it was taken before.
+func (e *Engine) reconcile(ctx context.Context, restock bool) error {
 	if e.completionOnly {
 		return nil
 	}
@@ -70,9 +97,10 @@ func (e *Engine) Reconcile(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
-	if !rs.stocked {
+	if !rs.stocked || restock {
 		// Taken under the lock, so no tick reads a start-up turn outside
-		// the stock while it is taken.
+		// the stock while it is taken. A restock keeps nothing of the last
+		// one: what is still in flight is in the new one.
 		var ids []string
 		if err := e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 			var err error
@@ -83,11 +111,12 @@ func (e *Engine) Reconcile(ctx context.Context) error {
 			return err
 		}
 		rs.order, rs.pending, rs.stocked = ids, make(map[string]bool, len(ids)), true
+		rs.stock++
 		for _, id := range ids {
 			rs.pending[id] = true
 		}
 	}
-	ids := rs.pendingIDs()
+	ids, stock := rs.pendingIDs(), rs.stock
 	p := &pass{done: make(chan struct{})}
 	rs.running = p
 	rs.mu.Unlock()
@@ -97,7 +126,7 @@ func (e *Engine) Reconcile(ctx context.Context) error {
 		rs.mu.Unlock()
 		close(p.done)
 	}()
-	p.err = e.settleTurns(ctx, ids)
+	p.err = e.settleTurns(ctx, ids, stock)
 	return p.err
 }
 
@@ -114,24 +143,26 @@ func (rs *reconciliation) pendingIDs() []string {
 }
 
 // settling reports whether the stage run id is a start-up turn not settled
-// yet.
-func (e *Engine) settling(id string) bool {
+// yet, and the stock it is read under.
+func (e *Engine) settling(id string) (bool, int) {
 	e.recon.mu.Lock()
 	defer e.recon.mu.Unlock()
-	return e.recon.pending[id]
+	return e.recon.pending[id], e.recon.stock
 }
 
 // settled takes the stage run id out of the turns reconciliation has yet
-// to settle.
-func (e *Engine) settled(id string) {
+// to settle, unless a stock newer than stock has been taken since.
+func (e *Engine) settled(id string, stock int) {
 	e.recon.mu.Lock()
 	defer e.recon.mu.Unlock()
-	delete(e.recon.pending, id)
+	if e.recon.stock == stock {
+		delete(e.recon.pending, id)
+	}
 }
 
 // settleTurns reads each start-up turn of ids, up to Concurrency at once,
 // then asks for the aborts due.
-func (e *Engine) settleTurns(ctx context.Context, ids []string) error {
+func (e *Engine) settleTurns(ctx context.Context, ids []string, stock int) error {
 	if len(ids) > tickBatch {
 		e.report(fmt.Sprintf("reconciling %d turns in flight", len(ids)), nil)
 	}
@@ -146,7 +177,7 @@ func (e *Engine) settleTurns(ctx context.Context, ids []string) error {
 		known = &caps
 	}
 	if err := eachLimit(ctx, ids, e.concurrency, func(id string) error {
-		if err := e.settleTurn(ctx, id, known); err != nil && ctx.Err() == nil {
+		if err := e.settleTurn(ctx, id, stock, known); err != nil && ctx.Err() == nil {
 			e.report(errorText(err), err)
 		}
 		return ctx.Err()
@@ -159,9 +190,9 @@ func (e *Engine) settleTurns(ctx context.Context, ids []string) error {
 	return e.flushAborts(ctx, caps)
 }
 
-// settleTurn reads the start-up turn of the stage run id, unless the stage
-// run is no longer working.
-func (e *Engine) settleTurn(ctx context.Context, id string, caps *adapter.Capabilities) error {
+// settleTurn reads the start-up turn of the stage run id, of the stock
+// stock, unless the stage run is no longer working.
+func (e *Engine) settleTurn(ctx context.Context, id string, stock int, caps *adapter.Capabilities) error {
 	var sr store.StageRun
 	var found bool
 	if err := e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
@@ -172,7 +203,7 @@ func (e *Engine) settleTurn(ctx context.Context, id string, caps *adapter.Capabi
 		return err
 	}
 	if !found || sr.State != store.StateWorking {
-		e.settled(id)
+		e.settled(id, stock)
 		return nil
 	}
 	return e.observe(ctx, sr, caps)
@@ -199,7 +230,7 @@ func (e *Engine) awaitReconcile(ctx context.Context) error {
 // working: a completion or a cancel settled them meanwhile.
 func (e *Engine) pruneSettled(ctx context.Context) error {
 	e.recon.mu.Lock()
-	ids := e.recon.pendingIDs()
+	ids, stock := e.recon.pendingIDs(), e.recon.stock
 	e.recon.mu.Unlock()
 	if len(ids) == 0 {
 		return nil
@@ -220,7 +251,7 @@ func (e *Engine) pruneSettled(ctx context.Context) error {
 		return err
 	}
 	for _, id := range done {
-		e.settled(id)
+		e.settled(id, stock)
 	}
 	return nil
 }

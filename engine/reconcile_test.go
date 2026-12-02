@@ -326,7 +326,7 @@ func TestReconcile(t *testing.T) {
 		})
 		e := r.restarted(t, h)
 		reconcile(t, e)
-		if !e.settling(r.rows(t, id)[0].ID) {
+		if settling, _ := e.settling(r.rows(t, id)[0].ID); !settling {
 			t.Error("the turn was taken as settled")
 		}
 		state = adapter.StateUnknown

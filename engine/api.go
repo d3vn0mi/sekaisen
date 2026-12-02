@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/internal/limits"
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
@@ -37,9 +38,12 @@ type StartOptions struct {
 // format.ValidateJSON reads one and stored as JSON.stringify writes it.
 //
 // A refusal wraps ErrInvalid: an engine that only takes completions, a
-// pipeline with no definition loaded or one with problems, and inputs that
-// do not validate. Any other error is the store's, or a definition whose
-// pipeline file and briefs do not load again to its hash. A transaction
+// pipeline with no definition loaded or one with problems, a provider
+// policy other than fleet on a harness that cannot report which provider
+// ran a turn, and inputs that do not validate. Any other error is the
+// store's, the harness's when its capabilities cannot be read for such a
+// policy, or a definition whose pipeline file and briefs do not load again
+// to its hash. A transaction
 // that keeps losing to concurrent ones is tried four times in all, then
 // the error wraps store.ErrConflict.
 func (e *Engine) StartRun(ctx context.Context, pipelineID string, inputs any, o StartOptions) (string, error) {
@@ -54,6 +58,9 @@ func (e *Engine) StartRun(ctx context.Context, pipelineID string, inputs any, o 
 		return "", refuse(ErrInvalid, "definition %s has problems: %s", pipelineID, strings.Join(loaded.Problems, "; "))
 	}
 	def := loaded.Def
+	if err := e.holdsPolicy(ctx, pipelineID, def.Providers); err != nil {
+		return "", err
+	}
 	raw, err := normalInputs(def, inputs)
 	if err != nil {
 		return "", err
@@ -111,6 +118,23 @@ func (e *Engine) StartRun(ctx context.Context, pipelineID string, inputs any, o 
 		return "", err
 	}
 	return runID, nil
+}
+
+// holdsPolicy refuses a provider policy the harness cannot hold a run to:
+// any but fleet needs the provider each turn ran on. Only such a policy
+// reads the capabilities, so a fleet run starts while the harness is down.
+func (e *Engine) holdsPolicy(ctx context.Context, pipelineID string, p format.Providers) error {
+	if p.Policy != format.PolicySubscription && p.Policy != format.PolicyAllow {
+		return nil
+	}
+	caps, err := e.capabilities(ctx)
+	if err != nil {
+		return err
+	}
+	if reason, refused := limits.RuntimeUnreported(p, caps); refused {
+		return refuse(ErrInvalid, "pipeline %s cannot start: %s", pipelineID, reason)
+	}
+	return nil
 }
 
 // normalInputs reads inputs once into a JSON value, checks it against the

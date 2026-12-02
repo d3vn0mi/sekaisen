@@ -32,7 +32,8 @@ import (
 // the reservation. After a crash the reservation waits for its lease to
 // lapse. A pause releases only a reservation never sent under its
 // sequence: a turn sent before may be live in the harness, whatever became
-// of the call.
+// of the call. A start error wrapping adapter.ErrMaybeStarted counts as an
+// abandoned call, not an answered one.
 
 // leaseCalls is how many call timeouts a lease lasts: the holder renews it
 // just before its two calls, openSession and startTurn, each bounded by one
@@ -113,9 +114,11 @@ func (e *Engine) send(ctx context.Context, p *prepared, caps adapter.Capabilitie
 	}
 	if err != nil {
 		// A call abandoned at the call timeout was not answered and may
-		// still be in the harness: its lease stays until it lapses.
+		// still be in the harness, and so may one the harness says may
+		// have started (its answer was lost): its lease stays until it
+		// lapses.
 		var timedOut *timeoutError
-		abandoned := errors.As(err, &timedOut)
+		abandoned := errors.As(err, &timedOut) || errors.Is(err, adapter.ErrMaybeStarted)
 		return e.commit(ctx, func(c *txc) error {
 			return c.recordStartError(p, harnessText(errorText(err), p.token), abandoned)
 		})

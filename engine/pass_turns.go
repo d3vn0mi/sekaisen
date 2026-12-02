@@ -68,7 +68,9 @@ func (e *Engine) observeTurns(ctx context.Context, caps *adapter.Capabilities) e
 // deadline times out; otherwise the turn's end, once the harness reports
 // it, is recorded. A turn the harness no longer knows is left to its
 // deadline, unless its stage run completed, when there is nothing left to
-// learn. A read that fails is tried again on the next tick.
+// learn. A turn the harness reports it cut itself (ending lost) ends the
+// attempt lost, with its retry policy. A read that fails is tried again on
+// the next tick.
 //
 // A start-up turn reconciliation has not settled yet is settled here as
 // reconciliation would, with its transitions named engine:reconcile: a
@@ -80,7 +82,7 @@ func (e *Engine) observeTurns(ctx context.Context, caps *adapter.Capabilities) e
 // lands: one that loses to another transaction or meets a store error
 // leaves it for the next pass, under the same actor.
 func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.Capabilities) error {
-	settling := e.settling(sr.ID)
+	settling, stock := e.settling(sr.ID)
 	actor := ""
 	if settling {
 		actor = reconcileActor
@@ -91,13 +93,17 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 		return e.timeOut(ctx, sr, caps, "")
 	}
 	graceOver := overdue && now.After(sr.DeadlineAt.Add(reconcileGraceCalls*e.callTimeout))
+	// done takes a start-up turn out of what reconciliation has yet to
+	// settle, under the stock it was read under: a read that began before
+	// a Resettle took a new stock leaves the turn in it.
+	done := func() { e.settled(sr.ID, stock) }
 	// settle commits body, then, once it landed, takes the turn out of
 	// what reconciliation has yet to settle.
 	settle := func(body func(c *txc) error) error {
 		if err := e.commit(ctx, body); err != nil {
 			return err
 		}
-		e.settled(sr.ID)
+		done()
 		return nil
 	}
 	giveUp := func() error {
@@ -105,7 +111,7 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 		if err != nil {
 			return err
 		}
-		e.settled(sr.ID)
+		done()
 		return e.abortTurn(ctx, req, caps)
 	}
 	if caps == nil {
@@ -144,7 +150,20 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 			})
 		}
 		return nil
-	case adapter.StateRunning, adapter.StateEnded:
+	case adapter.StateEnded:
+		// A turn the harness itself cut ends lost, as an unknown one does
+		// at start-up; a start-up turn even past its deadline (any other
+		// timed out above, before it was read).
+		if o.Ending == adapter.EndingLost {
+			if sr.State != store.StateWorking {
+				return settle(func(c *txc) error { return c.forgetTurn(sr) })
+			}
+			return settle(func(c *txc) error {
+				c.actor = actor
+				return c.recordLost(sr)
+			})
+		}
+	case adapter.StateRunning:
 	default:
 		// A state the harness should not report: read again later.
 		return nil
@@ -153,7 +172,7 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 		return giveUp()
 	}
 	if o.State == adapter.StateRunning {
-		e.settled(sr.ID)
+		done()
 		return nil
 	}
 	tok := e.tokenOf(sr.IdempotencyKey)
