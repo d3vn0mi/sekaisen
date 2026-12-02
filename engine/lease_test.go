@@ -536,6 +536,52 @@ func TestPausedFreeReservationLeftAlone(t *testing.T) {
 	}
 }
 
+// A pause written between the admission transaction and the call, on a
+// reservation the pass took over, is not recorded on it: a turn sent
+// before under its sequence may be live, so the row stays a reservation,
+// with no wait reason and no hold, keeping its lane and session slot, and
+// only the pass's own lease is cleared. Z, ahead of X in admission order,
+// hits the limit inside its own call, which is what the recheck before
+// X's call is for. Once the pause lifts, X goes out under its first key.
+func TestPauseMidPassKeepsATakenReservation(t *testing.T) {
+	r := newRig(t, agentSrc(""), nil)
+	lanes(r, 2)
+	z := r.start(t, "draft", nil)
+	r.advance(t, time.Millisecond)
+	x := r.start(t, "draft", nil)
+	xID := r.live(t, x).ID
+	// Sent before by an engine whose lease has lapsed.
+	edit(t, r.st, xID, func(sr *store.StageRun) { sr.DispatchSeq, sr.ReservedUntil = 1, t0 })
+	zKey, xKey := z+":draft:1", x+":draft:1"
+	r.h.BeforeStart(func(_ context.Context, p adapter.StartTurn) error {
+		if p.IdempotencyKey == zKey {
+			putLimit(t, r.st, store.Limit{Scope: "provider", Key: "included", PausedUntil: t0.Add(time.Hour), Reason: "limit", SetAt: t0})
+		}
+		return nil
+	})
+	r.tick(t)
+	if got := keys(r); !reflect.DeepEqual(got, []string{zKey}) {
+		t.Errorf("calls %q", got)
+	}
+	sr := r.live(t, x)
+	if !reservation(sr) || !sr.ReservedUntil.IsZero() || !sr.HeldSince.IsZero() || sr.DispatchSeq != 1 {
+		t.Errorf("x after the pause found before its call: %+v", sr)
+	}
+	if got := startFailures(t, r, x); len(got) != 0 {
+		t.Errorf("start failures logged %q", got)
+	}
+
+	r.advance(t, time.Hour)
+	r.tick(t)
+	if got := keys(r); !reflect.DeepEqual(got, []string{zKey, xKey}) {
+		t.Errorf("calls after the pause %q", got)
+	}
+	if sr := r.live(t, x); sr.State != store.StateWorking || sr.DispatchSeq != 1 {
+		t.Errorf("x after the pause: %+v", sr)
+	}
+	noReports(t, r)
+}
+
 // A start error answered after the engine's lease lapsed, once another
 // engine has taken the reservation over, writes nothing: no error text, no
 // log entry, no lease change, so the new holder's version still holds,

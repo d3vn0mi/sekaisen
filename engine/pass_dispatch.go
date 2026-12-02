@@ -247,11 +247,13 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 	in := AdmitInput{Now: now, Capabilities: caps}
 	lanes := map[string]bool{}
 	// Every reservation counts, however far down the candidate pages it is,
-	// and also when a pause now holds it: only the engine holding it may
-	// record the pause, just before its call. One another engine's live
-	// lease holds is no candidate: that engine may be inside its harness
-	// call. Nor is one a live pause holds: nobody holds its lease, and
-	// taking it only to give it back would write the row on every tick.
+	// and also when a pause now holds it. A pause is recorded on a
+	// reservation only by the engine that made it in its own pass, just
+	// before the call; one taken over is never recorded paused, and keeps
+	// its lane and session slot. One another engine's live lease holds is
+	// no candidate: that engine may be inside its harness call. Nor is one
+	// a live pause holds: nobody holds its lease, and taking it only to
+	// give it back would write the row on every tick.
 	isReserved, held := map[string]bool{}, map[string]bool{}
 	for _, sr := range reserved {
 		s, ok, err := d.describe(sr)
