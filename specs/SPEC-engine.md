@@ -225,8 +225,8 @@ Token vector: a secret of 32 zero bytes and the key `r_0000000000AA:draft:1` giv
 
 - `Engine.Resettle(ctx context.Context) error` takes a fresh stock of the turns in flight and
   settles them as start-up reconciliation does (actor `engine:reconcile`: ended turns classified,
-  unknown ones ended `lost`, running ones kept). It shares a reconciliation in progress, as
-  `Reconcile` does. A host calls it when its harness says it restarted under a running engine.
+  unknown ones ended `lost`, running ones kept). It waits for a reconciliation in progress and then
+  takes its own stock, so a turn read before the harness restarted is read again. A host calls it when its harness says it restarted under a running engine.
 - An ended outcome with ending `lost` ends the attempt `lost` at any tick (actor
   `engine:reconcile` when the turn is a start-up turn, else the engine's), with the retry policy.
 - A `StartTurn` error that wraps `adapter.ErrMaybeStarted` is handled as an abandoned call: its
