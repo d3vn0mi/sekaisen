@@ -73,28 +73,39 @@ Secrets are passed as file paths, never values, and are never logged.
 - **Outcomes.** A ledger row maps to `running`, `ended` (`ok`, `error`, `timeout`, `killed`, with the
   error text: `tasks.get` when the summary's 120 characters may have cut it), or `unknown` when no row
   carries the run id. A turn cut by a gateway restart (its error is the gateway's restart or drain
-  text) reads as `unknown`, as in the reference, so reconciliation ends it `lost`.
-- **Gateway restarts.** The engine outlives the gateway, so start-up reconciliation alone would leave
-  restart-cut turns to their deadlines. `Engine.Resettle(ctx)` (new, see below) settles every turn in
-  flight as start-up reconciliation does; a host calls it on each value from `Reconnected()`.
+  text) is `ended` with ending `lost`, so the engine ends the attempt `lost` on its next tick
+  whichever way it meets the turn: reading it, or finding it in the ledger on a resend (the key is
+  then returned as started, and its next read is `lost`).
+- **Gateway restarts.** The engine outlives the gateway. Cut turns read `lost` (above); a turn the
+  gateway accepted but never wrote to its ledger reads `unknown`, which a normal tick leaves to its
+  deadline. So a host calls `Engine.Resettle(ctx)` (`SPEC-engine.md`) on each value from
+  `Reconnected()`, which ends such turns `lost`. `Reconnected()` has a buffer of one and coalesces,
+  so a slow host never misses a restart.
+- **Ambiguous starts.** A connection that drops after an `agent` request was sent and before its
+  acceptance arrived returns an error wrapping `adapter.ErrMaybeStarted`, so the turn keeps its
+  reservation lease (the step-4 single-holder rule); a refused request is an ordinary error.
 - **Resend.** Before sending a key again, the adapter looks it up in the ledger; a turn already there
   is returned as started, so a gateway restart that lost the in-memory dedupe cannot start a key
   twice. (A sub-second window between the gateway accepting a turn and writing its ledger row
   remains; the reservation lease keeps other engines out of it.)
 - **Provider policy.** The runtime is reported only when the gateway says which provider ran.
-  Until a live check confirms that a fallback to another provider shows there, a pipeline with
-  `providers: subscription` or `allow` is refused by the adapter's host check with a message saying
-  why (`fleet` pipelines run).
+  Until a live check confirms that a fallback to another provider shows there, the adapter reports
+  `ReportsRuntime: false`, so the engine refuses a pipeline with `providers: subscription` or
+  `allow` with a message saying why (`fleet` pipelines run). Fail-safe: nothing for a host to
+  forget.
+- **Credential files.** The identity and device-token files are created with mode 0600 and written
+  atomically; an existing one that is group- or world-readable is refused.
 
-## Engine change
+## Engine and adapter changes
 
-`Engine.Resettle(ctx context.Context) error` takes a fresh stock of the turns in flight and settles
-them exactly as start-up reconciliation does (actor `engine:reconcile`): ended turns are classified,
-unknown ones end `lost`, running ones are kept. It shares a reconciliation already in progress, as
-`Reconcile` does.
+`Engine.Resettle`, the `lost` ending, `adapter.ErrMaybeStarted` and `Capabilities.ReportsRuntime`
+are specified in `SPEC-engine.md` and `SPEC-adapter.md`.
 
 ## Tests
 
+- Every frame the client sends and the fake gateway answers validates against the gateway's
+  published `protocol.schema.json` at a pinned version (vendored if its licence permits, else
+  fetched by the test from the pinned package), so a misread of the protocol fails on both sides.
 - A fake gateway (a WebSocket server in the test speaking the protocol subset from recorded frames):
   handshake and pairing (bootstrap, then device token), challenge signing against the documented
   payload, protocol mismatch, each adapter call's request and its mapping of answers, `UNAVAILABLE`,
@@ -105,9 +116,11 @@ unknown ones end `lost`, running ones are kept. It shares a reconciliation alrea
   reconciliation in progress.
 - End to end with the fake gateway, PostgreSQL and `sekaisen-mcp`: a run of the conformance
   `happy` pipeline completes; a gateway restart mid-turn ends the attempt `lost` and the retry
-  completes.
-- A live check against a real gateway is not part of CI: it is an owner-approved probe when a host
-  adopts the adapter.
+  completes; a gateway restart between the dispatch's first commit and the record (the resend finds
+  the cut row) does the same; a connection dropped before the acceptance keeps the lease.
+- **Live check before merge (owner-approved, read-only):** pairing approval, the handshake,
+  `tasks.list` and `sessions.describe` against the real gateway; no turns. If it is not run, the PR
+  says plainly that the adapter is unverified against a live gateway.
 
 ## Success Criteria
 

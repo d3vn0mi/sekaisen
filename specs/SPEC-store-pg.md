@@ -35,9 +35,17 @@ type Options struct {
 	// "openclaw@host-a". Required; 1 to 64 characters of [A-Za-z0-9_.@:-]. The first Open
 	// records it; a later Open with another name is refused.
 	Harness string
+	// Owner is the role that owns the schema; required by Attach, ignored by Open. A role that
+	// only commits completions needs DML on the schema's tables and nothing else.
+	Owner string
 }
 
 // Channel is the NOTIFY channel of the schema: "<schema>_transitions".
+// Attach opens an existing schema for a process that only commits completions or reads: it never
+// creates or migrates, refuses a schema version other than its own and another harness name, and
+// checks the schema's owner against o.Owner instead of the current role (build step 5).
+func Attach(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error)
+
 func (s *Store) Channel() string
 
 func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error) error

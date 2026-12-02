@@ -41,7 +41,7 @@ func Serve(ctx context.Context, tools []completion.Tool, caller completion.Calle
 `cmd/sekaisen-mcp` is the binary:
 
 ```text
-sekaisen-mcp --store <dsn> --schema <name> --harness <name> [--agent <id>]
+sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]
 ```
 
 ## Behaviour
@@ -62,8 +62,12 @@ sekaisen-mcp --store <dsn> --schema <name> --harness <name> [--agent <id>]
 - **No secret, no definitions.** The engine runs `CompletionOnly`: it checks a token by its hash in
   the store and completions against the definitions pinned there. The binary refuses a
   `--token-secret` or any definitions flag; there is none.
-- **The store.** `--store` is a PostgreSQL connection string; `--schema` and `--harness` are the
-  schema and the harness name `pgstore.Open` binds to (they must match the dispatching engine's).
+- **The store.** `--store` is a PostgreSQL connection string; `--schema`, `--harness` and
+  `--owner` are what `pgstore.Attach` checks (they must match the dispatching engine's schema).
+  `Attach` never creates or migrates: an agent turn can never upgrade the schema ahead of the
+  engines (see the upgrade rule in `SPEC-store-pg.md`), and the agent-facing role needs DML on the
+  schema's tables only, no DDL and no ownership. A binary built for another schema version
+  refuses to start.
   The connection string must not carry a password: credentials come from peer authentication on a
   socket or from a passfile (`PGPASSFILE`, a path, not a secret), so an agent process never holds a
   database secret in its environment or arguments. `--store` with a password is refused with an
@@ -84,6 +88,8 @@ sekaisen-mcp --store <dsn> --schema <name> --harness <name> [--agent <id>]
   another agent's completion is refused; without it, it is accepted by token.
 - A 1 MiB + 1 byte request is refused without decoding; a call past its deadline commits nothing.
 - `--store` with a password is refused; a bad flag exits 2.
+- `Attach` with a DML-only role: completes; never creates a missing schema; refuses an older or
+  newer schema version, another harness and a schema owned by another role than `--owner`.
 
 ## Success Criteria
 
