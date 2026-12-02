@@ -34,12 +34,13 @@ func TestCapabilities(t *testing.T) {
 	ctx := context.Background()
 	h := New()
 	got, err := h.Capabilities(ctx)
-	want := adapter.Capabilities{TurnCap: 10 * time.Minute, MaxConcurrent: 8, CanAbort: true}
-	if err != nil || got.TurnCap != want.TurnCap || got.MaxConcurrent != want.MaxConcurrent || !got.CanAbort || got.SubscriptionProvider != "" || got.AgentTools != nil {
+	want := adapter.Capabilities{TurnCap: 10 * time.Minute, MaxConcurrent: 8, CanAbort: true, ReportsRuntime: true}
+	if err != nil || got.TurnCap != want.TurnCap || got.MaxConcurrent != want.MaxConcurrent || !got.CanAbort || !got.ReportsRuntime ||
+		got.SubscriptionProvider != "" || got.AgentTools != nil {
 		t.Errorf("Capabilities = %+v, %v", got, err)
 	}
 	h.SetCapabilities(adapter.Capabilities{TurnCap: time.Minute, MaxConcurrent: 1, SubscriptionProvider: "included"})
-	if got, _ := h.Capabilities(ctx); got.SubscriptionProvider != "included" || got.MaxConcurrent != 1 {
+	if got, _ := h.Capabilities(ctx); got.SubscriptionProvider != "included" || got.MaxConcurrent != 1 || got.ReportsRuntime {
 		t.Errorf("after SetCapabilities: %+v", got)
 	}
 	ready := false
@@ -119,6 +120,33 @@ func TestBeforeStart(t *testing.T) {
 	h.BeforeStart(nil)
 	if id := start(t, h, "k2"); id != "fr_2" {
 		t.Errorf("without a hook: %q", id)
+	}
+}
+
+// An AfterStart error is StartTurn's, and the turn stays started under its
+// key, so a resend gets it back, as from a harness that took a request
+// whose answer was lost.
+func TestAfterStart(t *testing.T) {
+	ctx := context.Background()
+	h := New()
+	var seen []string
+	h.AfterStart(func(_ context.Context, p adapter.StartTurn, runID string) error {
+		seen = append(seen, p.IdempotencyKey+"="+runID)
+		return fmt.Errorf("connection closed: %w", adapter.ErrMaybeStarted)
+	})
+	id, err := h.StartTurn(ctx, adapter.StartTurn{IdempotencyKey: "k"})
+	if id != "" || !errors.Is(err, adapter.ErrMaybeStarted) {
+		t.Fatalf("a lost answer: %q, %v", id, err)
+	}
+	if o := read(t, h, "fr_1"); o.State != adapter.StateRunning {
+		t.Errorf("the turn behind a lost answer: %+v", o)
+	}
+	h.AfterStart(nil)
+	if id := start(t, h, "k"); id != "fr_1" {
+		t.Errorf("the resend: %q", id)
+	}
+	if !slices.Equal(seen, []string{"k=fr_1"}) {
+		t.Errorf("hook saw %q", seen)
 	}
 }
 

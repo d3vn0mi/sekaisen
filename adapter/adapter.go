@@ -5,6 +5,7 @@ package adapter
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -22,6 +23,10 @@ type Capabilities struct {
 	// AgentTools returns the tools an agent holds. It is nil when the
 	// harness cannot tell.
 	AgentTools func(ctx context.Context, agent string) ([]string, error)
+	// ReportsRuntime is whether an ended turn's Runtime can be trusted to
+	// name the provider it ran on. A pipeline whose provider policy is not
+	// fleet cannot be held to its policy without it, so it is refused.
+	ReportsRuntime bool
 }
 
 // StartTurn asks the harness to run one turn.
@@ -61,7 +66,16 @@ const (
 	EndingError   Ending = "error"
 	EndingTimeout Ending = "timeout"
 	EndingKilled  Ending = "killed"
+	// EndingLost is a turn the harness itself cut, as by its own restart:
+	// the attempt ends lost, as one the harness no longer knows does.
+	EndingLost Ending = "lost"
 )
+
+// ErrMaybeStarted is what a harness wraps in a StartTurn error when the
+// request may have reached the harness without its answer coming back, as
+// when the connection dropped after sending. The engine treats the call as
+// abandoned rather than answered: the turn may be live under its key.
+var ErrMaybeStarted = errors.New("the turn may have started")
 
 // Runtime names the provider and model a turn ran on.
 type Runtime struct {

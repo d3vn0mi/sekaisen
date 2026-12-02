@@ -45,6 +45,7 @@ type Harness struct {
 
 	onCapabilities func(ctx context.Context) error
 	beforeStart    func(ctx context.Context, p adapter.StartTurn) error
+	afterStart     func(ctx context.Context, p adapter.StartTurn, runID string) error
 	beforeRead     func(ctx context.Context, runID string) error
 	onRead         func(ctx context.Context, runID string) (adapter.RunOutcome, error)
 	onAbort        func(ctx context.Context, runID string) (bool, error)
@@ -56,9 +57,10 @@ var (
 )
 
 // DefaultCapabilities are what a new fake reports: a turn cap of ten
-// minutes, eight turns at once, aborts, and no subscription provider.
+// minutes, eight turns at once, aborts, the runtime of each ended turn
+// reported, and no subscription provider.
 func DefaultCapabilities() adapter.Capabilities {
-	return adapter.Capabilities{TurnCap: 10 * time.Minute, MaxConcurrent: 8, CanAbort: true}
+	return adapter.Capabilities{TurnCap: 10 * time.Minute, MaxConcurrent: 8, CanAbort: true, ReportsRuntime: true}
 }
 
 // New is a fake with DefaultCapabilities and no turns.
@@ -93,6 +95,17 @@ func (h *Harness) BeforeStart(fn func(ctx context.Context, p adapter.StartTurn) 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.beforeStart = fn
+}
+
+// AfterStart installs fn, which runs inside StartTurn once the turn is
+// started under its key, before StartTurn returns. An error from it is
+// StartTurn's error while the turn stays started, as when the answer to a
+// request the harness took is lost on the way back (wrap
+// adapter.ErrMaybeStarted for that). nil removes it.
+func (h *Harness) AfterStart(fn func(ctx context.Context, p adapter.StartTurn, runID string) error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.afterStart = fn
 }
 
 // BeforeRead installs fn, which runs inside ReadRunOutcome before it
@@ -207,7 +220,8 @@ func (h *Harness) OpenSession(_ context.Context, agent, key string) error {
 }
 
 // StartTurn records the call, runs BeforeStart, and returns the run id of
-// the turn under p.IdempotencyKey, starting one when the key is new.
+// the turn under p.IdempotencyKey, starting one when the key is new; then
+// AfterStart, whose error is returned instead.
 func (h *Harness) StartTurn(ctx context.Context, p adapter.StartTurn) (string, error) {
 	h.mu.Lock()
 	h.calls = append(h.calls, copyStart(p))
@@ -218,16 +232,28 @@ func (h *Harness) StartTurn(ctx context.Context, p adapter.StartTurn) (string, e
 			return "", err
 		}
 	}
+	runID, after := h.startUnder(p.IdempotencyKey)
+	if after != nil {
+		if err := after(ctx, copyStart(p), runID); err != nil {
+			return "", err
+		}
+	}
+	return runID, nil
+}
+
+// startUnder is the run id of the turn under key, started when the key is
+// new, and the AfterStart hook.
+func (h *Harness) startUnder(key string) (string, func(context.Context, adapter.StartTurn, string) error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if known, ok := h.byKey[p.IdempotencyKey]; ok {
-		return known, nil
+	if known, ok := h.byKey[key]; ok {
+		return known, h.afterStart
 	}
 	h.started++
 	runID := "fr_" + strconv.Itoa(h.started)
-	h.byKey[p.IdempotencyKey] = runID
+	h.byKey[key] = runID
 	h.runIDs[runID] = true
-	return runID, nil
+	return runID, h.afterStart
 }
 
 // ReadRunOutcome runs BeforeRead, then reports the outcome set for runID:
