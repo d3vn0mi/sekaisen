@@ -227,6 +227,9 @@ Token vector: a secret of 32 zero bytes and the key `r_0000000000AA:draft:1` giv
   settles them as start-up reconciliation does (actor `engine:reconcile`: ended turns classified,
   unknown ones ended `lost`, running ones kept). It waits for a reconciliation in progress and then
   takes its own stock, so a turn read before the harness restarted is read again. A host calls it when its harness says it restarted under a running engine.
+- A settling turn (start-up reconciliation or `Resettle`) read `unknown` less than one
+  `CallTimeout` after it was dispatched stays pending and is read again: an out-of-process harness
+  may not list a turn it has just accepted. Past that it is ended `lost`.
 - An ended outcome with ending `lost` ends the attempt `lost` at any tick (actor
   `engine:reconcile` when the turn is a start-up turn, else the engine's), with the retry policy.
 - A `StartTurn` error that wraps `adapter.ErrMaybeStarted` is handled as an abandoned call: its

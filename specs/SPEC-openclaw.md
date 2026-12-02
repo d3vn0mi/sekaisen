@@ -88,6 +88,9 @@ Secrets are passed as file paths, never values, and are never logged.
   is returned as started, so a gateway restart that lost the in-memory dedupe cannot start a key
   twice. (A sub-second window between the gateway accepting a turn and writing its ledger row
   remains; the reservation lease keeps other engines out of it.)
+- **Moving runs.** A run already pinned with `providers: subscription` or `allow` keeps dispatching
+  if its schema's harness changes to one that cannot report the runtime; a host moves such runs to
+  this adapter only after the live check enables the policy.
 - **Provider policy.** The runtime is reported only when the gateway says which provider ran.
   Until a live check confirms that a fallback to another provider shows there, the adapter reports
   `ReportsRuntime: false`, so the engine refuses a pipeline with `providers: subscription` or

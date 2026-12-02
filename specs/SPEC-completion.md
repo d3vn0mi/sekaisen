@@ -106,6 +106,14 @@ policy); HTTP transport; gate answers through tools.
 
 ## Decisions
 
+- **What the token protects.** The per-attempt token keeps an agent from completing another
+  agent's stage by mistake or confusion. It is not a boundary against an agent that can run
+  commands as the OS user `sekaisen-mcp` runs as: that agent can use the same database role
+  directly (and read whatever else that user can). A host that wants a boundary runs `sekaisen-mcp`
+  and the engine as OS users its agents are not. The agent-facing role gets only `USAGE` on the
+  schema, `SELECT` on all tables and `INSERT, UPDATE` on `stage_runs`, `runs` and `transitions`, so
+  even then it cannot answer gates, write limits, definitions or the schema version.
+
 - The token is enough to complete (owner, 2026-12-02); `--agent` stays for hosts that can give each
   agent its own server entry.
 - No password in an agent's environment or arguments: a host whose agents run under an
