@@ -224,7 +224,7 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 	if err != nil {
 		return p, err
 	}
-	d := &describer{ctx: ctx, tx: tx, pins: pins, runs: map[string]store.Run{}, slots: map[string]described{}, work: &p}
+	d := &describer{ctx: ctx, tx: tx, pins: pins, runs: map[string]store.Run{}, slots: map[string]described{}, bad: map[string]bool{}, work: &p}
 	// The listings are read in the order a stage run moves through them:
 	// reserved, then working, then holding a lane. Under READ COMMITTED each
 	// read sees its own snapshot, and a turn is recorded without the
@@ -255,7 +255,7 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 	// or this engine's own after an abandoned call) is no candidate: a call
 	// may be inside the harness. Nor is one a live pause holds: nobody holds
 	// its lease, and taking it only to give it back would write the row on
-	// every tick.
+	// every tick. One this engine cannot describe holds a lane, no slot.
 	isReserved, held := map[string]bool{}, map[string]bool{}
 	for _, sr := range reserved {
 		s, ok, err := d.describe(sr)
@@ -263,6 +263,13 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 			return p, err
 		}
 		if !ok {
+			// A reservation whose agent and session are unknown here takes
+			// no session slot a candidate could share, but some engine may
+			// be sending it: it holds a lane all the same.
+			if d.bad[sr.ID] {
+				in.Reserved = append(in.Reserved, Slot{StageRun: sr})
+				lanes[sr.ID] = true
+			}
 			continue
 		}
 		in.Reserved = append(in.Reserved, s.slot)
@@ -382,7 +389,10 @@ type describer struct {
 	pins  *pins
 	runs  map[string]store.Run
 	slots map[string]described
-	work  *dispatchWork
+	// bad holds the stage runs whose run or definition could not be read,
+	// unlike one of another stage type, which is no agent's to describe.
+	bad  map[string]bool
+	work *dispatchWork
 }
 
 type described struct {
@@ -411,6 +421,7 @@ func (d *describer) slotOf(sr store.StageRun) (agentSlot, bool, error) {
 	if !ok {
 		var err error
 		if run, ok, err = d.tx.Run(d.ctx, sr.RunID); err != nil || !ok {
+			d.bad[sr.ID] = err == nil
 			return agentSlot{}, false, err
 		}
 		d.runs[run.ID] = run
@@ -418,6 +429,7 @@ func (d *describer) slotOf(sr store.StageRun) (agentSlot, bool, error) {
 	s, ok, err := slotOf(d.ctx, d.tx, d.pins, run, sr)
 	if err != nil {
 		d.work.problems = append(d.work.problems, "scheduling "+sr.ID+": "+errorText(err))
+		d.bad[sr.ID] = true
 		return agentSlot{}, false, nil
 	}
 	return s, ok, nil

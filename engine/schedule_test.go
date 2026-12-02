@@ -302,6 +302,33 @@ func TestUndescribableStageRun(t *testing.T) {
 	}
 }
 
+// A reservation whose definition this engine cannot read is still sent by
+// some engine, so it holds a lane, though no session slot.
+func TestUndescribableReservationTakesALane(t *testing.T) {
+	r := newRig(t, agentSrc(""), nil)
+	lanes(r, 1)
+	write(t, r.st, func(ctx context.Context, tx store.Tx) error {
+		if err := tx.PutDefinition(ctx, store.Definition{PipelineID: "draft", Hash: "garbled", Version: 1, Source: []byte("stages: ["), LoadedAt: t0}); err != nil {
+			return err
+		}
+		if _, err := tx.InsertRun(ctx, store.Run{ID: "r_orphan", PipelineID: "draft", DefHash: "garbled", Status: store.RunWorking,
+			CurrentStage: "draft", CreatedAt: t0, UpdatedAt: t0}); err != nil {
+			return err
+		}
+		_, err := tx.InsertStageRun(ctx, store.StageRun{ID: "s_orphan", RunID: "r_orphan", Stage: "draft", Attempt: 1, Visit: 1,
+			State: store.StateSubmitted, DispatchSeq: 1, ReservedUntil: t0.Add(30 * time.Minute), CreatedAt: t0.Add(-time.Second)}, store.InsertOptions{})
+		return err
+	})
+	id := r.start(t, "draft", nil)
+	r.tick(t)
+	if live := r.live(t, id); live.State != store.StateSubmitted || live.WaitReason != scheduler.LaneFull {
+		t.Errorf("live: %+v", live)
+	}
+	if n := len(r.h.Calls()); n != 0 {
+		t.Errorf("calls %q", keys(r))
+	}
+}
+
 func TestWaitBookkeeping(t *testing.T) {
 	r := newRig(t, agentSrc(""), nil)
 	id := r.start(t, "draft", nil)
