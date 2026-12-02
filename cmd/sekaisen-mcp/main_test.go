@@ -189,8 +189,8 @@ func TestPasswordRefused(t *testing.T) {
 		"host=x port=5432 sslmode=disable application_name=a search_path=b",
 		"postgres://agent@h1:1,h2:2/app?sslmode=disable&ssl=true&application_name=x",
 	} {
-		if hasPassword(dsn) {
-			t.Errorf("%q read as carrying a password", dsn)
+		if has, err := hasPassword(dsn); has || err != nil {
+			t.Errorf("%q read as carrying a password (%v) or unreadable (%v)", dsn, has, err)
 		}
 	}
 }
@@ -213,7 +213,7 @@ func TestPassfileAllowed(t *testing.T) {
 		if err != nil || cfg.ConnConfig.Password != "from-the-passfile" {
 			t.Fatalf("%q: pgx did not read the passfile: %v", c.dsn, err)
 		}
-		if hasPassword(c.dsn) {
+		if has, err := hasPassword(c.dsn); has || err != nil {
 			t.Errorf("%q (PGPASSFILE %q) read as carrying a password", c.dsn, c.env)
 		}
 	}
@@ -250,14 +250,26 @@ func TestPGPASSWORDRefused(t *testing.T) {
 	})
 }
 
-func TestStoreNotOpened(t *testing.T) {
+// A string pgx cannot parse is a bad flag, and is never repeated.
+func TestStoreUnreadable(t *testing.T) {
 	const secret = "s3cr3t-value"
 	for _, dsn := range []string{
 		"postgres://a@[::1",
-		"host=127.0.0.1 port=1 user=a dbname=b connect_timeout=2 sslmode=disable",
-		// pgx cannot read it, so it connects to nothing; the password is
-		// never repeated.
 		"postgres://%zz:" + secret + "@x/password",
+		"host=x sslmode=" + secret,
+		"host='" + secret,
+	} {
+		code, errs := runCmd(t, "--store", dsn, "--schema", "s", "--harness", "h", "--owner", "o")
+		if code != 2 || !strings.Contains(errs, "--store cannot be read as a connection string") || !strings.Contains(errs, usage) || strings.Contains(errs, secret) {
+			t.Errorf("%q: exit %d, %q", dsn, code, errs)
+		}
+	}
+}
+
+func TestStoreNotOpened(t *testing.T) {
+	const secret = "s3cr3t-value"
+	for _, dsn := range []string{
+		"host=127.0.0.1 port=1 user=a dbname=b connect_timeout=2 sslmode=disable",
 	} {
 		code, errs := runCmd(t, "--store", dsn, "--schema", "s", "--harness", "h", "--owner", "o")
 		if code != 1 || !strings.HasPrefix(errs, "sekaisen-mcp: cannot open the store: ") || strings.Contains(errs, secret) {

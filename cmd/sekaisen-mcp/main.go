@@ -81,7 +81,14 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		say(errw, "sekaisen-mcp: PGPASSWORD is set; an agent's environment must not hold the database password: give the credentials through peer authentication or a passfile (PGPASSFILE) instead\n")
 		return 2
 	}
-	if hasPassword(*dsn) {
+	hasPw, err := hasPassword(*dsn)
+	if err != nil {
+		// pgx's message can quote the string; the string is the host's.
+		say(errw, "sekaisen-mcp: --store cannot be read as a connection string\n")
+		say(errw, "%s\n", usage)
+		return 2
+	}
+	if hasPw {
 		say(errw, "sekaisen-mcp: --store carries a password; give the credentials through peer authentication or a passfile (PGPASSFILE) instead\n")
 		say(errw, "%s\n", usage)
 		return 2
@@ -145,22 +152,28 @@ func open(ctx context.Context, dsn string, o pgstore.Options) ([]completion.Tool
 // pgx is asked to parse the string with every key it names allowed but
 // password: each key it refuses is allowed in turn, until it refuses
 // password, parses the string, or fails for another reason (a string pgx
-// cannot read is refused when the store is opened).
-func hasPassword(dsn string) bool {
+// cannot read is an error, whose text is never the string's).
+func hasPassword(dsn string) (bool, error) {
 	allowed := []string{}
 	for range len(dsn) + 2 {
 		_, err := pgconn.ParseConfigWithOptions(dsn, pgconn.ParseConfigOptions{ConnStringAllowedKeys: allowed})
+		if err == nil {
+			return false, nil
+		}
 		key, refused := refusedKey(err)
 		if !refused {
-			return false
+			return false, errUnreadable
 		}
 		if key == "password" || slices.Contains(allowed, key) {
-			return true
+			return true, nil
 		}
 		allowed = append(allowed, key)
 	}
-	return true // more keys than the string can name: not a string pgx reads as we do
+	return true, nil // more keys than the string can name: not a string pgx reads as we do
 }
+
+// errUnreadable is a connection string pgx cannot parse.
+var errUnreadable = errors.New("the connection string cannot be read")
 
 // refusedKeyText is how pgx names a key outside ConnStringAllowedKeys, at
 // the end of its error.
