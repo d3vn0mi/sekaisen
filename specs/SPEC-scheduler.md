@@ -70,8 +70,8 @@ Ported from the reference as written ([Scheduling](../docs/format.md#scheduling)
 - Lanes taken: the distinct stage runs of `Working` and `Holding` for which `HoldsLane` is true,
   plus the distinct `Reserved` stage runs not already among them. Sessions taken: the `Working` and
   `Reserved` stage runs by (agent, session key). A candidate admitted earlier in the same call takes
-  a lane and a session slot at once; a candidate that is itself in `Reserved` already holds both,
-  so its own slot never refuses it and admitting it takes nothing more.
+  a lane and a session slot at once; a candidate that is itself in `Reserved` is admitted whatever
+  else is taken, and admitting it takes nothing more.
 - Only agent stage runs take a lane or count toward the work limit.
 
 ## Several engines on one schema
@@ -98,8 +98,12 @@ see a free session and both start a turn in it. Two rules close that:
   shared turn key keeps the limits then. A call the harness answered without a turn (a
   start error) clears `ReservedUntil` (an abandoned call, which may still be in the harness, keeps
   it until it lapses), so the next pass of any one engine
-  resends it. Another engine leaves a live lease alone (no resend, no wait) and takes a lapsed or
-  cleared one by re-stamping it under the lock. A scheduler's refusal of a reserved candidate is
+  resends it. A live lease is left alone (no resend, no wait), by other engines and by its own
+  engine after an abandoned call; a lapsed or cleared one is taken by re-stamping it under the
+  lock, unless a live pause holds it: then it gets no stamp and no write, keeps its lane and
+  session slot without a `paused:` reason, and is taken once the pause lifts. Every engine on a
+  schema serves the same definitions; a reservation an engine cannot describe still takes a lane
+  there. A scheduler's refusal of a reserved candidate is
   not recorded. After a crash a reservation is resent once its lease lapses. Engines on different
   hosts need clocks within a call timeout of each other. The engine reads them with a new unbounded listing, `Tx.ListReserved(ctx)`
   (ordered `CreatedAt`, `InsertSeq`), and passes them as `Reserved`, so a reservation far down the
@@ -142,8 +146,9 @@ that key is database-wide: any role on the database can hold it and stall the sc
   harness hold two turns of that session at once or more than 2 turns in all (the fake harness
   records the high-water marks), and every run completes.
 - `simulate` uses `scheduler.Default()`; conformance stays 9/9 and every golden reproduces.
-- The step-3 several-engines and kill-and-restart tests pass unchanged, since the first step of
-  dispatch moves into the admission transaction.
+- The step-3 several-engines and kill-and-restart tests pass, since the first step of dispatch
+  moves into the admission transaction: the restart test's new engine runs past the child's
+  lease, and the several-engines test asserts that no turn is resent.
 
 ## Success Criteria
 

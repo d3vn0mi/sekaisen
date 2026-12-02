@@ -84,7 +84,9 @@ func (s *Store) Close() error // later InTx calls return an error; idempotent
 ## Migrations
 
 Embedded SQL files, `migrations/0001_*.sql` onwards (`0002` adds `stage_runs.reserved_until`,
-build step 4; all engines on a schema upgrade together), applied in order; a shipped file is never
+build step 4; to upgrade, stop every engine on the schema, then start the new version: an
+engine already running keeps the rules it started with, so a rolling upgrade can run two turns in
+one session, and a downgrade needs a manual `schema_version` edit), applied in order; a shipped file is never
 edited. `Open` takes `pg_advisory_xact_lock` on a key derived from the schema name, then creates
 the schema if missing, reads `meta.schema_version`, refuses a newer one, applies the missing files
 and records the version and the engine version, all in one transaction. In the same transaction
