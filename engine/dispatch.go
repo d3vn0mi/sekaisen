@@ -298,10 +298,12 @@ func (rc *runc) firstTurn(sr store.StageRun, stage *format.AgentStage, tok strin
 	return brief.WithRetryNote(text, prev.Ending), "", nil
 }
 
-// recordStartError records a turn that could not be started, when this
-// engine still holds the stage run: a row written since its lease, as by
+// recordStartError records a turn that could not be started. A row that is
+// still a reservation but was written since this engine's lease, as by
 // another engine that took it over once the lease lapsed, is left as it
-// is, so a late answer does not move the row under its new holder. text
+// is, so a late answer does not move the row under its new holder. A row
+// that moved on (canceled, say) is not reserved by anyone: the failure is
+// recorded against its real state. text
 // is the error as harnessText keeps it, so it compares with the stored
 // one. When the harness answered the call, it has ended, so the lease is
 // cleared, and the next pass of any one engine sends the turn again. An
@@ -311,7 +313,7 @@ func (rc *runc) firstTurn(sr store.StageRun, stage *format.AgentStage, tok strin
 // grow the log every tick.
 func (c *txc) recordStartError(p *prepared, text string, abandoned bool) error {
 	sr, ok, err := c.tx.StageRun(c.ctx, p.stageRunID)
-	if err != nil || !ok || sr.Version != p.version {
+	if err != nil || !ok || (sr.Version != p.version && reservation(sr)) {
 		return err
 	}
 	release := !abandoned && !sr.ReservedUntil.IsZero()
