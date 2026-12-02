@@ -80,36 +80,35 @@ Admission reads capacity and then dispatches; two engines that read at the same 
 see a free session and both start a turn in it. Two rules close that:
 
 - **A reserved stage run counts.** A submitted stage run whose dispatch is recorded but whose turn
-  is not (`DispatchSeq > 0`, no `AdapterRunID`, no wait reason) may have a turn starting: it takes
-  a lane and its session slot until its turn is recorded, its attempt ends, or the engine sending
-  it records a wait (a pause found just before the call). Recording a reservation clears the wait
-  reason; a refused or paused row has one, so it is an ordinary candidate, not a reservation.
-  **A reservation is a lease.** The invariant: at most one engine is in a harness call for a
-  reservation at any time, and only that engine may release it. Recording a reservation (a first
-  dispatch or a resend) sets the stage run's `ReservedUntil` under the dispatch lock to the
-  holder's now plus three of its call timeouts; just before its call the holder renews it as a
-  compare-and-set on the row's version (and skips the row if it changed). Only the holder sends it.
-  A pause found just before the call releases the reservation (records `paused:` and clears the
-  lease) only when the holder made it in this pass, so it was never sent under its sequence; on a
-  reservation taken over (after an abandoned call, a start error or a restart) a turn may be live,
-  so the holder skips the send, keeps the row reserved with its lane and session slot for the rest
-  of the pause, and clears its own lease. No lease fences the harness itself: a call that ignores
-  its timeout, or a holder stalled past its lease, can overlap the next holder's call, and only the
-  shared turn key keeps the limits then. A call the harness answered without a turn (a
-  start error) clears `ReservedUntil` (an abandoned call, which may still be in the harness, keeps
-  it until it lapses), so the next pass of any one engine
-  resends it. A live lease is left alone (no resend, no wait), by other engines and by its own
-  engine after an abandoned call; a lapsed or cleared one is taken by re-stamping it under the
-  lock, unless a live pause holds it: then it gets no stamp and no write, keeps its lane and
-  session slot without a `paused:` reason, and is taken once the pause lifts. Every engine on a
+  is not (`DispatchSeq > 0`, no `AdapterRunID`, no wait reason) may have a turn starting: it takes a
+  lane and its session slot until its turn is recorded, its attempt ends, or the engine sending it
+  records a wait (a pause found just before the call). Recording a reservation clears the wait
+  reason; a refused or paused row has one, so it is an ordinary candidate, not a reservation. **A
+  reservation is a lease.** The invariant: at most one engine is in a harness call for a reservation
+  at any time, and only that engine may release it. Recording a reservation (a first dispatch or a
+  resend) sets the stage run's `ReservedUntil` under the dispatch lock to the holder's now plus
+  three of its call timeouts; just before its call the holder renews it as a compare-and-set on the
+  row's version (and skips the row if it changed). Only the holder sends it. A pause found just
+  before the call releases the reservation (records `paused:` and clears the lease) only when the
+  holder made it in this pass, so it was never sent under its sequence; on a reservation taken over
+  (after an abandoned call, a start error or a restart) a turn may be live, so the holder skips the
+  send, keeps the row reserved with its lane and session slot for the rest of the pause, and clears
+  its own lease. No lease fences the harness itself: a call that ignores its timeout, or a holder
+  stalled past its lease, can overlap the next holder's call, and only the shared turn key keeps the
+  limits then. A call the harness answered without a turn (a start error) clears `ReservedUntil` (an
+  abandoned call, which may still be in the harness, keeps it until it lapses), so the next pass of
+  any one engine resends it. A live lease is left alone (no resend, no wait), by other engines and
+  by its own engine after an abandoned call; a lapsed or cleared one is taken by re-stamping it
+  under the lock, unless a live pause holds it: then it gets no stamp and no write, keeps its lane
+  and session slot without a `paused:` reason, and is taken once the pause lifts. Every engine on a
   schema serves the same definitions; a reservation an engine cannot describe still takes a lane
-  there. A scheduler's refusal of a reserved candidate is
-  not recorded. After a crash a reservation is resent once its lease lapses. Engines on different
-  hosts need clocks within a call timeout of each other. The engine reads them with a new unbounded listing, `Tx.ListReserved(ctx)`
-  (ordered `CreatedAt`, `InsertSeq`), and passes them as `Reserved`, so a reservation far down the
-  candidate pages still counts. A stage run paused after a refused turn keeps its turn's
-  `AdapterRunID` and a `paused:` reason, and is never a reservation. A start that failed keeps its reservation until it is
-  sent again, because the harness may have started the turn anyway: the safe side of an ambiguous
+  there. A scheduler's refusal of a reserved candidate is not recorded. After a crash a reservation
+  is resent once its lease lapses. Engines on different hosts need clocks within a call timeout of
+  each other. The engine reads them with a new unbounded listing, `Tx.ListReserved(ctx)` (ordered
+  `CreatedAt`, `InsertSeq`), and passes them as `Reserved`, so a reservation far down the candidate
+  pages still counts. A stage run paused after a refused turn keeps its turn's `AdapterRunID` and a
+  `paused:` reason, and is never a reservation. A start that failed keeps its reservation until it
+  is sent again, because the harness may have started the turn anyway: the safe side of an ambiguous
   answer (a difference from the reference, whose `holdsLane` ignores submitted rows).
 - **Admission is serialised.** The dispatch pass reads reservations, then working stage runs, then
   lane holders (so a stage run that moves on between two reads is seen at least once; each is
@@ -137,8 +136,8 @@ that key is database-wide: any role on the database can hold it and stall the sc
   with a turn, not a working one) in its order.
 - `engine`: with `Default()`, two runs whose stages share an agent and a run-scoped session each
   dispatch, a project-scoped session holds the second as `wip:<agent>` until the first completes;
-  `MaxConcurrent: 1` holds the second as `lane_full`. The step-2 engine tests that relied on admit-all
-  pass their own admit-all scheduler.
+  `MaxConcurrent: 1` holds the second as `lane_full`. The step-2 engine tests that relied on
+  admit-all pass their own admit-all scheduler.
 - `store/storetest`: `LockDispatch` can be called, twice in one transaction too. `store/pgstore`: a
   second transaction's `LockDispatch` waits until the first ends.
 - `store/pgstore`, several engines: two engines on one schema with `WIP` 1, a project-scoped session
