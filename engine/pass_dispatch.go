@@ -250,7 +250,8 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 	// and also when a pause now holds it: only the engine holding it may
 	// record the pause, just before its call. One another engine's live
 	// lease holds is no candidate: that engine may be inside its harness
-	// call.
+	// call. Nor is one a live pause holds: nobody holds its lease, and
+	// taking it only to give it back would write the row on every tick.
 	isReserved, held := map[string]bool{}, map[string]bool{}
 	for _, sr := range reserved {
 		s, ok, err := d.describe(sr)
@@ -262,7 +263,10 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 		}
 		in.Reserved = append(in.Reserved, s.slot)
 		isReserved[sr.ID] = true
-		held[sr.ID] = leased(sr, now)
+		// A reservation nobody holds, under a live pause, is left as it is:
+		// no write while the pause lasts, and it keeps its slot.
+		_, paused := limits.PauseReason(sr, s.providers, lims, caps, now)
+		held[sr.ID] = leased(sr, now) || paused
 		lanes[sr.ID] = true
 	}
 	for i, rows := range [][]store.StageRun{working, holding} {
@@ -307,9 +311,8 @@ func readDispatch(ctx context.Context, tx store.Tx, pins *pins, sched Scheduler,
 			if !ok {
 				continue
 			}
-			// A reservation is admitted as it is, and the recheck of the
-			// engine that takes it decides on the pause.
-			if reason, held := limits.PauseReason(sr, s.providers, lims, caps, now); held && !isReserved[sr.ID] {
+			// A reservation under a pause is never a candidate (held above).
+			if reason, held := limits.PauseReason(sr, s.providers, lims, caps, now); held {
 				p.waits = append(p.waits, waiting{sr: sr, reason: reason, paused: true})
 				continue
 			}

@@ -441,7 +441,7 @@ func TestPauseKeepsATakenReservation(t *testing.T) {
 				if err := a.Tick(context.Background()); err != nil {
 					t.Fatal(err)
 				}
-				if sr := r.live(t, x); !reservation(sr) || !sr.ReservedUntil.IsZero() || !sr.HeldSince.IsZero() || sr.DispatchSeq != 1 {
+				if sr := r.live(t, x); !reservation(sr) || leased(sr, r.clock.Now()) || !sr.HeldSince.IsZero() || sr.DispatchSeq != 1 {
 					t.Errorf("tick %d: x released or still leased: %+v", tick, sr)
 				}
 				if sr := r.live(t, w); sr.State != store.StateSubmitted || sr.WaitReason != c.reason {
@@ -479,6 +479,60 @@ func TestPauseKeepsATakenReservation(t *testing.T) {
 				t.Errorf("x after the pause: %+v", sr)
 			}
 		})
+	}
+}
+
+// A reservation nobody holds, under a live pause, is left alone: no engine
+// stamps it, clears it or writes a wait on it, so its version stays put
+// tick after tick. It still counts toward capacity. Once the pause lifts,
+// exactly one engine takes it and sends it.
+func TestPausedFreeReservationLeftAlone(t *testing.T) {
+	r := newRig(t, agentSrc(""), nil)
+	b := r.engine(t, r.h)
+	r.addPipeline(t, strings.Replace(agentSrc(""), "id: draft\n", "id: keyed\nproviders: { allow: [key-1] }\n", 1))
+	lanes(r, 1)
+	x := r.start(t, "draft", nil)
+	r.advance(t, time.Millisecond)
+	w := r.start(t, "keyed", nil) // not under the pause
+	var calls atomic.Int32
+	r.h.BeforeStart(func(context.Context, adapter.StartTurn) error {
+		if calls.Add(1) == 1 {
+			return errStoreDown // answered: X is a reservation with its lease cleared
+		}
+		return nil
+	})
+	r.tick(t)
+	before := r.live(t, x)
+	if !reservation(before) || !before.ReservedUntil.IsZero() {
+		t.Fatalf("x after the failed start: %+v", before)
+	}
+	putLimit(t, r.st, store.Limit{Scope: "provider", Key: "included", PausedUntil: t0.Add(time.Hour), Reason: "limit", SetAt: t0})
+	for tick := range 3 {
+		r.tick(t)
+		if err := b.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.live(t, x); !reflect.DeepEqual(got, before) {
+			t.Errorf("tick %d: x was written:\n got %+v\nwant %+v", tick, got, before)
+		}
+		if sr := r.live(t, w); sr.State != store.StateSubmitted || sr.WaitReason != scheduler.LaneFull {
+			t.Errorf("tick %d: w, behind x's slot: %+v", tick, sr)
+		}
+	}
+	if got := keys(r); !reflect.DeepEqual(got, []string{x + ":draft:1"}) {
+		t.Errorf("calls during the pause %q", got)
+	}
+
+	r.advance(t, time.Hour)
+	r.tick(t)
+	if err := b.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(r); !reflect.DeepEqual(got, []string{x + ":draft:1", x + ":draft:1"}) {
+		t.Errorf("calls after the pause %q", got)
+	}
+	if sr := r.live(t, x); sr.State != store.StateWorking || sr.DispatchSeq != 1 {
+		t.Errorf("x after the pause: %+v", sr)
 	}
 }
 
