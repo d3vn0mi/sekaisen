@@ -1312,6 +1312,166 @@ const jsonValues = table("json-values.json").map((r) => {
 });
 writeFileSync(path.join(out, "json-values.json"), json(jsonValues));
 
+// --- completion tools -----------------------------------------------------------
+// The two tools src/completion/tools.ts serves, as an MCP server lists them, and
+// what they answer for each shape of argument and each answer of the engine. The
+// engine is a stub that records the call it receives and answers or throws as the
+// case says.
+
+const { stageCompleteTool, stageProgressTool } = await load(
+  "completion/tools.js",
+);
+
+const stubEngine = (reply) => {
+  const state = { call: null };
+  const answer = async (a) => {
+    state.call = a;
+    if (reply.throws !== undefined) throw reply.throws;
+    return reply.result;
+  };
+  return { state, engine: { complete: answer, progress: answer } };
+};
+const OK_NOW = { ok: true, next: "check", applied: "now" };
+const completionCases = [];
+const completionCase = (name, tool, args, opts = {}) => ({
+  name,
+  tool,
+  args,
+  ...opts,
+});
+const TOKEN_ARGS = { token: "t0k", outcome: "drafted" };
+for (const c of [
+  completionCase("complete-null", "stage_complete", null),
+  completionCase("complete-array", "stage_complete", []),
+  completionCase("complete-string", "stage_complete", "text"),
+  completionCase("complete-number", "stage_complete", 5),
+  completionCase("complete-no-token", "stage_complete", { outcome: "drafted" }),
+  completionCase("complete-token-number", "stage_complete", {
+    token: 5,
+    outcome: "drafted",
+  }),
+  completionCase("complete-token-null", "stage_complete", {
+    token: null,
+    outcome: "drafted",
+  }),
+  completionCase("complete-no-outcome", "stage_complete", { token: "t0k" }),
+  completionCase("complete-outcome-number", "stage_complete", {
+    token: "t0k",
+    outcome: 1,
+  }),
+  completionCase("complete-artifacts-string", "stage_complete", {
+    ...TOKEN_ARGS,
+    artifacts: "a",
+  }),
+  completionCase("complete-artifacts-null", "stage_complete", {
+    ...TOKEN_ARGS,
+    artifacts: null,
+  }),
+  completionCase("complete-artifacts-mixed", "stage_complete", {
+    ...TOKEN_ARGS,
+    artifacts: ["a", 2],
+  }),
+  completionCase("complete-artifacts-object", "stage_complete", {
+    ...TOKEN_ARGS,
+    artifacts: { a: "b" },
+  }),
+  completionCase("complete-recorded", "stage_complete", TOKEN_ARGS, {
+    reply: { result: OK_NOW },
+  }),
+  completionCase("complete-already", "stage_complete", TOKEN_ARGS, {
+    reply: { result: { ok: true, next: "check", applied: "already" } },
+  }),
+  completionCase(
+    "complete-everything",
+    "stage_complete",
+    {
+      token: "t0k",
+      outcome: "drafted",
+      fields: { b: 1, a: [true, null, "x"], c: { z: 1, y: 2 } },
+      artifacts: ["s3://one", "two"],
+    },
+    { caller: { agent: "drafter" }, reply: { result: OK_NOW } },
+  ),
+  completionCase(
+    "complete-fields-not-object",
+    "stage_complete",
+    { ...TOKEN_ARGS, fields: 5, artifacts: [] },
+    { reply: { result: OK_NOW } },
+  ),
+  completionCase(
+    "complete-fields-null",
+    "stage_complete",
+    {
+      ...TOKEN_ARGS,
+      fields: null,
+    },
+    { reply: { result: OK_NOW } },
+  ),
+  completionCase("complete-refused", "stage_complete", TOKEN_ARGS, {
+    reply: { result: { ok: false, error: "that token is not valid" } },
+  }),
+  completionCase("complete-engine-error", "stage_complete", TOKEN_ARGS, {
+    reply: { throws: new Error("the store is closed") },
+  }),
+  completionCase("progress-null", "stage_progress", null),
+  completionCase("progress-array", "stage_progress", [1]),
+  completionCase("progress-no-token", "stage_progress", { note: "n" }),
+  completionCase("progress-token-number", "stage_progress", {
+    token: 1,
+    note: "n",
+  }),
+  completionCase("progress-no-note", "stage_progress", { token: "t0k" }),
+  completionCase("progress-note-number", "stage_progress", {
+    token: "t0k",
+    note: 1,
+  }),
+  completionCase(
+    "progress-saved",
+    "stage_progress",
+    { token: "t0k", note: "half done" },
+    { caller: { agent: "drafter" }, reply: { result: { ok: true } } },
+  ),
+  completionCase(
+    "progress-refused",
+    "stage_progress",
+    { token: "t0k", note: "half done" },
+    { reply: { result: { ok: false, error: "note is required" } } },
+  ),
+  completionCase(
+    "progress-engine-error",
+    "stage_progress",
+    { token: "t0k", note: "half done" },
+    { reply: { throws: new Error("deadline exceeded") } },
+  ),
+]) {
+  const make =
+    c.tool === "stage_complete" ? stageCompleteTool : stageProgressTool;
+  const { state, engine } = stubEngine(
+    c.reply ?? { throws: new Error("the engine must not be called") },
+  );
+  const result = await make(engine).handler(c.args, c.caller);
+  completionCases.push({
+    name: c.name,
+    tool: c.tool,
+    args: c.args,
+    caller: c.caller ?? null,
+    call: state.call,
+    text: result.text,
+    isError: result.isError,
+  });
+}
+const completionToolList = [stageCompleteTool({}), stageProgressTool({})].map(
+  (t) => ({
+    name: t.name,
+    description: t.description,
+    inputSchema: t.inputSchema,
+  }),
+);
+writeFileSync(
+  path.join(out, "completion-tools.json"),
+  json({ tools: completionToolList, cases: completionCases }),
+);
+
 // --- message coverage ------------------------------------------------------------
 
 const coverage = MESSAGES.map((m) => {

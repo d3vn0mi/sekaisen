@@ -1,0 +1,466 @@
+{
+  "tools": [
+    {
+      "name": "stage_complete",
+      "description": "Report the result of your pipeline stage: the completion token from your brief, one of the outcomes it lists, and that outcome's fields.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "object"
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "token",
+          "outcome"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "stage_progress",
+      "description": "Save a checkpoint for your pipeline stage when you cannot finish in this turn: what is done, what is next, and where the work lives.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "note"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "cases": [
+    {
+      "name": "complete-null",
+      "tool": "stage_complete",
+      "args": null,
+      "caller": null,
+      "call": null,
+      "text": "arguments must be an object",
+      "isError": true
+    },
+    {
+      "name": "complete-array",
+      "tool": "stage_complete",
+      "args": [],
+      "caller": null,
+      "call": null,
+      "text": "arguments must be an object",
+      "isError": true
+    },
+    {
+      "name": "complete-string",
+      "tool": "stage_complete",
+      "args": "text",
+      "caller": null,
+      "call": null,
+      "text": "arguments must be an object",
+      "isError": true
+    },
+    {
+      "name": "complete-number",
+      "tool": "stage_complete",
+      "args": 5,
+      "caller": null,
+      "call": null,
+      "text": "arguments must be an object",
+      "isError": true
+    },
+    {
+      "name": "complete-no-token",
+      "tool": "stage_complete",
+      "args": {
+        "outcome": "drafted"
+      },
+      "caller": null,
+      "call": null,
+      "text": "token must be a string",
+      "isError": true
+    },
+    {
+      "name": "complete-token-number",
+      "tool": "stage_complete",
+      "args": {
+        "token": 5,
+        "outcome": "drafted"
+      },
+      "caller": null,
+      "call": null,
+      "text": "token must be a string",
+      "isError": true
+    },
+    {
+      "name": "complete-token-null",
+      "tool": "stage_complete",
+      "args": {
+        "token": null,
+        "outcome": "drafted"
+      },
+      "caller": null,
+      "call": null,
+      "text": "token must be a string",
+      "isError": true
+    },
+    {
+      "name": "complete-no-outcome",
+      "tool": "stage_complete",
+      "args": {
+        "token": "t0k"
+      },
+      "caller": null,
+      "call": null,
+      "text": "outcome must be a string naming a declared outcome",
+      "isError": true
+    },
+    {
+      "name": "complete-outcome-number",
+      "tool": "stage_complete",
+      "args": {
+        "token": "t0k",
+        "outcome": 1
+      },
+      "caller": null,
+      "call": null,
+      "text": "outcome must be a string naming a declared outcome",
+      "isError": true
+    },
+    {
+      "name": "complete-artifacts-string",
+      "tool": "stage_complete",
+      "args": {
+        "token": "t0k",
+        "outcome": "drafted",
+        "artifacts": "a"
+      },
+      "caller": null,
+      "call": null,
+      "text": "artifacts must be a list of strings",
+      "isError": true
+    },
+    {
+      "name": "complete-artifacts-null",
+      "tool": "stage_complete",
+      "args": {
+        "token": "t0k",
+        "outcome": "drafted",
+        "artifacts": null
+      },
+      "caller": null,
+      "call": null,
+      "text": "artifacts must be a list of strings",
+      "isError": true
+    },
+    {
+      "name": "complete-artifacts-mixed",
+      "tool": "stage_complete",
+      "args": {
+        "token": "t0k",
+        "outcome": "drafted",
+        "artifacts": [
+          "a",
+          2
+        ]
+      },
+      "caller": null,
+      "call": null,
+      "text": "artifacts must be a list of strings",
+      "isError": true
+    },
+    {
+      "name": "complete-artifacts-object",
+      "tool": "stage_complete",
+      "args": {
+        "token": "t0k",
+        "outcome": "drafted",
+        "artifacts": {
+          "a": "b"
+        }
+      },
+      "caller": null,
+      "call": null,
+      "text": "artifacts must be a list of strings",
+      "isError": true
+    },
+    {
+      "name": "complete-recorded",
+      "tool": "stage_complete",
+      "args": {
+        "token": "t0k",
+        "outcome": "drafted"
+      },
+      "caller": null,
+      "call": {
+        "token": "t0k",
+        "outcome": "drafted"
+      },
+      "text": "Recorded outcome drafted. Your part of this stage is done; you can end your turn.",
+      "isError": false
+    },
+    {
+      "name": "complete-already",
+      "tool": "stage_complete",
+      "args": {
+        "token": "t0k",
+        "outcome": "drafted"
+      },
+      "caller": null,
+      "call": {
+        "token": "t0k",
+        "outcome": "drafted"
+      },
+      "text": "Already recorded: outcome drafted. Your part of this stage is done; you can end your turn.",
+      "isError": false
+    },
+    {
+      "name": "complete-everything",
+      "tool": "stage_complete",
+      "args": {
+        "token": "t0k",
+        "outcome": "drafted",
+        "fields": {
+          "b": 1,
+          "a": [
+            true,
+            null,
+            "x"
+          ],
+          "c": {
+            "z": 1,
+            "y": 2
+          }
+        },
+        "artifacts": [
+          "s3://one",
+          "two"
+        ]
+      },
+      "caller": {
+        "agent": "drafter"
+      },
+      "call": {
+        "token": "t0k",
+        "outcome": "drafted",
+        "fields": {
+          "b": 1,
+          "a": [
+            true,
+            null,
+            "x"
+          ],
+          "c": {
+            "z": 1,
+            "y": 2
+          }
+        },
+        "artifacts": [
+          "s3://one",
+          "two"
+        ],
+        "callerAgent": "drafter"
+      },
+      "text": "Recorded outcome drafted. Your part of this stage is done; you can end your turn.",
+      "isError": false
+    },
+    {
+      "name": "complete-fields-not-object",
+      "tool": "stage_complete",
+      "args": {
+        "token": "t0k",
+        "outcome": "drafted",
+        "fields": 5,
+        "artifacts": []
+      },
+      "caller": null,
+      "call": {
+        "token": "t0k",
+        "outcome": "drafted",
+        "fields": 5,
+        "artifacts": []
+      },
+      "text": "Recorded outcome drafted. Your part of this stage is done; you can end your turn.",
+      "isError": false
+    },
+    {
+      "name": "complete-fields-null",
+      "tool": "stage_complete",
+      "args": {
+        "token": "t0k",
+        "outcome": "drafted",
+        "fields": null
+      },
+      "caller": null,
+      "call": {
+        "token": "t0k",
+        "outcome": "drafted",
+        "fields": null
+      },
+      "text": "Recorded outcome drafted. Your part of this stage is done; you can end your turn.",
+      "isError": false
+    },
+    {
+      "name": "complete-refused",
+      "tool": "stage_complete",
+      "args": {
+        "token": "t0k",
+        "outcome": "drafted"
+      },
+      "caller": null,
+      "call": {
+        "token": "t0k",
+        "outcome": "drafted"
+      },
+      "text": "that token is not valid",
+      "isError": true
+    },
+    {
+      "name": "complete-engine-error",
+      "tool": "stage_complete",
+      "args": {
+        "token": "t0k",
+        "outcome": "drafted"
+      },
+      "caller": null,
+      "call": {
+        "token": "t0k",
+        "outcome": "drafted"
+      },
+      "text": "the pipeline engine failed: the store is closed",
+      "isError": true
+    },
+    {
+      "name": "progress-null",
+      "tool": "stage_progress",
+      "args": null,
+      "caller": null,
+      "call": null,
+      "text": "arguments must be an object",
+      "isError": true
+    },
+    {
+      "name": "progress-array",
+      "tool": "stage_progress",
+      "args": [
+        1
+      ],
+      "caller": null,
+      "call": null,
+      "text": "arguments must be an object",
+      "isError": true
+    },
+    {
+      "name": "progress-no-token",
+      "tool": "stage_progress",
+      "args": {
+        "note": "n"
+      },
+      "caller": null,
+      "call": null,
+      "text": "token must be a string",
+      "isError": true
+    },
+    {
+      "name": "progress-token-number",
+      "tool": "stage_progress",
+      "args": {
+        "token": 1,
+        "note": "n"
+      },
+      "caller": null,
+      "call": null,
+      "text": "token must be a string",
+      "isError": true
+    },
+    {
+      "name": "progress-no-note",
+      "tool": "stage_progress",
+      "args": {
+        "token": "t0k"
+      },
+      "caller": null,
+      "call": null,
+      "text": "note must be a string",
+      "isError": true
+    },
+    {
+      "name": "progress-note-number",
+      "tool": "stage_progress",
+      "args": {
+        "token": "t0k",
+        "note": 1
+      },
+      "caller": null,
+      "call": null,
+      "text": "note must be a string",
+      "isError": true
+    },
+    {
+      "name": "progress-saved",
+      "tool": "stage_progress",
+      "args": {
+        "token": "t0k",
+        "note": "half done"
+      },
+      "caller": {
+        "agent": "drafter"
+      },
+      "call": {
+        "token": "t0k",
+        "note": "half done",
+        "callerAgent": "drafter"
+      },
+      "text": "Checkpoint saved. A later turn starts from this note.",
+      "isError": false
+    },
+    {
+      "name": "progress-refused",
+      "tool": "stage_progress",
+      "args": {
+        "token": "t0k",
+        "note": "half done"
+      },
+      "caller": null,
+      "call": {
+        "token": "t0k",
+        "note": "half done"
+      },
+      "text": "note is required",
+      "isError": true
+    },
+    {
+      "name": "progress-engine-error",
+      "tool": "stage_progress",
+      "args": {
+        "token": "t0k",
+        "note": "half done"
+      },
+      "caller": null,
+      "call": {
+        "token": "t0k",
+        "note": "half done"
+      },
+      "text": "the pipeline engine failed: deadline exceeded",
+      "isError": true
+    }
+  ]
+}
