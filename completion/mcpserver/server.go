@@ -327,8 +327,9 @@ func (c *conn) take(line []byte) jsonrpc.Message {
 }
 
 // validID reports whether an id is a string or an integral number in
-// int64's range, however it is written (1, 1.0, 1e3): the SDK answers under
-// an int64, so 1.5 would be answered as 1 and is refused.
+// int64's range, however it is written (1, 1.0, 1e3) in at most 32
+// characters: the SDK answers under an int64, so 1.5 would be answered as
+// 1 and is refused.
 func validID(raw json.RawMessage) bool {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
@@ -349,9 +350,17 @@ func validID(raw json.RawMessage) bool {
 // so one like 1e-999999 costs nothing; int64 has under 20 digits.
 const maxIDExponent = 400
 
+// maxIDText bounds the text of a number id before it is expanded: an
+// int64 needs at most 20 characters, and a longer text would only cost
+// the serve loop time.
+const maxIDText = 32
+
 // integralInt64 reports whether the JSON number text n is a whole number
 // that fits an int64.
 func integralInt64(n string) bool {
+	if len(n) > maxIDText {
+		return false
+	}
 	if _, err := strconv.ParseInt(n, 10, 64); err == nil {
 		return true
 	}

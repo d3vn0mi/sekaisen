@@ -471,6 +471,24 @@ func TestIntegralNumberIDs(t *testing.T) {
 	}
 }
 
+// A number id written in more than 32 characters is refused before it is
+// expanded, however whole its value: half a MiB of digits must not hold up
+// the serve loop. One of 32 is still answered as its integer.
+func TestLongNumberIDs(t *testing.T) {
+	w := serve(t, nil, completion.Caller{})
+	w.initialize()
+	for _, c := range []struct{ id, want string }{
+		{"1." + strings.Repeat("0", 30), `"id":1,"result":{}`},
+		{"1." + strings.Repeat("0", 31), `"id":null,"error":{"code":-32600,"message":"id must be a string or number"}`},
+		{"1." + strings.Repeat("0", 1<<19), `"id":null,"error":{"code":-32600,"message":"id must be a string or number"}`},
+	} {
+		w.raw(`{"jsonrpc":"2.0","id":` + c.id + `,"method":"ping"}`)
+		if got := w.next().raw; got != `{"jsonrpc":"2.0",`+c.want+`}` {
+			t.Errorf("id of %d characters -> %s", len(c.id), got)
+		}
+	}
+}
+
 func TestWholeNumberIDs(t *testing.T) {
 	w := serve(t, nil, completion.Caller{})
 	w.initialize()
