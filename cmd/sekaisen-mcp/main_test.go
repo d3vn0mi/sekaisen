@@ -498,3 +498,46 @@ func TestBinaryRefusesAnotherVersion(t *testing.T) {
 		t.Fatalf("schema_version = %q, %v", v, err)
 	}
 }
+
+// A closed stdout ends the binary with 0, not a SIGPIPE death, and the call
+// whose answer could not be written is the last thing it serves: the one
+// after it records nothing.
+func TestBinaryClosedStdout(t *testing.T) {
+	r := newRig(t)
+	bin := build(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, r.args("drafter")...) //nolint:gosec // the binary this test built, with the test's own arguments
+	cmd.Env = []string{"PGPASSFILE=" + r.passfile}
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout = outW
+	var errw bytes.Buffer
+	cmd.Stderr = &errw
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Nobody reads the output: the first answer meets a broken pipe.
+	_ = outW.Close()
+	_ = outR.Close()
+	if _, err := io.WriteString(in, lines(initialize, completeCall(1, r.token))); err != nil {
+		t.Fatal(err)
+	}
+	_ = in.Close()
+	err = cmd.Wait()
+	if err != nil || cmd.ProcessState.ExitCode() != 0 {
+		t.Fatalf("exit: %v (%s), stderr %q", err, cmd.ProcessState, errw.String())
+	}
+	if !strings.HasPrefix(errw.String(), "sekaisen-mcp: ") || !strings.Contains(errw.String(), "broken pipe") {
+		t.Fatalf("stderr %q", errw.String())
+	}
+	if live := r.live(t); live.Stage != "draft" || live.State != store.StateWorking {
+		t.Fatalf("after the failure: %+v", live)
+	}
+}
