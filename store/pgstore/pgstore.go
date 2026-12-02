@@ -51,8 +51,10 @@ type Options struct {
 	Harness string
 	// Owner is the role that owns the schema and its tables; required by
 	// Attach, ignored by Open. A role that only commits completions or reads
-	// needs USAGE on the schema, and SELECT, INSERT and UPDATE on its tables:
-	// nothing else, and DELETE only to clear a limit.
+	// needs USAGE on the schema, SELECT on its tables, and INSERT and UPDATE
+	// on stage_runs, runs and transitions: nothing else. Without a write on
+	// gates, limits, definitions, briefs or meta it cannot answer a gate,
+	// set or clear a limit, start a run or change the schema version.
 	Owner string
 }
 
@@ -171,7 +173,9 @@ func openWith(ctx context.Context, pool *pgxpool.Pool, o Options, migrations []m
 // newer, a schema bound to another harness, a server older than PostgreSQL
 // 15, and a database whose encoding is not UTF8. The schema and every table
 // in it must be owned by o.Owner, a name it is given rather than the current
-// role, which owns nothing. The pool stays the host's, as with Open.
+// role, which owns nothing. It waits while an Open holds the schema's
+// lock, so it never reads a version a migration is about to change; a host
+// bounds it with ctx. The pool stays the host's, as with Open.
 func Attach(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
 	if pool == nil {
 		return nil, errors.New("pgstore: Attach needs a pool")
@@ -200,6 +204,11 @@ func Attach(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) 
 	defer rollback(ctx, tx)
 	if err := checkServer(ctx, tx); err != nil {
 		return nil, err
+	}
+	// Open's lock, shared: an Open that is migrating the schema is waited
+	// for, so the version read below is the one it committed.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('sekaisen:' || $1::text, 0))`, o.Schema); err != nil {
+		return nil, fmt.Errorf("pgstore: attach: lock: %w", err)
 	}
 	var exists bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)`, o.Schema).Scan(&exists); err != nil {

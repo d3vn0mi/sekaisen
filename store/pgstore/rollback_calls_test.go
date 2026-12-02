@@ -129,3 +129,40 @@ func TestRollbackCalls(t *testing.T) {
 		tr.one(t)
 	})
 }
+
+// Attach returns the error of each statement it sends, naming what it was
+// doing, and goes no further.
+func TestAttachStatementFails(t *testing.T) {
+	schema := newSchema(t)
+	open(t, schema, harnessA)
+	o := pgstore.Options{Schema: schema, Harness: harnessA, Owner: adminRole()}
+	for _, c := range []struct{ at, want string }{
+		{"", "pgstore: attach: begin"},
+		{"current_setting('server_version_num')", "read server settings"},
+		{"pg_advisory_xact_lock_shared", "pgstore: attach: lock"},
+		{"SELECT EXISTS (SELECT 1 FROM pg_namespace", "pgstore: attach: look for schema"},
+		{"pg_get_userbyid", "pgstore: attach: check owners"},
+		{"to_regclass", "look for meta"},
+		{"SELECT key, value FROM", "read meta"},
+	} {
+		t.Run(c.want, func(t *testing.T) {
+			tr := &rollbackTracer{}
+			pool := tracedPool(t, tr)
+			ctx, cancel := context.WithCancel(testCtx(t))
+			defer cancel()
+			if c.at == "" {
+				cancel() // before the transaction begins
+			} else {
+				tr.arm(c.at, cancel)
+			}
+			s, err := pgstore.Attach(ctx, pool, o)
+			if err == nil {
+				_ = s.Close()
+				t.Fatal("Attach went on past its ended ctx")
+			}
+			if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("Attach = %v, want the ended ctx and %q", err, c.want)
+			}
+		})
+	}
+}
