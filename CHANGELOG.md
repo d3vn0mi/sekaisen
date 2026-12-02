@@ -23,6 +23,10 @@ Pre-0.1. Nothing is installable yet.
 - A PostgreSQL store (`store/pgstore`): one database serves several programs, each in its own schema bound to
   one harness, and several engines can share a schema. Every transition sends a `NOTIFY`, and an engine killed
   at any point of a dispatch and started again finishes its runs without starting a turn twice.
+- The scheduler (`scheduler`), now the engine's default: at most one working stage run per agent per session
+  (configurable per agent), never more turns than the harness allows, higher priority first and first in, first
+  out within a priority. Its limits hold with several engines on one schema: admission is serialised by a dispatch
+  lock, and a reserved turn is a lease only one engine sends.
 - The first turn of a retried attempt opens with a note that an earlier attempt was interrupted, and
   why when the engine knows (the system restarted, a deadline, a turn that ended without a result), so
   an agent that sees its cut-off predecessor in a kept session does the task again instead of giving up.
