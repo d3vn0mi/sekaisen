@@ -429,8 +429,8 @@ func TestProtocolErrors(t *testing.T) {
 		{`{"jsonrpc":"2.0","id":1.5,"method":"ping"}`, nil, -32600, "id must be a string or number"},
 		{`{"jsonrpc":"2.0","id":9223372036854775808,"method":"ping"}`, nil, -32600, "id must be a string or number"},
 		{`{"jsonrpc":"2.0","id":1e400,"method":"ping"}`, nil, -32600, "id must be a string or number"},
-		{`{"jsonrpc":"2.0","id":1.0,"method":"ping"}`, nil, -32600, "id must be a string or number"},
-		{`{"jsonrpc":"2.0","id":1e3,"method":"ping"}`, nil, -32600, "id must be a string or number"},
+		{`{"jsonrpc":"2.0","id":1e-999999,"method":"ping"}`, nil, -32600, "id must be a string or number"},
+		{`{"jsonrpc":"2.0","id":9.223372036854775808e18,"method":"ping"}`, nil, -32600, "id must be a string or number"},
 		{`{"jsonrpc":"2.0","id":2,"method":7}`, nil, -32600, "invalid request"},
 		{`{"jsonrpc":"2.0","method":7}`, nil, -32600, "invalid request"},
 		{`{"id":3,"method":"ping"}`, nil, -32600, "invalid request"},
@@ -460,6 +460,17 @@ func TestProtocolErrors(t *testing.T) {
 }
 
 // A whole number is answered under the same number, to the last digit.
+func TestIntegralNumberIDs(t *testing.T) {
+	w := serve(t, nil, completion.Caller{})
+	w.initialize()
+	for id, want := range map[string]string{"1.0": "1", "1e3": "1000", "2E0": "2", "-5.0": "-5", "0.5e1": "5", "1e0": "1"} {
+		w.raw(`{"jsonrpc":"2.0","id":` + id + `,"method":"ping"}`)
+		if got := w.next().raw; got != `{"jsonrpc":"2.0","id":`+want+`,"result":{}}` {
+			t.Errorf("id %s -> %s", id, got)
+		}
+	}
+}
+
 func TestWholeNumberIDs(t *testing.T) {
 	w := serve(t, nil, completion.Caller{})
 	w.initialize()

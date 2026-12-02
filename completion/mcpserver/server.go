@@ -16,9 +16,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -324,10 +326,9 @@ func (c *conn) take(line []byte) jsonrpc.Message {
 	return req
 }
 
-// validID reports whether an id is a string or a whole number written as
-// one, in int64's range: the SDK answers under an int64, so 1.5 would be
-// answered as 1. A number written with a fraction or an exponent (1.0, 1e3)
-// is refused rather than answered under another spelling.
+// validID reports whether an id is a string or an integral number in
+// int64's range, however it is written (1, 1.0, 1e3): the SDK answers under
+// an int64, so 1.5 would be answered as 1 and is refused.
 func validID(raw json.RawMessage) bool {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
@@ -339,10 +340,32 @@ func validID(raw json.RawMessage) bool {
 	case string:
 		return true
 	case json.Number:
-		_, err := strconv.ParseInt(string(v), 10, 64)
-		return err == nil
+		return integralInt64(string(v))
 	}
 	return false
+}
+
+// maxIDExponent bounds the exponent of a number id before it is expanded,
+// so one like 1e-999999 costs nothing; int64 has under 20 digits.
+const maxIDExponent = 400
+
+// integralInt64 reports whether the JSON number text n is a whole number
+// that fits an int64.
+func integralInt64(n string) bool {
+	if _, err := strconv.ParseInt(n, 10, 64); err == nil {
+		return true
+	}
+	if i := strings.IndexAny(n, "eE"); i >= 0 {
+		e, err := strconv.Atoi(n[i+1:])
+		if err != nil || e > maxIDExponent || e < -maxIDExponent {
+			return false
+		}
+	}
+	r, ok := new(big.Rat).SetString(n)
+	if !ok || !r.IsInt() {
+		return false
+	}
+	return r.Num().IsInt64()
 }
 
 // callProblem is why tools/call params cannot be served, or "".
