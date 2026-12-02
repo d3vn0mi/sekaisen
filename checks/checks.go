@@ -49,7 +49,7 @@ func Run(ctx context.Context, l *format.Loaded, o Options) ([]diag.Finding, erro
 	findings = append(findings, referenceFindings(l, reg, o.UnregisteredAs)...)
 	findings = append(findings, graphFindings(l)...)
 	findings = append(findings, terminationFindings(l)...)
-	findings = append(findings, policyFindings(l)...)
+	findings = append(findings, policyFindings(l, o.Capabilities)...)
 	findings = append(findings, timingFindings(l, o.Capabilities)...)
 	findings = append(findings, failureFindings(l)...)
 	for _, check := range reg.HostChecks() {

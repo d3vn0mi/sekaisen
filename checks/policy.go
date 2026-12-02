@@ -4,20 +4,28 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/d3vn0mi/sekaisen/adapter"
 	"github.com/d3vn0mi/sekaisen/diag"
 	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/internal/limits"
 )
 
-// policyFindings reports the provider policy and checks that a stage which
-// deploys cannot be reached from start or on_cancel without passing a gate
-// the operator answers.
-func policyFindings(l *format.Loaded) []diag.Finding {
+// policyFindings reports the provider policy, refuses one the harness
+// cannot hold a run to (caps nil is a harness unknown, never refused), and
+// checks that a stage which deploys cannot be reached from start or
+// on_cancel without passing a gate the operator answers.
+func policyFindings(l *format.Loaded, caps *adapter.Capabilities) []diag.Finding {
 	d := l.Def
 	providers := "providers: " + string(d.Providers.Policy)
 	if d.Providers.Policy == format.PolicyAllow {
 		providers = "providers: allow [" + strings.Join(d.Providers.Allow, ", ") + "]"
 	}
 	out := []diag.Finding{{Check: "policy", Severity: diag.Info, Message: providers}}
+	if caps != nil {
+		if reason, refused := limits.RuntimeUnreported(d.Providers, *caps); refused {
+			out = append(out, diag.Finding{Check: "policy", Severity: diag.Error, Message: reason})
+		}
+	}
 	exists := func(id string) bool {
 		_, ok := d.Stages.Get(id)
 		return ok

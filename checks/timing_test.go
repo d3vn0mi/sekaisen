@@ -11,7 +11,7 @@ import (
 	"github.com/d3vn0mi/sekaisen/host"
 )
 
-var tenMinutes = &adapter.Capabilities{TurnCap: 10 * time.Minute, MaxConcurrent: 2, CanAbort: true}
+var tenMinutes = &adapter.Capabilities{TurnCap: 10 * time.Minute, MaxConcurrent: 2, CanAbort: true, ReportsRuntime: true}
 
 func timingErr(stage, msg string) diag.Finding {
 	return diag.Finding{Check: "timing", Severity: diag.Error, Stage: stage, Message: msg}

@@ -1,11 +1,14 @@
 package checks
 
 import (
+	"context"
 	"testing"
 	"time"
 
+	"github.com/d3vn0mi/sekaisen/adapter"
 	"github.com/d3vn0mi/sekaisen/diag"
 	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/host"
 )
 
 func policyErr(stage, msg string) diag.Finding {
@@ -120,4 +123,41 @@ func TestPolicyEdgeCases(t *testing.T) {
 func TestPolicyStartNamedLikeAPrototypeMember(t *testing.T) {
 	l := loaded(stages("c", deployer("z"), "z", end("completed")), withStart("constructor"), withOnCancel("c"))
 	wantEqual(t, only(run(t, l), "policy"), fleetInfo)
+}
+
+// A provider policy other than fleet is judged on the provider each turn
+// ran on: a harness that cannot report it cannot hold a run to the policy,
+// so the check refuses it. An unknown harness (no capabilities) is not.
+func TestPolicyNeedsRuntime(t *testing.T) {
+	const blindText = " needs the provider each turn ran on, and the harness cannot report which provider ran"
+	blind := &adapter.Capabilities{TurnCap: time.Hour}
+	seeing := &adapter.Capabilities{TurnCap: time.Hour, ReportsRuntime: true}
+	withProviders := func(p format.Providers) func(*format.Loaded) {
+		return func(l *format.Loaded) { l.Def.Providers = p }
+	}
+	subscription := format.Providers{Policy: format.PolicySubscription}
+	allow := format.Providers{Policy: format.PolicyAllow, Allow: []string{"included"}}
+	info := func(msg string) diag.Finding { return diag.Finding{Check: "policy", Severity: diag.Info, Message: msg} }
+	cases := []struct {
+		name string
+		p    format.Providers
+		caps *adapter.Capabilities
+		want []diag.Finding
+	}{
+		{"subscription, blind", subscription, blind, []diag.Finding{info("providers: subscription"), policyErr("", "providers: subscription"+blindText)}},
+		{"allow, blind", allow, blind, []diag.Finding{info("providers: allow [included]"), policyErr("", "providers: allow"+blindText)}},
+		{"fleet, blind", format.Providers{Policy: format.PolicyFleet}, blind, []diag.Finding{fleetInfo}},
+		{"subscription, reported", subscription, seeing, []diag.Finding{info("providers: subscription")}},
+		{"allow, harness unknown", allow, nil, []diag.Finding{info("providers: allow [included]")}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			l := loaded(stages("a", agent("briefs/a.md", "ok", to("z")), "z", end("completed")), withProviders(c.p))
+			fs, err := Run(context.Background(), l, Options{Registry: host.NewRegistry(), Capabilities: c.caps})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantEqual(t, only(fs, "policy"), c.want...)
+		})
+	}
 }

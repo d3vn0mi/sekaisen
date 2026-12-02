@@ -205,6 +205,18 @@ func compareUnits(a, b string) int {
 	return slices.Compare(jstext.Units(a), jstext.Units(b))
 }
 
+// RuntimeUnreported is why a pipeline under p cannot run on a harness with
+// caps, with ok false when it can: a policy other than fleet is judged on
+// the provider each turn ran on, and without a runtime the harness can be
+// trusted to report, a turn outside the policy would pass unseen.
+func RuntimeUnreported(p format.Providers, caps adapter.Capabilities) (reason string, ok bool) {
+	if caps.ReportsRuntime || (p.Policy != format.PolicySubscription && p.Policy != format.PolicyAllow) {
+		return "", false
+	}
+	return "providers: " + string(p.Policy) + " needs the provider each turn ran on, " +
+		"and the harness cannot report which provider ran", true
+}
+
 // PolicyKey is the policy limit key of a pipeline's allowed set.
 func PolicyKey(allowed []string) string {
 	return strings.Join(allowed, ",")

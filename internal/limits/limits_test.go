@@ -165,6 +165,32 @@ func TestAllowedSet(t *testing.T) {
 	}
 }
 
+func TestRuntimeUnreported(t *testing.T) {
+	blind := adapter.Capabilities{SubscriptionProvider: "included"}
+	seeing := adapter.Capabilities{SubscriptionProvider: "included", ReportsRuntime: true}
+	cases := []struct {
+		name string
+		p    format.Providers
+		caps adapter.Capabilities
+		want string
+	}{
+		{"subscription, blind", format.Providers{Policy: format.PolicySubscription}, blind,
+			"providers: subscription needs the provider each turn ran on, and the harness cannot report which provider ran"},
+		{"allow, blind", format.Providers{Policy: format.PolicyAllow, Allow: []string{"included"}}, blind,
+			"providers: allow needs the provider each turn ran on, and the harness cannot report which provider ran"},
+		{"fleet, blind", format.Providers{Policy: format.PolicyFleet}, blind, ""},
+		{"no policy set, blind", format.Providers{}, blind, ""},
+		{"subscription, reported", format.Providers{Policy: format.PolicySubscription}, seeing, ""},
+		{"allow, reported", format.Providers{Policy: format.PolicyAllow}, seeing, ""},
+	}
+	for _, c := range cases {
+		got, ok := RuntimeUnreported(c.p, c.caps)
+		if got != c.want || ok != (c.want != "") {
+			t.Errorf("%s: RuntimeUnreported = %q, %v; want %q", c.name, got, ok, c.want)
+		}
+	}
+}
+
 func TestDegradedPolicy(t *testing.T) {
 	sub := adapter.Capabilities{SubscriptionProvider: "included"}
 	on := func(p string) *adapter.Runtime { return &adapter.Runtime{Provider: p, Model: "m"} }

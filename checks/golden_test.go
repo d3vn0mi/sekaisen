@@ -86,10 +86,11 @@ func except(fs []diag.Finding, check string) []diag.Finding {
 
 // TestFindingsGoldens runs the checks over every golden pipeline, with each
 // registry, capability and severity setting the goldens record, and
-// compares every finding, finding by finding and in order.
+// compares every finding, finding by finding and in order. The reference's
+// harness always reports which provider ran a turn, so the capabilities do.
 func TestFindingsGoldens(t *testing.T) {
-	caps := &adapter.Capabilities{TurnCap: 30 * time.Minute, MaxConcurrent: 4, CanAbort: true}
-	small := &adapter.Capabilities{TurnCap: time.Minute, MaxConcurrent: 4, CanAbort: true}
+	caps := &adapter.Capabilities{TurnCap: 30 * time.Minute, MaxConcurrent: 4, CanAbort: true, ReportsRuntime: true}
+	small := &adapter.Capabilities{TurnCap: time.Minute, MaxConcurrent: 4, CanAbort: true, ReportsRuntime: true}
 	compared, skipped, excluded := 0, 0, 0
 	for _, source := range []string{"conformance", "fixtures", "negative"} {
 		dirs, err := os.ReadDir(filepath.Join("..", "testdata", "ts-golden", source))
@@ -173,7 +174,7 @@ func TestDurationOverflowFindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	caps := &adapter.Capabilities{TurnCap: 30 * time.Minute}
+	caps := &adapter.Capabilities{TurnCap: 30 * time.Minute, ReportsRuntime: true}
 	fs, err := Run(context.Background(), l, Options{Registry: fullRegistry(t, l.Def), Capabilities: caps})
 	if err != nil {
 		t.Fatal(err)
