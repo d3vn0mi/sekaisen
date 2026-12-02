@@ -36,14 +36,16 @@ type Options struct {
 	// records it; a later Open with another name is refused.
 	Harness string
 	// Owner is the role that owns the schema; required by Attach, ignored by Open. A role that
-	// only commits completions needs DML on the schema's tables and nothing else.
+	// only commits completions needs USAGE on the schema, SELECT on its tables, and INSERT and
+	// UPDATE on stage_runs, runs and transitions; nothing else.
 	Owner string
 }
 
 // Channel is the NOTIFY channel of the schema: "<schema>_transitions".
 // Attach opens an existing schema for a process that only commits completions or reads: it never
 // creates or migrates, refuses a schema version other than its own and another harness name, and
-// checks the schema's owner against o.Owner instead of the current role (build step 5).
+// checks the schema's owner against o.Owner instead of the current role, and waits for a
+// migration in progress (a shared lock on Open's key) (build step 5).
 func Attach(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error)
 
 func (s *Store) Channel() string
