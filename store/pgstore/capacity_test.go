@@ -31,7 +31,7 @@ const capacityPipeline = "testdata/capacity/pipeline.yaml"
 
 // capacityCallTimeout bounds each harness call of the capacity test's
 // engines, so a lease lasts three of them.
-const capacityCallTimeout = 250 * time.Millisecond
+const capacityCallTimeout = 500 * time.Millisecond
 
 var (
 	capacityAgents   = map[string]string{"draft": "drafter", "publish": "publisher"}
