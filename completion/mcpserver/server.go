@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"strconv"
 	"sync"
 	"time"
 
@@ -64,6 +65,11 @@ const (
 // tool call under CallTimeout. It returns nil when in ends and when out
 // fails (the failure is logged to stderr, and no request read after it is
 // served), ctx's error when ctx ends, and the error reading in otherwise.
+//
+// When it returns on ctx or on a failed output, the goroutine reading in
+// stays blocked in in's Read until in yields or closes: a host that serves
+// its own streams closes in after Serve returns. A process that exits
+// needs nothing.
 func Serve(ctx context.Context, tools []completion.Tool, caller completion.Caller, in io.Reader, out io.Writer) error {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "sekaisen", Version: version()}, &mcp.ServerOptions{
 		Capabilities:              &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
@@ -153,8 +159,9 @@ func newConn(in io.Reader, out io.Writer, tools map[string]bool) *conn {
 
 // readLines splits in into lines and sends them on c.items, a line too long
 // as soon as it passes MaxLineBytes, its rest skipped up to the newline. A
-// last line without its newline is a line. It stops at the end of the input
-// or once the connection is closed.
+// last line without its newline is a line at the end of the input; at a
+// read error it is dropped, as the error ends the session. It stops at the
+// end of the input, at a read error, or once the connection is closed.
 func (c *conn) readLines(in io.Reader) {
 	r := bufio.NewReaderSize(in, 64<<10)
 	var line []byte
@@ -184,7 +191,7 @@ func (c *conn) readLines(in io.Reader) {
 			line = append(line, chunk...)
 		}
 		if end || (err != nil && !errors.Is(err, bufio.ErrBufferFull)) {
-			if !skipping && (end || len(line) > 0) {
+			if !skipping && (end || (len(line) > 0 && errors.Is(err, io.EOF))) {
 				if !send(item{line: line}) {
 					return
 				}
@@ -317,15 +324,23 @@ func (c *conn) take(line []byte) jsonrpc.Message {
 	return req
 }
 
-// validID reports whether an id is a string or a number.
+// validID reports whether an id is a string or a whole number written as
+// one, in int64's range: the SDK answers under an int64, so 1.5 would be
+// answered as 1. A number written with a fraction or an exponent (1.0, 1e3)
+// is refused rather than answered under another spelling.
 func validID(raw json.RawMessage) bool {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
 	var v any
-	if json.Unmarshal(raw, &v) != nil {
+	if d.Decode(&v) != nil {
 		return false
 	}
-	switch v.(type) {
-	case string, float64:
+	switch v := v.(type) {
+	case string:
 		return true
+	case json.Number:
+		_, err := strconv.ParseInt(string(v), 10, 64)
+		return err == nil
 	}
 	return false
 }
@@ -401,7 +416,7 @@ func (c *conn) Write(_ context.Context, msg jsonrpc.Message) error {
 // tool result reads as the reference's does.
 func withIsError(result json.RawMessage) json.RawMessage {
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(result, &fields) != nil || fields == nil {
+	if json.Unmarshal(result, &fields) != nil || len(fields) == 0 {
 		return result
 	}
 	if _, ok := fields["isError"]; ok {
@@ -416,6 +431,8 @@ func withIsError(result json.RawMessage) json.RawMessage {
 func (c *conn) write(b []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	// After a failure Read serves nothing more, so only a write the SDK
+	// makes on its own (none today) could get here; it is not attempted.
 	if c.outputFailed() {
 		return errOutputFailed
 	}

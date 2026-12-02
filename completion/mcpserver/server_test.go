@@ -417,6 +417,11 @@ func TestProtocolErrors(t *testing.T) {
 		{`{"jsonrpc":"2.0","id":2}x`, nil, -32700, "parse error"},
 		{`{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}`, nil, -32600, "id must be a string or number"},
 		{`{"jsonrpc":"2.0","id":null,"method":"ping"}`, nil, -32600, "id must be a string or number"},
+		{`{"jsonrpc":"2.0","id":1.5,"method":"ping"}`, nil, -32600, "id must be a string or number"},
+		{`{"jsonrpc":"2.0","id":9223372036854775808,"method":"ping"}`, nil, -32600, "id must be a string or number"},
+		{`{"jsonrpc":"2.0","id":1e400,"method":"ping"}`, nil, -32600, "id must be a string or number"},
+		{`{"jsonrpc":"2.0","id":1.0,"method":"ping"}`, nil, -32600, "id must be a string or number"},
+		{`{"jsonrpc":"2.0","id":1e3,"method":"ping"}`, nil, -32600, "id must be a string or number"},
 		{`{"jsonrpc":"2.0","id":2,"method":7}`, nil, -32600, "invalid request"},
 		{`{"jsonrpc":"2.0","method":7}`, nil, -32600, "invalid request"},
 		{`{"id":3,"method":"ping"}`, nil, -32600, "invalid request"},
@@ -442,6 +447,18 @@ func TestProtocolErrors(t *testing.T) {
 	w.send(map[string]any{"jsonrpc": "2.0", "id": 10, "method": "ping"})
 	if got := w.next(); got.ID != float64(10) {
 		t.Fatalf("after them: %s", got.raw)
+	}
+}
+
+// A whole number is answered under the same number, to the last digit.
+func TestWholeNumberIDs(t *testing.T) {
+	w := serve(t, nil, completion.Caller{})
+	w.initialize()
+	for _, id := range []string{"0", "9007199254740993", "9223372036854775807", "-9223372036854775808"} {
+		w.raw(`{"jsonrpc":"2.0","id":` + id + `,"method":"ping"}`)
+		if got := w.next().raw; got != `{"jsonrpc":"2.0","id":`+id+`,"result":{}}` {
+			t.Errorf("id %s -> %s", id, got)
+		}
 	}
 }
 
@@ -693,6 +710,15 @@ func TestInputError(t *testing.T) {
 	if err == nil || err.Error() != "read broke" {
 		t.Fatalf("Serve = %v", err)
 	}
+	// A partial line the error cuts off is not served.
+	var out bytes.Buffer
+	in := io.MultiReader(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`), failingReader{})
+	if err := Serve(context.Background(), nil, completion.Caller{}, in, &out); err == nil || err.Error() != "read broke" {
+		t.Fatalf("Serve = %v", err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("served %q", out.String())
+	}
 }
 
 func TestContextEnds(t *testing.T) {
@@ -776,6 +802,7 @@ func TestWithIsError(t *testing.T) {
 		`{"content":[],"isError":true}`: `{"content":[],"isError":true}`,
 		`[]`:                            `[]`,
 		`null`:                          `null`,
+		`{}`:                            `{}`,
 	} {
 		if got := string(withIsError(json.RawMessage(in))); got != want {
 			t.Errorf("withIsError(%s) = %s", in, got)
