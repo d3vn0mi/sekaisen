@@ -506,6 +506,11 @@ func restartAt(t *testing.T, def *format.Loaded, point int, baseline []step) {
 	}
 	errs := &reports{}
 	clock := &aheadClock{}
+	if point == killForgotten {
+		// The restart took a call timeout: a turn the next harness does
+		// not know is lost, not read again as one it may just have taken.
+		clock.set(engine.DefaultCallTimeout)
+	}
 	e := restartEngine(t, st2, h, def, errs, clock)
 	// What Run does first, before any tick.
 	if err := e.Reconcile(ctx); err != nil {

@@ -43,6 +43,7 @@ func TestReconcileCommitFails(t *testing.T) {
 			f.set(func(f *faultStore) { c.fault(f, srID) })
 			h := fakeharness.New()
 			e := r.restarted(t, h)
+			r.pastLag(t)
 			reconcile(t, e)
 			if n := reports(r, c.report); n != 1 {
 				t.Errorf("reported: %q", r.errs.got())

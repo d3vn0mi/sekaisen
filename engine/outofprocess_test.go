@@ -178,6 +178,7 @@ func TestResettle(t *testing.T) {
 		calls := len(r.h.Calls())
 		r.h.SetOutcome(turnOf(ended), ok)
 
+		r.pastLag(t)
 		if err := r.e.Resettle(context.Background()); err != nil {
 			t.Fatal(err)
 		}
@@ -210,6 +211,7 @@ func TestResettle(t *testing.T) {
 		h := fakeharness.New()
 		h.Adopt(id+":draft:1", "fr_1")
 		e := r.restarted(t, h)
+		r.pastLag(t)
 		entered, release := make(chan struct{}), make(chan struct{})
 		var reads atomic.Int32
 		h.OnRead(func(context.Context, string) (adapter.RunOutcome, error) {
@@ -273,6 +275,7 @@ func TestResettle(t *testing.T) {
 		r := loopRig(t)
 		id, _ := r.started(t)
 		before := len(r.events(t, id))
+		r.pastLag(t)
 		var reads atomic.Int32
 		r.h.OnRead(func(ctx context.Context, _ string) (adapter.RunOutcome, error) {
 			switch reads.Add(1) {
@@ -300,6 +303,110 @@ func TestResettle(t *testing.T) {
 	})
 }
 
+// lagging is a harness that reads fr_1 unknown the first n times, as an
+// out-of-process harness does for a turn it accepted before its ledger
+// lists it, and running after.
+func lagging(h *fakeharness.Harness, n int32) *atomic.Int32 {
+	var reads atomic.Int32
+	h.OnRead(func(_ context.Context, runID string) (adapter.RunOutcome, error) {
+		if runID == "fr_1" && reads.Add(1) <= n {
+			return adapter.RunOutcome{State: adapter.StateUnknown}, nil
+		}
+		return adapter.RunOutcome{State: adapter.StateRunning}, nil
+	})
+	return &reads
+}
+
+// A turn a settling read finds unknown less than one call timeout after
+// it was dispatched is not ended: the harness may not list a turn it has
+// just accepted. It stays reconciliation's, a later tick reads it again,
+// and no second turn goes into its session.
+func TestFreshUnknownReadAgain(t *testing.T) {
+	t.Run("by Resettle", func(t *testing.T) {
+		r := loopRig(t)
+		reconcile(t, r.e)
+		id, _ := r.started(t)
+		before := len(r.events(t, id))
+		reads := lagging(r.h, 1)
+		r.advance(t, DefaultCallTimeout-time.Millisecond)
+		if err := r.e.Resettle(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if settling, _ := r.e.settling(r.live(t, id).ID); !settling {
+			t.Fatal("the fresh turn was taken as settled")
+		}
+		r.tick(t)
+		if n := reads.Load(); n != 2 {
+			t.Errorf("%d reads", n)
+		}
+		if settling, _ := r.e.settling(r.live(t, id).ID); settling {
+			t.Error("the turn read running is still settling")
+		}
+		if rows := r.rows(t, id); len(rows) != 1 || rows[0].State != store.StateWorking || rows[0].AdapterRunID != "fr_1" {
+			t.Errorf("rows: %+v", rows)
+		}
+		if calls := r.h.Calls(); len(calls) != 1 {
+			t.Errorf("calls: %+v", calls)
+		}
+		if got := r.events(t, id)[before:]; len(got) != 0 {
+			t.Errorf("wrote: %q", got)
+		}
+	})
+
+	t.Run("by start-up reconciliation", func(t *testing.T) {
+		r := loopRig(t)
+		id, _ := r.started(t)
+		before := len(r.events(t, id))
+		// Only the engine restarted; the harness kept the turn it had
+		// just accepted.
+		h := fakeharness.New()
+		h.Adopt(id+":draft:1", "fr_1")
+		reads := lagging(h, 1)
+		e := r.restarted(t, h)
+		reconcile(t, e)
+		tick(t, e)
+		if n := reads.Load(); n != 2 {
+			t.Errorf("%d reads", n)
+		}
+		if rows := r.rows(t, id); len(rows) != 1 || rows[0].State != store.StateWorking || rows[0].AdapterRunID != "fr_1" {
+			t.Errorf("rows: %+v", rows)
+		}
+		if calls := h.Calls(); len(calls) != 0 {
+			t.Errorf("calls: %+v", calls)
+		}
+		if got := r.events(t, id)[before:]; len(got) != 0 {
+			t.Errorf("wrote: %q", got)
+		}
+	})
+
+	t.Run("one call timeout after its dispatch it is lost", func(t *testing.T) {
+		r := loopRig(t)
+		reconcile(t, r.e)
+		id, _ := r.started(t)
+		before := len(r.events(t, id))
+		reads := lagging(r.h, 1<<30) // the harness never lists it
+		if err := r.e.Resettle(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		r.advance(t, DefaultCallTimeout-time.Millisecond)
+		r.tick(t)
+		if got := r.events(t, id)[before:]; len(got) != 0 {
+			t.Fatalf("lost before the grace ended: %q", got)
+		}
+		r.advance(t, time.Millisecond)
+		r.tick(t)
+		if n := reads.Load(); n != 3 {
+			t.Errorf("%d reads", n)
+		}
+		if got := byActor(t, r, id, before); len(got) < 2 || !reflect.DeepEqual(got[:2], []string{"lost " + reconciled, "stage_submitted " + reconciled}) {
+			t.Errorf("written: %q", got)
+		}
+		if row := r.rows(t, id)[0]; row.State != store.StateFailed || row.Ending != store.EndingLost {
+			t.Errorf("row: %+v", row)
+		}
+	})
+}
+
 // A start-up turn a tick reads as reconciliation's, while a Resettle takes a
 // new stock, stays in the new one: the tick read it under the old stock.
 func TestResettleKeepsAStartUpTurnReadBefore(t *testing.T) {
@@ -309,6 +416,7 @@ func TestResettleKeepsAStartUpTurnReadBefore(t *testing.T) {
 	h := fakeharness.New()
 	h.Adopt(id+":draft:1", "fr_1")
 	e := r.restarted(t, h)
+	r.pastLag(t)
 	var reads atomic.Int32
 	h.OnRead(func(ctx context.Context, _ string) (adapter.RunOutcome, error) {
 		switch reads.Add(1) {

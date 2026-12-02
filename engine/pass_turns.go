@@ -75,9 +75,12 @@ func (e *Engine) observeTurns(ctx context.Context, caps *adapter.Capabilities) e
 // A start-up turn reconciliation has not settled yet is settled here as
 // reconciliation would, with its transitions named engine:reconcile: a
 // turn the harness does not know is lost, even past its deadline, since
-// the restart killed it rather than the clock; past its deadline it waits
-// for a harness that cannot be read at most reconcileGraceCalls call
-// timeouts; and a failed read is reported. Such a turn stays
+// the restart killed it rather than the clock, unless it was dispatched
+// less than one call timeout ago, when it is read again on a later tick
+// (a harness out of process may not list a turn it has just accepted);
+// past its deadline it waits for a harness that cannot be read at most
+// reconcileGraceCalls call timeouts; and a failed read is reported. Such a
+// turn stays
 // reconciliation's until the commit that records what became of it
 // lands: one that loses to another transaction or meets a store error
 // leaves it for the next pass, under the same actor.
@@ -143,6 +146,11 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 		switch {
 		case sr.State == store.StateCompleted:
 			return settle(func(c *txc) error { return c.forgetTurn(sr) })
+		case settling && freshTurn(sr, now, e.callTimeout):
+			// An out-of-process harness may not list a turn it accepted a
+			// moment ago: it stays reconciliation's, read again by the
+			// next tick.
+			return nil
 		case settling:
 			return settle(func(c *txc) error {
 				c.actor = actor
@@ -181,6 +189,12 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 		c.actor = actor
 		return c.recordTurnEnd(sr, o, *caps, tok)
 	})
+}
+
+// freshTurn reports whether the turn of sr was dispatched less than one
+// call timeout before now, by the engine's clock.
+func freshTurn(sr store.StageRun, now time.Time, callTimeout time.Duration) bool {
+	return !sr.DispatchedAt.IsZero() && now.Before(sr.DispatchedAt.Add(callTimeout))
 }
 
 // deadlinePassed reports whether the attempt's deadline has passed. A

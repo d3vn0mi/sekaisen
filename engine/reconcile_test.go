@@ -24,6 +24,14 @@ func (r *rig) restarted(t *testing.T, h *fakeharness.Harness, opts ...func(o *Op
 	return r.engine(t, h, opts...)
 }
 
+// pastLag moves the clock one call timeout on: a turn the harness does not
+// know is then lost to a settling read, not read again as one it may have
+// accepted a moment ago.
+func (r *rig) pastLag(t *testing.T) {
+	t.Helper()
+	r.advance(t, DefaultCallTimeout)
+}
+
 func reconcile(t *testing.T, e *Engine) {
 	t.Helper()
 	if err := e.Reconcile(context.Background()); err != nil {
@@ -78,6 +86,7 @@ func TestReconcile(t *testing.T) {
 		id, tok := r.started(t)
 		before := len(r.events(t, id))
 		h := fakeharness.New()
+		r.pastLag(t)
 		e := r.restarted(t, h)
 		reconcile(t, e)
 		rows := r.rows(t, id)
@@ -111,9 +120,11 @@ func TestReconcile(t *testing.T) {
 	t.Run("a lost attempt with no retry left takes the failed end", func(t *testing.T) {
 		r := loopRig(t)
 		id, _ := r.started(t)
+		r.pastLag(t)
 		first := r.restarted(t, nil)
 		reconcile(t, first)
 		tick(t, first)
+		r.pastLag(t)
 		reconcile(t, r.restarted(t, nil))
 		var got []string
 		for _, sr := range r.rows(t, id) {
@@ -169,6 +180,7 @@ func TestReconcile(t *testing.T) {
 		before := logOf(t, r.st, id)
 		h, down := fakeharness.New(), true
 		unreachable(h, &down)
+		r.pastLag(t)
 		e := r.restarted(t, h)
 		reconcile(t, e)
 		if got := logOf(t, r.st, id); !reflect.DeepEqual(got, before) || r.rows(t, id)[0].State != store.StateWorking {
@@ -302,6 +314,7 @@ func TestReconcile(t *testing.T) {
 			}
 			return adapter.RunOutcome{State: adapter.StateUnknown}, nil
 		})
+		r.pastLag(t)
 		e := r.restarted(t, h)
 		reconcile(t, e)
 		if rows := r.rows(t, lostRun); len(rows) != 2 || rows[0].State != store.StateFailed || rows[1].State != store.StateSubmitted {
@@ -324,6 +337,7 @@ func TestReconcile(t *testing.T) {
 		h.OnRead(func(context.Context, string) (adapter.RunOutcome, error) {
 			return adapter.RunOutcome{State: state}, nil
 		})
+		r.pastLag(t)
 		e := r.restarted(t, h)
 		reconcile(t, e)
 		if settling, _ := e.settling(r.rows(t, id)[0].ID); !settling {

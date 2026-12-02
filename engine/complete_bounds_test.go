@@ -47,6 +47,7 @@ func TestCallerClipped(t *testing.T) {
 	if got := r.progress(t, ProgressParams{Token: tok, Note: "n", CallerAgent: big}); got != deny("this stage belongs to agent drafter, not "+clipped) {
 		t.Errorf("progress: %.80q", got.Error)
 	}
+	r.pastLag(t)
 	reconcile(t, r.restarted(t, nil))
 	r.complete(t, CompleteParams{Token: tok, Outcome: "drafted", CallerAgent: big})
 	r.progress(t, ProgressParams{Token: tok, Note: "n", CallerAgent: big})

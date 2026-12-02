@@ -124,6 +124,7 @@ func TestReconcileBounds(t *testing.T) {
 		if n := len(r.h.Calls()); n != 120 {
 			t.Fatalf("%d calls", n)
 		}
+		r.pastLag(t)
 		reconcile(t, r.restarted(t, nil))
 		if got := r.errs.got(); !slices.Contains(got, "reconciling 120 turns in flight") {
 			t.Errorf("reported: %q", got)
@@ -193,6 +194,7 @@ func TestReconcileBounds(t *testing.T) {
 			return nil
 		})
 		e := r.restarted(t, h)
+		r.pastLag(t)
 		reconciling := make(chan error, 1)
 		go func() { reconciling <- e.Reconcile(context.Background()) }()
 		select {
@@ -252,6 +254,7 @@ func TestReconcileBounds(t *testing.T) {
 			close(dispatched)
 			return nil
 		})
+		r.pastLag(t)
 		e := r.restarted(t, h, func(o *Options) { o.TickInterval = time.Hour })
 		ctx, cancel := context.WithCancel(context.Background())
 		ran := make(chan error, 1)
@@ -313,6 +316,7 @@ func TestDefaultRetry(t *testing.T) {
 	id := r.start(t, "solo", map[string]any{"topic": "x"})
 	r.tick(t)
 	h := fakeharness.New()
+	r.pastLag(t)
 	e := r.restarted(t, h)
 	reconcile(t, e)
 	tick(t, e)

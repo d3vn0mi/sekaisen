@@ -40,7 +40,10 @@ type reconciliation struct {
 // Every agent stage run with a turn in flight is read from the harness: a
 // turn that ended is classified as a tick would, one the harness no longer
 // knows ends its attempt lost (its retry policy applies, even past its
-// deadline), and one still running is kept. A turn that cannot be read yet
+// deadline), and one still running is kept. A turn the harness does not
+// know less than one call timeout after it was dispatched is not lost yet:
+// an out-of-process harness may not list a turn it has just accepted, so
+// it is read again by the ticks. A turn that cannot be read yet
 // is kept and settled by a later tick, and each failed read is reported;
 // past its deadline it waits for the harness at most ten call timeouts,
 // then times out. Aborts still due are asked again. Stage runs without a
@@ -69,8 +72,9 @@ func (e *Engine) Reconcile(ctx context.Context) error {
 // started since Reconcile or not, and settles each as Reconcile settles the
 // start-up turns, under engine:reconcile. A turn that ended is classified,
 // one the harness no longer knows ends lost (even past its deadline), one
-// still running is kept, and a turn that cannot be read yet is left to the
-// ticks, which settle it the same way.
+// still running is kept, and a turn that cannot be read yet, or that the
+// harness does not know less than one call timeout after its dispatch, is
+// left to the ticks, which settle it the same way.
 //
 // A call made while a reconciliation (Reconcile's or Resettle's) is in
 // progress does not share it: what that pass read may predate the restart,

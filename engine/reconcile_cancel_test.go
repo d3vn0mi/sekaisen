@@ -101,6 +101,7 @@ func TestReconcileHungStore(t *testing.T) {
 		}
 		return nil
 	})
+	r.pastLag(t)
 	e := r.restarted(t, h, func(o *Options) { o.Store = hs })
 	ctx, cancel := context.WithCancel(context.Background())
 	ran := make(chan error, 1)

@@ -161,6 +161,7 @@ func TestReplay(t *testing.T) {
 	t.Run("a lost turn retried, then a timeout", func(t *testing.T) {
 		r := loopRig(t)
 		id, _ := r.started(t)
+		r.pastLag(t)
 		e := r.restarted(t, nil)
 		reconcile(t, e)
 		tick(t, e)
