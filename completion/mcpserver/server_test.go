@@ -213,6 +213,16 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
+	st := memstore.New()
+	r := newRigOn(t, st, st)
+	r.store = st
+	return r
+}
+
+// newRigOn is a rig whose dispatching engine runs on owned and whose
+// completion-only engine runs on attached; store is left nil.
+func newRigOn(t *testing.T, owned, attached store.Store) *rig {
+	t.Helper()
 	loaded, err := format.LoadBytes("/p/pipeline.yaml", []byte(pipeline), func(rel string) ([]byte, error) {
 		switch rel {
 		case "briefs/draft.md":
@@ -225,16 +235,15 @@ func newRig(t *testing.T) *rig {
 	if err != nil || len(loaded.Problems) > 0 {
 		t.Fatalf("load: %v %q", err, loaded.Problems)
 	}
-	st := memstore.New()
 	h := fakeharness.New()
 	d, err := engine.New(engine.Options{
-		Store: st, Harness: h, Definitions: definitions{"review": loaded},
+		Store: owned, Harness: h, Definitions: definitions{"review": loaded},
 		TokenSecret: bytes.Repeat([]byte{7}, 32),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := engine.New(engine.Options{Store: st, CompletionOnly: true})
+	c, err := engine.New(engine.Options{Store: attached, CompletionOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +263,7 @@ func newRig(t *testing.T) *rig {
 	if !ok {
 		t.Fatal("no token in the brief")
 	}
-	return &rig{store: st, dispatching: d, completing: c, harness: h, run: run, token: tok}
+	return &rig{dispatching: d, completing: c, harness: h, run: run, token: tok}
 }
 
 func (r *rig) live(t *testing.T) *store.StageRun {
@@ -560,6 +569,20 @@ func TestLineBound(t *testing.T) {
 		t.Fatalf("after: %s", got.raw)
 	}
 	if got := rc.got(); len(got) != 1 || got[0] != "at-bound" {
+		t.Fatalf("calls = %q", got)
+	}
+	// A line of more than twice the bound is refused once, its rest
+	// skipped, and the next line served.
+	w.raw(padded(t, "far-over", 5*MaxLineBytes/2))
+	w.send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "ping"})
+	if got := w.next(); got.Error == nil || got.Error.Message != "line too long" {
+		t.Fatalf("far over the bound: %.200s", got.raw)
+	}
+	if got := w.next(); got.ID != float64(2) || got.Error != nil {
+		t.Fatalf("after the long line: %.200s", got.raw)
+	}
+	w.none()
+	if got := rc.got(); len(got) != 1 {
 		t.Fatalf("calls = %q", got)
 	}
 }
