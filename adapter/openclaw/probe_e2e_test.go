@@ -86,6 +86,11 @@ func TestLiveProbeAgainstTheFake(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, text)
 		}
 	}
+	// The run says what it left behind, once, and names the device it paired.
+	closing := regexp.MustCompile("(?m)^DONE: this probe left device " + m[1] + " on the gateway .* in " + regexp.QuoteMeta(filepath.Join(dir, "state")) + "\\. When finished, run `openclaw devices remove " + m[1] + "` on the gateway host and delete that folder\\.$")
+	if n := len(closing.FindAllString(text, -1)); n != 1 || !strings.HasSuffix(strings.TrimSpace(text), "folder.") {
+		t.Errorf("the closing line (%d of it):\n%s", n, text)
+	}
 	for _, leak := range []string{l.SharedToken(), "pipe-r_secret", "claude-cli", "opus"} {
 		if strings.Contains(text, leak) {
 			t.Errorf("the output leaks %q:\n%s", leak, text)
@@ -100,5 +105,27 @@ func TestLiveProbeAgainstTheFake(t *testing.T) {
 		if fi, err := os.Stat(filepath.Join(dir, "state", f)); err != nil || fi.Mode().Perm() != 0o600 {
 			t.Errorf("%s: %v %v", f, fi, err)
 		}
+	}
+}
+
+// A probe that fails while its pairing still waits for approval has left a
+// pending device too, and says so.
+func TestLiveProbePendingPairingIsCleanedUpToo(t *testing.T) {
+	l := openclaw.NewFakeLedger(t)
+	l.SetAutoApprove(false)
+	dir := t.TempDir()
+	token := filepath.Join(dir, "gateway-token")
+	if err := os.WriteFile(token, []byte(l.SharedToken()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := &syncBuf{}
+	ok := probe.Run(context.Background(), probe.Config{
+		URL: l.URL(), TokenFile: token, StateDir: filepath.Join(dir, "state"),
+		Timeout: 600 * time.Millisecond, Retry: 30 * time.Millisecond,
+	}, out)
+	text := out.String()
+	if ok || !strings.Contains(text, "PENDING pairing") || !strings.Contains(text, "FAIL connect: no handshake") ||
+		!strings.Contains(text, "DONE: this probe left device ") || !strings.Contains(text, "`openclaw devices remove ") {
+		t.Fatalf("ok=%v:\n%s", ok, text)
 	}
 }

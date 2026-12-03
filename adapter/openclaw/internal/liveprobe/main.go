@@ -44,6 +44,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if fs.NArg() > 0 || cfg.StateDir == "" || cfg.Timeout <= 0 {
+		// A usage line that cannot be written has nowhere to say so.
 		_, _ = fmt.Fprintln(stderr, "usage: liveprobe --state-dir DIR [--token-file PATH] [--url URL] [--session KEY] [--timeout 30s]")
 		return 2
 	}

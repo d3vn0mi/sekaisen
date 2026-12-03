@@ -365,4 +365,8 @@ func TestRunUnreachableGateway(t *testing.T) {
 	if Run(context.Background(), c, &out) || !strings.Contains(out.String(), "FAIL connect: no handshake within 400ms; last attempt: ") {
 		t.Errorf("output:\n%s", out.String())
 	}
+	// Nothing was paired and nothing waits, so there is nothing to remove.
+	if strings.Contains(out.String(), "DONE") {
+		t.Errorf("a cleanup line for a device that never paired:\n%s", out.String())
+	}
 }

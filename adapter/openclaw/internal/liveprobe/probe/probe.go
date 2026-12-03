@@ -188,8 +188,25 @@ func Run(ctx context.Context, cfg Config, out io.Writer) bool {
 	done := make(chan error, 1)
 	go func() { done <- a.Run(rctx) }()
 	ok := steps(ctx, a, n, done, cfg, out)
+	if _, paired := a.Hello(); paired {
+		cleanup(out, a, cfg.StateDir)
+	} else if pending, _ := n.pending(); pending {
+		cleanup(out, a, cfg.StateDir)
+	}
 	stop()
 	return ok
+}
+
+// cleanup tells the owner what the run left behind: the device the gateway
+// paired, or holds for approval, and the state folder with its device
+// token. The probe asks for the adapter's scopes, write among them, so
+// neither should outlive the look.
+func cleanup(out io.Writer, g gateway, stateDir string) {
+	dev, err := g.DeviceID()
+	if err != nil {
+		dev = "<device id>"
+	}
+	line(out, "DONE: this probe left device %s on the gateway (paired or waiting for approval), and its device token in %s. When finished, run `openclaw devices remove %s` on the gateway host and delete that folder.\n", dev, stateDir, dev)
 }
 
 // prepareState makes the state folder, mode 0700, and refuses one that
