@@ -361,17 +361,15 @@ func TestReadRunOutcomeRefusalOnlyFromTheGatewaysError(t *testing.T) {
 		{"summary", "failed", "generic", limitText, "generic", false},
 		{"long-summary", "failed", "generic", long + limitText, "generic", false},
 		{"no-error", "failed", "", limitText, "", false},
-		{"in-error", "failed", limitText, "other", "⚠️ " + limitText, true},
+		// The gateway's sanitising puts a warning sign before the line.
+		{"in-error", "failed", "⚠️ " + limitText, "other", "⚠️ " + limitText, true},
 		{"ok", "succeeded", "", long + limitText, "", false},
 	} {
 		r.l.Add(c.key, runKey, "drafter", "running")
 		r.l.Finish(c.key, c.status, c.errText, c.summary)
 		o := r.read(t, runKey+"|"+c.key)
-		if c.want == "⚠️ "+limitText && o.Error == limitText {
-			c.want = limitText
-		}
-		_, refusal := limits.RefusalLine(o.Error)
-		if o.Error != c.want || refusal != c.refusal {
+		line, refusal := limits.RefusalLine(o.Error)
+		if o.Error != c.want || refusal != c.refusal || (refusal && line != limitText) {
 			t.Errorf("%s: %+v; want error %q", c.key, o, c.want)
 		}
 		if c.status == "succeeded" && o.Ending != adapter.EndingOK {
