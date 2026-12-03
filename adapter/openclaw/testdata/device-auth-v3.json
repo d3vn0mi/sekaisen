@@ -1,0 +1,19 @@
+{
+  "seed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "deviceId": "56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c",
+  "publicKey": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+  "clientId": "gateway-client",
+  "clientMode": "cli",
+  "role": "operator",
+  "scopes": [
+    "operator.read",
+    "operator.write"
+  ],
+  "signedAtMs": 1737264000000,
+  "token": "test-token-not-a-secret",
+  "nonce": "nonce-123",
+  "platform": "Linux",
+  "deviceFamily": "",
+  "payload": "v3|56475aa75463474c0285df5dbf2bcab73da651358839e9b77481b2eab107708c|gateway-client|cli|operator|operator.read,operator.write|1737264000000|test-token-not-a-secret|nonce-123|linux|",
+  "signature": "x5JLyRl5TFoz0PiHpTme6dSloVGG7yJRaJl1-FoZMWVi_cCj6BMzY4ZzOZE7esoYjyWt0wcNy5yXaYsg_U6SCA"
+}
