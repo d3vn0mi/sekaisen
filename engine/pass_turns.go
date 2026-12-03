@@ -192,9 +192,12 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 }
 
 // freshTurn reports whether the turn of sr was dispatched less than one
-// call timeout before now, by the engine's clock.
+// call timeout before now, by the engine's clock. A dispatch time after
+// now (another engine's clock runs ahead, or this one was stepped back) is
+// not fresh, so the grace never outlasts one call timeout, whatever the
+// skew; a zero one is long past.
 func freshTurn(sr store.StageRun, now time.Time, callTimeout time.Duration) bool {
-	return !sr.DispatchedAt.IsZero() && now.Before(sr.DispatchedAt.Add(callTimeout))
+	return !sr.DispatchedAt.After(now) && now.Before(sr.DispatchedAt.Add(callTimeout))
 }
 
 // deadlinePassed reports whether the attempt's deadline has passed. A

@@ -405,6 +405,76 @@ func TestFreshUnknownReadAgain(t *testing.T) {
 			t.Errorf("row: %+v", row)
 		}
 	})
+
+	// A dispatch time ahead of this engine's clock (another engine's clock
+	// runs fast, or this one was stepped back) gives no grace: the grace
+	// would last as long as the skew.
+	t.Run("a dispatch dated ahead of the clock is lost at once", func(t *testing.T) {
+		r := loopRig(t)
+		reconcile(t, r.e)
+		id, _ := r.started(t)
+		before := len(r.events(t, id))
+		edit(t, r.st, r.live(t, id).ID, func(sr *store.StageRun) {
+			sr.DispatchedAt = r.clock.Now().Add(time.Hour)
+		})
+		lagging(r.h, 1<<30)
+		if err := r.e.Resettle(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := byActor(t, r, id, before); len(got) < 2 || !reflect.DeepEqual(got[:2], []string{"lost " + reconciled, "stage_submitted " + reconciled}) {
+			t.Errorf("written: %q", got)
+		}
+	})
+
+	// Past its deadline, a fresh turn the harness does not list yet is
+	// still read again rather than timed out: the restart, not the clock,
+	// is what the read settles. Once the grace ends it is lost.
+	t.Run("past its deadline it is read again, then lost", func(t *testing.T) {
+		r := loopRig(t)
+		reconcile(t, r.e)
+		id, _ := r.started(t)
+		before := len(r.events(t, id))
+		edit(t, r.st, r.live(t, id).ID, func(sr *store.StageRun) {
+			sr.DeadlineAt = r.clock.Now().Add(-time.Millisecond)
+		})
+		reads := lagging(r.h, 1<<30)
+		if err := r.e.Resettle(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.events(t, id)[before:]; len(got) != 0 {
+			t.Fatalf("settled within the grace: %q", got)
+		}
+		r.advance(t, DefaultCallTimeout)
+		r.tick(t)
+		if n := reads.Load(); n != 2 {
+			t.Errorf("%d reads", n)
+		}
+		if got := byActor(t, r, id, before); len(got) < 2 || !reflect.DeepEqual(got[:2], []string{"lost " + reconciled, "stage_submitted " + reconciled}) {
+			t.Errorf("written: %q", got)
+		}
+	})
+}
+
+// freshTurn grants the grace only from a dispatch time at or before now,
+// and for less than one call timeout after it.
+func TestFreshTurn(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, c := range []struct {
+		name string
+		at   time.Time
+		want bool
+	}{
+		{"no dispatch time", time.Time{}, false},
+		{"dispatched now", now, true},
+		{"just inside the grace", now.Add(-DefaultCallTimeout + time.Millisecond), true},
+		{"one call timeout ago", now.Add(-DefaultCallTimeout), false},
+		{"a millisecond ahead", now.Add(time.Millisecond), false},
+		{"an hour ahead", now.Add(time.Hour), false},
+	} {
+		if got := freshTurn(store.StageRun{DispatchedAt: c.at}, now, DefaultCallTimeout); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
 }
 
 // A start-up turn a tick reads as reconciliation's, while a Resettle takes a
