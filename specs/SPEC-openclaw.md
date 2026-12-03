@@ -19,7 +19,7 @@ engine?** It can, for every call the engine needs, on OpenClaw 2026.9.2's public
 | `ReadRunOutcome` | `tasks.list` by session key (paged), then `tasks.get` | the durable ledger; `agent.wait` alone never decides a state (an unknown run reads as a timeout) |
 | runtime provider/model | `sessions.describe` | `activeModelProvider` when set, else `modelProvider`; reported only when known |
 | `AbortTurn` | `sessions.abort` with `runId` | scoped to the run; `CanAbort: true` |
-| `Deliver` | `chat.inject` | not called by the engine |
+| `Deliver` | none under read/write scopes | `chat.inject` needs `operator.admin` and `sessions.send` starts a turn; returns "not supported" as the reference did; not called by the engine |
 | completion | `sekaisen-mcp` in the gateway's MCP server list | see `SPEC-completion.md` |
 
 Only optional capabilities need code inside the gateway: a trusted caller id on completion, a
@@ -54,7 +54,11 @@ func (a *Adapter) Reconnected() <-chan struct{}            // a value after ever
 // *Adapter implements adapter.Harness.
 ```
 
-Secrets are passed as file paths, never values, and are never logged.
+Secrets are passed as file paths, never values, and are never logged. The gateway-token file holds
+the bare token on one line, or one `NAME=value` line whose value is used; anything else is refused.
+Also: `Options.OnError` (reports what the client carried on past) and a required `URL`; a protocol
+mismatch stops `Run`. The client identifies itself as `gateway-client` in `cli` mode; the live check
+confirms the gateway accepts it (it is pinned at pairing).
 
 ## Behaviour
 
