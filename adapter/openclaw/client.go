@@ -52,7 +52,7 @@ var scopes = []string{"operator.read", "operator.write"}
 
 // Defaults the gateway's own reference client uses.
 const (
-	defaultRequestTimeout   = 30 * time.Second
+	defaultRequestTimeout   = 10 * time.Second
 	defaultHandshakeTimeout = 15 * time.Second
 	defaultMinBackoff       = time.Second
 	defaultMaxBackoff       = 30 * time.Second
@@ -101,7 +101,13 @@ type Options struct {
 	// "claude-cli" when empty.
 	SubscriptionProvider string
 	// RequestTimeout is how long a request may wait for its answer beyond
-	// any wait the request itself asks the gateway for. Zero means 30s.
+	// any wait the request itself asks the gateway for, and how long it
+	// waits for a connection. Zero means 10s. One adapter call makes
+	// several requests in turn (a read of a ledger of many pages, then a
+	// send), so this must stay well below the engine's call timeout, or the
+	// engine gives up on a call that is still working; and it must stay
+	// above the time the gateway needs to answer a request that holds no
+	// wait.
 	RequestTimeout time.Duration
 	// Backoff, when set, is both the floor and the cap of the reconnect
 	// backoff; it is for a short-lived tool that wants to retry at a
@@ -166,7 +172,16 @@ func checkURL(raw string) error {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("openclaw: URL %q: %w", raw, err)
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // url.Error quotes the whole URL
+		}
+		return fmt.Errorf("openclaw: the URL cannot be parsed: %w", err)
+	}
+	// Errors and logs name the URL, so it carries no secret: the gateway
+	// token and the device token are read from files.
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return errors.New("openclaw: the URL must not carry user information, a query or a fragment; credentials come from files")
 	}
 	switch u.Scheme {
 	case "wss":
@@ -254,8 +269,12 @@ func (e *RequestError) Error() string {
 func (e *RequestError) Unwrap() error { return e.Err }
 
 // Is reports a request that was never sent as ErrUnavailable: nothing
-// reached the gateway, so it can be tried again.
-func (e *RequestError) Is(target error) bool { return target == ErrUnavailable && !e.Sent }
+// reached the gateway, so it can be tried again. A caller's own
+// cancellation or deadline is not the gateway being unavailable.
+func (e *RequestError) Is(target error) bool {
+	return target == ErrUnavailable && !e.Sent &&
+		!errors.Is(e.Err, context.Canceled) && !errors.Is(e.Err, context.DeadlineExceeded)
+}
 
 // ProtocolError is a gateway that speaks another protocol version.
 type ProtocolError struct {

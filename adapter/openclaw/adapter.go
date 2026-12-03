@@ -146,14 +146,16 @@ func (a *Adapter) StartTurn(ctx context.Context, p adapter.StartTurn) (string, e
 	if err := json.Unmarshal(raw, &ans); err != nil {
 		return "", fmt.Errorf("openclaw: turn %s: %w: the gateway's answer cannot be read: %w", p.IdempotencyKey, adapter.ErrMaybeStarted, err)
 	}
-	runID := ans.RunID
-	if runID == "" {
-		runID = p.IdempotencyKey
+	// The gateway runs a turn under its idempotency key. Another run id
+	// would make a resend miss the ledger row and the read match a key
+	// that is not the row's, so the turn is refused; it may be running, so
+	// the lease holds.
+	if ans.RunID != "" && ans.RunID != p.IdempotencyKey {
+		err := fmt.Errorf("openclaw: turn %s: %w: the gateway accepted it under a different run id", p.IdempotencyKey, adapter.ErrMaybeStarted)
+		a.c.report("a turn was accepted under a run id other than its key", err)
+		return "", err
 	}
-	if strings.Contains(runID, runIDSep) || len(key)+len(runIDSep)+len(runID) > maxRunIDLen {
-		return "", fmt.Errorf("openclaw: turn %s: %w: the gateway named a run id this adapter cannot keep", p.IdempotencyKey, adapter.ErrMaybeStarted)
-	}
-	return runIDOf(key, runID), nil
+	return runIDOf(key, p.IdempotencyKey), nil
 }
 
 // sessionsAbortParams asks the gateway to abort one run of a session.

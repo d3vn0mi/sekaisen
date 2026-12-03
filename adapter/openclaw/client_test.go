@@ -617,7 +617,7 @@ func TestNotConnected(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := r.a.c.call(ctx, "tasks.get", map[string]any{"taskId": "t"}, callOptions{}); !errors.Is(err, context.Canceled) {
+	if _, err := r.a.c.call(ctx, "tasks.get", map[string]any{"taskId": "t"}, callOptions{}); !errors.Is(err, context.Canceled) || errors.Is(err, ErrUnavailable) {
 		t.Fatalf("cancelled: %v", err)
 	}
 	r.a.c.requestTimeout = 5 * time.Second
@@ -716,6 +716,23 @@ func TestNewOptions(t *testing.T) {
 			t.Errorf("%s: %v", u, err)
 		}
 	}
+	a, err := New(ok)
+	if err != nil || a.c.requestTimeout != 10*time.Second {
+		t.Fatalf("the default request timeout: %v, %v", a.c.requestTimeout, err)
+	}
+	// A URL that carries a secret is refused, and the refusal does not
+	// repeat it.
+	for _, u := range []string{
+		"ws://user:s3cr3t@127.0.0.1:9", "ws://s3cr3t@127.0.0.1:9", "ws://127.0.0.1:9/?token=s3cr3t",
+		"ws://127.0.0.1:9?", "ws://127.0.0.1:9/#s3cr3t", "wss://gateway.example/p?t=s3cr3t", "ws://127.0.0.1:9/%zz?s3cr3t",
+	} {
+		o := ok
+		o.URL = u
+		_, err := New(o)
+		if err == nil || strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), "127.0.0.1") {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
 	cases := map[string]func(o *Options){
 		"URL is required":            func(o *Options) { o.URL = "" },
 		"only on loopback":           func(o *Options) { o.URL = "ws://192.0.2.1:9" },
@@ -739,6 +756,16 @@ func TestErrorTexts(t *testing.T) {
 	ge := &GatewayError{Method: "tasks.get", Code: "FORBIDDEN", Message: "missing scope: operator.admin"}
 	if ge.Error() != "openclaw: tasks.get: FORBIDDEN: missing scope: operator.admin" || errors.Is(ge, ErrUnavailable) || ge.detailCode() != "" {
 		t.Fatalf("%v", ge)
+	}
+	// A request not sent is "try again"; a caller's own cancellation or
+	// deadline is not the gateway being unavailable.
+	for e, want := range map[error]bool{ErrNotConnected: true, context.Canceled: false, context.DeadlineExceeded: false} {
+		if got := errors.Is(&RequestError{Method: "m", Err: e}, ErrUnavailable); got != want {
+			t.Errorf("a request not sent, %v: Is(ErrUnavailable) = %v", e, got)
+		}
+	}
+	if errors.Is(&RequestError{Method: "m", Sent: true, Err: ErrConnectionLost}, ErrUnavailable) {
+		t.Error("a sent request is not unavailable")
 	}
 	if !errors.Is(&GatewayError{Code: "UNAVAILABLE"}, ErrUnavailable) {
 		t.Fatal("UNAVAILABLE is not ErrUnavailable")

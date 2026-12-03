@@ -176,6 +176,29 @@ func TestStartTurnRefusedBeforeSending(t *testing.T) {
 	}
 }
 
+// A gateway that names the run under an id other than the key breaks the
+// resend and the read: the turn is refused as maybe started (the lease
+// holds) and the difference is reported.
+func TestStartTurnRefusesAnotherRunID(t *testing.T) {
+	r := newLedgerRig(t, nil)
+	r.l.OnAgent(func(q *AgentReq) {
+		q.Record()
+		q.fc.respond(q.id, map[string]any{"runId": "gateway-chose-this", "status": "accepted"})
+	})
+	_, err := r.a.StartTurn(context.Background(), turn("k1"))
+	if !errors.Is(err, adapter.ErrMaybeStarted) {
+		t.Fatalf("another run id: %v", err)
+	}
+	if m := r.messages(); !strings.Contains(m, "run id other than its key") {
+		t.Fatalf("not reported: %q", m)
+	}
+	// The same id as the key is the normal answer.
+	r.l.OnAgent(nil)
+	if id, err := r.a.StartTurn(context.Background(), turn("k2")); err != nil || id != runKey+"|k2" {
+		t.Fatalf("the key as run id: %q, %v", id, err)
+	}
+}
+
 // Resend: a key already in the ledger is returned as started and not sent
 // again, whatever its row's state; a row cut by a restart then reads lost.
 func TestStartTurnResendFindsTheLedger(t *testing.T) {
