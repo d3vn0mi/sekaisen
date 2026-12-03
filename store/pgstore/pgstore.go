@@ -306,9 +306,12 @@ func checkOwners(ctx context.Context, tx pgx.Tx, schema string) error {
 	return fmt.Errorf("pgstore: table %s.%s is owned by role %q, which the current user is not a member of", schema, name, owner)
 }
 
-// checkOwnedBy refuses a schema, or a table in it, whose owner is not the
-// role named: a role that can create objects in the schema could plant a
-// table, a trigger or a function for the attaching process to run.
+// checkOwnedBy refuses a schema, or a table or sequence in it (anything in
+// pg_class), whose owner is not the role named: a role that can create
+// relations in the schema could plant one for the attaching process to
+// use. Functions and types are not checked; the store qualifies its
+// tables with the schema and pg_catalog comes first in the search path, so
+// a function planted in the schema cannot shadow a built-in.
 func checkOwnedBy(ctx context.Context, tx pgx.Tx, schema, owner string) error {
 	var kind, name, actual string
 	err := tx.QueryRow(ctx, `
