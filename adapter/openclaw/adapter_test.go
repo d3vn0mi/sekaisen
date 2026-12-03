@@ -166,6 +166,7 @@ func TestStartTurnRefusedBeforeSending(t *testing.T) {
 		"session key":    func() adapter.StartTurn { p := turn("k"); p.SessionKey = "weird"; return p }(),
 		"no key":         turn(""),
 		"too long":       turn(strings.Repeat("k", 1000)),
+		"separator":      func() adapter.StartTurn { p := turn("k"); p.SessionKey = "run:r|1:drafter"; return p }(),
 	} {
 		if _, err := r.a.StartTurn(ctx, p); err == nil || errors.Is(err, adapter.ErrMaybeStarted) {
 			t.Errorf("%s: %v", name, err)

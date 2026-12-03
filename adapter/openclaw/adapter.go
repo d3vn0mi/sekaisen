@@ -117,6 +117,9 @@ func (a *Adapter) StartTurn(ctx context.Context, p adapter.StartTurn) (string, e
 	if err != nil {
 		return "", err
 	}
+	if strings.Contains(key, runIDSep) {
+		return "", fmt.Errorf("openclaw: the session key of turn %s holds %q, which this adapter uses to join it to the turn key", p.IdempotencyKey, runIDSep)
+	}
 	if len(key)+len(runIDSep)+len(p.IdempotencyKey) > maxRunIDLen {
 		return "", fmt.Errorf("openclaw: the session key and turn key of turn %s are over %d characters together", p.IdempotencyKey, maxRunIDLen)
 	}
