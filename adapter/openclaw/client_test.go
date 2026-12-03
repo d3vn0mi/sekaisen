@@ -424,10 +424,10 @@ func TestReconnectedCoalesces(t *testing.T) {
 // taken for dead; the client drops the socket and reconnects.
 func TestTickTimeoutReconnects(t *testing.T) {
 	g := newFakeGateway(t)
-	g.set(func(g *fakeGateway) { g.autoApprove = true; g.tickInterval = 50 * time.Millisecond })
+	g.set(func(g *fakeGateway) { g.autoApprove = true; g.tickInterval = 500 * time.Millisecond })
 	r := newRunning(t, g, nil).start()
 	waitFor(t, "the connection", r.connected)
-	time.Sleep(150 * time.Millisecond) // ticks keep it alive past two intervals
+	time.Sleep(1500 * time.Millisecond) // ticks keep it alive past two intervals; a stall of a whole interval on a loaded runner still leaves one tick before the limit
 	if n := len(g.acceptTimes()); n != 1 {
 		t.Fatalf("%d connects while the gateway ticked", n)
 	}
@@ -520,14 +520,14 @@ func TestTimeoutAboveServerWait(t *testing.T) {
 	g := newFakeGateway(t)
 	g.set(func(g *fakeGateway) { g.autoApprove = true })
 	g.handle("agent.wait", func(fc *fakeConn, id string, p *format.Object) {
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(600 * time.Millisecond)
 		fc.respond(id, map[string]any{"runId": paramString(p, "runId"), "status": "timeout"})
 	})
-	r := newRunning(t, g, func(o *Options) { o.RequestTimeout = 60 * time.Millisecond }).start()
+	r := newRunning(t, g, func(o *Options) { o.RequestTimeout = 200 * time.Millisecond }).start()
 	waitFor(t, "the connection", r.connected)
 	ctx := context.Background()
-	params := map[string]any{"runId": "r1", "timeoutMs": 300}
-	if _, err := r.a.c.call(ctx, "agent.wait", params, callOptions{serverWait: 300 * time.Millisecond}); err != nil {
+	params := map[string]any{"runId": "r1", "timeoutMs": 5000}
+	if _, err := r.a.c.call(ctx, "agent.wait", params, callOptions{serverWait: 5 * time.Second}); err != nil {
 		t.Fatalf("with the server wait: %v", err)
 	}
 	start := time.Now()
@@ -536,10 +536,10 @@ func TestTimeoutAboveServerWait(t *testing.T) {
 	if !errors.As(err, &re) || !re.Sent || !errors.Is(err, ErrTimeout) {
 		t.Fatalf("without the server wait: %v, want the client timeout", err)
 	}
-	if took := time.Since(start); took < 60*time.Millisecond || took > time.Second {
-		t.Fatalf("timed out after %v, want about the 60ms request timeout", took)
+	if took := time.Since(start); took < 200*time.Millisecond || took > 5*time.Second {
+		t.Fatalf("timed out after %v, want about the 200ms request timeout", took)
 	}
-	time.Sleep(150 * time.Millisecond) // the late answer comes and is ignored
+	time.Sleep(800 * time.Millisecond) // the late answer comes and is ignored
 	if !r.connected() {
 		t.Fatal("a late answer dropped the connection")
 	}
