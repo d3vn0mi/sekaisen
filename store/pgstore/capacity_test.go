@@ -82,7 +82,10 @@ type liveTurns struct {
 	inSession   map[string]int
 	maxSession  int
 	maxAll      int
-	perEngine   []int
+	// perEngine counts the turns each engine started, callsBy the
+	// StartTurn calls each made, whatever became of them.
+	perEngine []int
+	callsBy   []int
 	// waiters are released by the next StartTurn call under their key.
 	waiters map[string][]chan struct{}
 
@@ -111,10 +114,18 @@ func newLiveTurns(h *fakeharness.Harness, engines int) *liveTurns {
 		sessionLive: map[string]bool{},
 		inSession:   map[string]int{},
 		perEngine:   make([]int, engines),
+		callsBy:     make([]int, engines),
 		waiters:     map[string][]chan struct{}{},
 		failAt:      []int{3, 20, 33},
 		abandonAt:   6,
 	}
+}
+
+// peak is the most turns ever live at once.
+func (l *liveTurns) peak() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.maxAll
 }
 
 // finish releases every injected block.
@@ -134,6 +145,7 @@ func (l *liveTurns) start(ctx context.Context, engine int, p adapter.StartTurn) 
 	key := p.IdempotencyKey
 	l.mu.Lock()
 	l.calls++
+	l.callsBy[engine]++
 	l.byKey[key]++
 	for _, w := range l.waiters[key] {
 		close(w)
@@ -337,9 +349,33 @@ func (t *stallTx) UpdateStageRun(ctx context.Context, sr *store.StageRun) (bool,
 	return ok, err
 }
 
+// passStore is one engine's store, counting the transactions that take
+// the dispatch lock: each is one agent pass of that engine.
+type passStore struct {
+	store.Store
+	passes *atomic.Int64
+}
+
+func (s *passStore) InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error) error {
+	return s.Store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		return fn(ctx, &passTx{Tx: tx, passes: s.passes})
+	})
+}
+
+type passTx struct {
+	store.Tx
+	passes *atomic.Int64
+}
+
+func (t *passTx) LockDispatch(ctx context.Context) error {
+	t.passes.Add(1)
+	return t.Tx.LockDispatch(ctx)
+}
+
 // capacityRig is engines on one schema, each on a pool of its own, sharing
 // one harness and one token secret, with the scheduler's default rules and
-// two lanes. The last engine's store is a stallStore.
+// two lanes. Each engine's store is a passStore; the last engine's is also
+// a stallStore.
 type capacityRig struct {
 	def     *format.Loaded
 	secret  []byte
@@ -347,6 +383,7 @@ type capacityRig struct {
 	turns   *liveTurns
 	stores  []store.Store
 	engines []*engine.Engine
+	passes  []*atomic.Int64
 	stall   *stallStore
 	errs    *reports
 	wake    chan struct{}
@@ -384,7 +421,9 @@ func newCapacityRig(t *testing.T, engines int) *capacityRig {
 			t.Fatal(err)
 		}
 		t.Cleanup(pool.Close)
-		var st store.Store = openOn(t, pool, schema, harnessA)
+		passes := new(atomic.Int64)
+		r.passes = append(r.passes, passes)
+		var st store.Store = &passStore{Store: openOn(t, pool, schema, harnessA), passes: passes}
 		if i == engines-1 {
 			r.stall = &stallStore{Store: st, turns: r.turns}
 			st = r.stall
@@ -473,6 +512,11 @@ func (r *capacityRig) drive(ctx context.Context, n int) error {
 			}
 			cleared = true
 		}
+		// After the first completion, nothing is completed until two turns
+		// have been live at once: the completed draft freed the project
+		// session and its run's publish is due, so two turns can be
+		// dispatched, and the lanes fill whatever the timing.
+		holding := completions > 0 && r.turns.peak() < 2
 		ended := 0
 		for _, id := range r.runs {
 			v, err := r.engines[0].Status(ctx, id)
@@ -495,7 +539,7 @@ func (r *capacityRig) drive(ctx context.Context, n int) error {
 					r.pausedByClock = true
 				}
 			}
-			if sr.State != store.StateWorking || sr.AdapterRunID == "" || handled[sr.ID] {
+			if sr.State != store.StateWorking || sr.AdapterRunID == "" || handled[sr.ID] || holding {
 				continue
 			}
 			e := r.engines[next%len(r.engines)]
@@ -551,8 +595,8 @@ func (r *capacityRig) drive(ctx context.Context, n int) error {
 // another engine sent the turn. At no moment does the harness hold two
 // live turns of one session or more than two in all; every run completes;
 // each attempt has one turn, started under its own key once, and every
-// call beyond the first under a key is one the faults account for; and
-// nothing is reported but the abandoned call.
+// call beyond the first under a key is one the faults account for; every
+// engine ran agent passes; and nothing is reported but the abandoned call.
 func TestCapacityAcrossEngines(t *testing.T) {
 	const runs = 20
 	r := newCapacityRig(t, 3)
@@ -590,14 +634,15 @@ func TestCapacityAcrossEngines(t *testing.T) {
 	l := r.turns
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	t.Logf("high-water marks: %d live turns in one session, %d in all; calls %d, keys %d, turns started per engine %v",
-		l.maxSession, l.maxAll, l.calls, len(l.byKey), l.perEngine)
+	t.Logf("high-water marks: %d live turns in one session, %d in all; calls %d, keys %d, turns started per engine %v, calls per engine %v",
+		l.maxSession, l.maxAll, l.calls, len(l.byKey), l.perEngine, l.callsBy)
 	t.Logf("faults: %d failed starts, abandoned %q (returned %v), stalled %q (taken over %v), paused by the clock %v, paused then cleared %v",
 		l.failed, l.abandoned, l.abandonedBack, l.stalled, r.stall.taken.Load(), r.pausedByClock, r.pausedCleared)
 	if l.maxSession > 1 || l.maxAll > 2 {
 		t.Errorf("high-water marks %d in one session, %d in all; want at most 1 and 2", l.maxSession, l.maxAll)
 	}
-	// The lanes were the limit at some point, not only the session.
+	// The lanes were the limit at some point, not only the session: the
+	// driver held its completions until they were.
 	if l.maxAll < 2 {
 		t.Errorf("at most %d turns were ever live; the lanes were never full", l.maxAll)
 	}
@@ -671,10 +716,19 @@ func TestCapacityAcrossEngines(t *testing.T) {
 			t.Errorf("key %s sent %d times, %d of them for an injected fault", key, n, l.extra[key])
 		}
 	}
-	for i, n := range l.perEngine {
-		if n == 0 {
-			t.Errorf("engine %d started no turn", i)
+	// Every engine took part: each ran agent passes under the dispatch
+	// lock, and the stalled holder sent its reservation once another
+	// engine had (asserted above). Which engine starts or even reserves a
+	// given turn is a race, won by whichever tick reads the freed slot
+	// first, so the turns and calls per engine are logged, not asserted:
+	// an engine may lose every one.
+	for i, p := range r.passes {
+		if p.Load() == 0 {
+			t.Errorf("engine %d ran no agent pass", i)
 		}
+	}
+	if n := l.callsBy[len(l.callsBy)-1]; n == 0 {
+		t.Errorf("the stalled engine made no StartTurn call")
 	}
 	if got := r.h.Aborted(); len(got) > 0 {
 		t.Errorf("harness aborted %v", got)
