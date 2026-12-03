@@ -118,7 +118,8 @@ are specified in `SPEC-engine.md` and `SPEC-adapter.md`.
   payload, protocol mismatch, each adapter call's request and its mapping of answers, `UNAVAILABLE`,
   request timeouts, reconnect with backoff, `Reconnected()`.
 - Resend after a simulated gateway restart: the ledger has the key, nothing is sent again.
-- Outcome mapping: every ledger status, a cut error text, restart and drain texts → `unknown`.
+- Outcome mapping: every ledger status, a cut error text, restart, drain and lost-task texts → ended `lost`; a refusal line only from the gateway's error,
+  never from the summary or result (agent output).
 - `Engine.Resettle`: in-flight turns settled after a reconnect; a running one kept; shared with a
   reconciliation in progress.
 - End to end with the fake gateway, PostgreSQL and `sekaisen-mcp`: a run of the conformance
