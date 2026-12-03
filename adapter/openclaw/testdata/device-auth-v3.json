@@ -5,10 +5,7 @@
   "clientId": "gateway-client",
   "clientMode": "cli",
   "role": "operator",
-  "scopes": [
-    "operator.read",
-    "operator.write"
-  ],
+  "scopes": ["operator.read", "operator.write"],
   "signedAtMs": 1737264000000,
   "token": "test-token-not-a-secret",
   "nonce": "nonce-123",
