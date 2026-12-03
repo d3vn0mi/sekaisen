@@ -18,6 +18,7 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -87,12 +88,17 @@ type Options struct {
 	// is no device token. The file holds one line: the bare token, or
 	// NAME=token as an environment file has it.
 	BootstrapToken string
-	// Agents are the agents pipelines may use.
+	// Agents are the agents pipelines may use; a turn for any other is
+	// refused.
 	Agents []string
-	// TurnCap is the longest turn, reported in Capabilities.
-	TurnCap       time.Duration
+	// TurnCap is the longest turn, reported in Capabilities; 90 minutes
+	// when zero.
+	TurnCap time.Duration
+	// MaxConcurrent is how many turns may run at once, reported in
+	// Capabilities; 8 when zero.
 	MaxConcurrent int
-	// SubscriptionProvider is the provider that counts as the subscription.
+	// SubscriptionProvider is the provider that counts as the subscription;
+	// "claude-cli" when empty.
 	SubscriptionProvider string
 	// RequestTimeout is how long a request may wait for its answer beyond
 	// any wait the request itself asks the gateway for. Zero means 30s.
@@ -107,6 +113,11 @@ type Options struct {
 type Adapter struct {
 	o Options
 	c *client
+
+	mu sync.Mutex
+	// aborted are the run ids this adapter aborted itself; they read as
+	// killed for the process's life.
+	aborted map[string]bool
 }
 
 // New checks o and returns an Adapter. It does not connect; Run does.
@@ -123,7 +134,11 @@ func New(o Options) (*Adapter, error) {
 	if o.RequestTimeout < 0 {
 		return nil, errors.New("openclaw: RequestTimeout must not be negative")
 	}
-	return &Adapter{o: o, c: newClient(o)}, nil
+	if o.TurnCap < 0 || o.MaxConcurrent < 0 {
+		return nil, errors.New("openclaw: TurnCap and MaxConcurrent must not be negative")
+	}
+	o.Agents = slices.Clone(o.Agents)
+	return &Adapter{o: o, c: newClient(o), aborted: map[string]bool{}}, nil
 }
 
 // Run connects to the gateway and keeps connected, reconnecting with

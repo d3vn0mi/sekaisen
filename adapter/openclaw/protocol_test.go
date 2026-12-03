@@ -38,16 +38,20 @@ var paramsDef = map[string]string{
 	"connect":           "ConnectParams",
 	"agent":             "AgentParams",
 	"agent.wait":        "AgentWaitParams",
+	"tasks.list":        "TasksListParams",
 	"tasks.get":         "TasksGetParams",
 	"sessions.describe": "SessionsDescribeParams",
+	"sessions.abort":    "SessionsAbortParams",
 }
 
 // resultDef names the definition of each method's answer, where the
-// contract has one. Agent and agent.wait have none: their answers are
-// checked by checkRunAnswer.
+// contract has one. The others have none: agent and agent.wait answers are
+// checked by checkRunAnswer, the sessions answers by checkDescribeAnswer
+// and checkAbortAnswer.
 var resultDef = map[string]string{
-	"connect":   "HelloOk",
-	"tasks.get": "TasksGetResult",
+	"connect":    "HelloOk",
+	"tasks.list": "TasksListResult",
+	"tasks.get":  "TasksGetResult",
 }
 
 // leafChecks are the hand-written checks of the nodes the validator cannot
@@ -69,34 +73,49 @@ var leafChecks = map[string]func(v any) []string{
 	// "swarmOutputSchema": {"type": "object", "patternProperties": {"^.*$": {}}}
 	"/AgentParams/properties/swarmOutputSchema": objectOf("", false),
 	// "lastActivity": {"type": "string", "maxLength": 200, "x-openclaw-since": "2026.8"}
-	"/TasksGetResult/properties/task/properties/lastActivity": func(v any) []string {
-		s, ok := v.(string)
-		if !ok || len([]rune(s)) > 200 {
-			return []string{"lastActivity must be a string of at most 200 characters"}
+	"/TasksGetResult/properties/task/properties/lastActivity":         lastActivity,
+	"/TasksListResult/properties/tasks/items/properties/lastActivity": lastActivity,
+	// "diffStat": {"type": "object", "required": ["files", "added", "removed"], ..., "x-openclaw-since": "2026.8"}
+	"/TasksGetResult/properties/task/properties/diffStat":         diffStat,
+	"/TasksListResult/properties/tasks/items/properties/diffStat": diffStat,
+	// "sortBy": {"type": "string", "enum": ["updatedAt", "endedAt"], "x-openclaw-since": "2026.8"}
+	"/TasksListParams/properties/sortBy": func(v any) []string {
+		if v != "updatedAt" && v != "endedAt" {
+			return []string{"sortBy must be updatedAt or endedAt"}
 		}
 		return nil
 	},
-	// "diffStat": {"type": "object", "required": ["files", "added", "removed"], ..., "x-openclaw-since": "2026.8"}
-	"/TasksGetResult/properties/task/properties/diffStat": func(v any) []string {
-		o, ok := v.(*format.Object)
-		if !ok {
-			return []string{"diffStat must be an object"}
+}
+
+// lastActivity checks a task's lastActivity.
+func lastActivity(v any) []string {
+	s, ok := v.(string)
+	if !ok || len([]rune(s)) > 200 {
+		return []string{"lastActivity must be a string of at most 200 characters"}
+	}
+	return nil
+}
+
+// diffStat checks a task's diffStat.
+func diffStat(v any) []string {
+	o, ok := v.(*format.Object)
+	if !ok {
+		return []string{"diffStat must be an object"}
+	}
+	var problems []string
+	for _, k := range o.Keys() {
+		n, _ := o.Get(k)
+		f, isNum := n.(float64)
+		if !slices.Contains([]string{"files", "added", "removed"}, k) || !isNum || f < 0 || f != float64(int64(f)) {
+			problems = append(problems, "diffStat."+k+" must be one of files, added, removed, a non-negative integer")
 		}
-		var problems []string
-		for _, k := range o.Keys() {
-			n, _ := o.Get(k)
-			f, isNum := n.(float64)
-			if !slices.Contains([]string{"files", "added", "removed"}, k) || !isNum || f < 0 || f != float64(int64(f)) {
-				problems = append(problems, "diffStat."+k+" must be one of files, added, removed, a non-negative integer")
-			}
+	}
+	for _, k := range []string{"files", "added", "removed"} {
+		if !o.Has(k) {
+			problems = append(problems, "diffStat."+k+" is required")
 		}
-		for _, k := range []string{"files", "added", "removed"} {
-			if !o.Has(k) {
-				problems = append(problems, "diffStat."+k+" is required")
-			}
-		}
-		return problems
-	},
+	}
+	return problems
 }
 
 // objectOf checks an object whose every value is of type typ ("" for any),
@@ -387,8 +406,13 @@ func (ps *protoSchema) checkServerFrame(raw []byte, method string) []string {
 		if def := resultDef[method]; def != "" {
 			return append(problems, ps.validateDef(def, payload, "server frame "+method+" payload")...)
 		}
-		if method == "agent" || method == "agent.wait" {
+		switch method {
+		case "agent", "agent.wait":
 			return append(problems, checkRunAnswer(payload, "server frame "+method+" payload")...)
+		case "sessions.describe":
+			return append(problems, checkDescribeAnswer(payload, "server frame "+method+" payload")...)
+		case "sessions.abort":
+			return append(problems, checkAbortAnswer(payload, "server frame "+method+" payload")...)
 		}
 		return append(problems, "server frame: no result definition is mapped for method "+method)
 	case "event":
@@ -438,6 +462,70 @@ func checkRunAnswer(v any, path string) []string {
 		if str, _ := s.(string); str == "" {
 			problems = append(problems, path+": "+k+" must be a non-empty string")
 		}
+	}
+	return problems
+}
+
+// checkDescribeAnswer checks a sessions.describe answer, which the contract
+// does not define: the gateway answers {session: null} for a session it
+// does not have, else {session: row}, where the row's provider and model
+// fields, when present, are strings.
+func checkDescribeAnswer(v any, path string) []string {
+	o, _ := v.(*format.Object)
+	if o == nil {
+		return []string{path + ": must be an object"}
+	}
+	if keys := o.Keys(); !slices.Equal(keys, []string{"session"}) {
+		return []string{path + ": must hold session alone"}
+	}
+	s, _ := o.Get("session")
+	if s == nil {
+		return nil
+	}
+	row, _ := s.(*format.Object)
+	if row == nil {
+		return []string{path + ": session must be an object or null"}
+	}
+	var problems []string
+	for _, k := range []string{"modelProvider", "model", "activeModelProvider", "activeModel"} {
+		if val, has := row.Get(k); has {
+			if _, isString := val.(string); !isString {
+				problems = append(problems, path+": session."+k+" must be a string")
+			}
+		}
+	}
+	return problems
+}
+
+// checkAbortAnswer checks a sessions.abort answer, which the contract does
+// not define: ok true, abortedRunId a string or null, and a status, which
+// is "aborted" exactly when a run id is named.
+func checkAbortAnswer(v any, path string) []string {
+	o, _ := v.(*format.Object)
+	if o == nil {
+		return []string{path + ": must be an object"}
+	}
+	var problems []string
+	if ok, _ := o.Get("ok"); ok != true {
+		problems = append(problems, path+": ok must be true")
+	}
+	run, has := o.Get("abortedRunId")
+	runID, isString := run.(string)
+	if !has || (run != nil && (!isString || runID == "")) {
+		problems = append(problems, path+": abortedRunId must be a non-empty string or null")
+	}
+	status, _ := o.Get("status")
+	switch status {
+	case "aborted":
+		if runID == "" {
+			problems = append(problems, path+": an aborted answer must name its run")
+		}
+	case "no-active-run":
+		if run != nil {
+			problems = append(problems, path+": no-active-run must name no run")
+		}
+	default:
+		problems = append(problems, fmt.Sprintf("%s: status %v is not aborted or no-active-run", path, status))
 	}
 	return problems
 }
@@ -496,6 +584,10 @@ var walkedNodes = []string{
 	"/HelloOk/properties/snapshot/properties/health",
 	"/TasksGetResult",
 	"/TasksGetResult/properties/task",
+	"/TasksListParams",
+	"/TasksListResult",
+	"/TasksListResult/properties/tasks",
+	"/TasksListResult/properties/tasks/items",
 }
 
 // TestProtocolValidatorRefuses shows the validation is not vacuous: frames
@@ -513,6 +605,9 @@ func TestProtocolValidatorRefuses(t *testing.T) {
 		{"connect missing client", `{"type":"req","id":"1","method":"connect","params":{"minProtocol":4,"maxProtocol":4}}`, "client is required"},
 		{"connect with permissions not boolean", `{"type":"req","id":"1","method":"connect","params":{"minProtocol":4,"maxProtocol":4,"client":{"id":"cli","version":"1","platform":"linux","mode":"cli"},"permissions":{"a":1}}}`, "a must be a boolean"},
 		{"an unmapped method", `{"type":"req","id":"1","method":"config.get","params":{}}`, "no params definition"},
+		{"a ledger page over 500", `{"type":"req","id":"1","method":"tasks.list","params":{"sessionKey":"k","limit":501}}`, "limit"},
+		{"a ledger sort the contract lacks", `{"type":"req","id":"1","method":"tasks.list","params":{"sortBy":"createdAt"}}`, "sortBy must be"},
+		{"an abort with an unknown field", `{"type":"req","id":"1","method":"sessions.abort","params":{"key":"k","run":"r"}}`, "run"},
 	}
 	for _, c := range cases {
 		problems, _, _, _ := ps.checkClientFrame([]byte(c.frame))
@@ -528,6 +623,17 @@ func TestProtocolValidatorRefuses(t *testing.T) {
 		{"challenge with a negative ts", `{"type":"event","event":"connect.challenge","payload":{"nonce":"n","ts":-1}}`, "", "ts must be"},
 		{"tick without ts", `{"type":"event","event":"tick","payload":{}}`, "", "ts"},
 		{"agent answer without runId", `{"type":"res","id":"1","ok":true,"payload":{"status":"accepted"}}`, "agent", "runId"},
+		{"a ledger row with an unknown status", `{"type":"res","id":"1","ok":true,"payload":{"tasks":[{"id":"t","status":"lost"}]}}`, "tasks.list", "tasks/0/status"},
+		{"a ledger page with an extra field", `{"type":"res","id":"1","ok":true,"payload":{"tasks":[],"more":true}}`, "tasks.list", "more is not allowed"},
+		{"describe without session", `{"type":"res","id":"1","ok":true,"payload":{}}`, "sessions.describe", "session alone"},
+		{"describe with a numeric model", `{"type":"res","id":"1","ok":true,"payload":{"session":{"model":1}}}`, "sessions.describe", "session.model"},
+		{"describe with a string session", `{"type":"res","id":"1","ok":true,"payload":{"session":"s"}}`, "sessions.describe", "object or null"},
+		{"describe answer not an object", `{"type":"res","id":"1","ok":true,"payload":[]}`, "sessions.describe", "must be an object"},
+		{"abort aborted naming no run", `{"type":"res","id":"1","ok":true,"payload":{"ok":true,"abortedRunId":null,"status":"aborted"}}`, "sessions.abort", "must name its run"},
+		{"abort with no run naming one", `{"type":"res","id":"1","ok":true,"payload":{"ok":true,"abortedRunId":"r","status":"no-active-run"}}`, "sessions.abort", "must name no run"},
+		{"abort with another status", `{"type":"res","id":"1","ok":true,"payload":{"ok":false,"abortedRunId":1,"status":"x"}}`, "sessions.abort", "ok must be true"},
+		{"abort answer not an object", `{"type":"res","id":"1","ok":true,"payload":"x"}`, "sessions.abort", "must be an object"},
+		{"a ledger row's diffStat short", `{"type":"res","id":"1","ok":true,"payload":{"tasks":[{"id":"t","status":"running","diffStat":{"files":1}}]}}`, "tasks.list", "added is required"},
 	}
 	for _, c := range server {
 		problems := ps.checkServerFrame([]byte(c.frame), c.method)

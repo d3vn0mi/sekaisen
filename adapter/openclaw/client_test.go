@@ -439,7 +439,7 @@ func TestTickTimeoutReconnects(t *testing.T) {
 	}
 }
 
-func agentParams(key string) map[string]any {
+func agentRequest(key string) map[string]any {
 	return map[string]any{
 		"message": "hello", "agentId": "drafter", "sessionKey": "agent:drafter:pipe-r_1",
 		"idempotencyKey": key, "deliver": false, "timeout": 60,
@@ -481,7 +481,7 @@ func TestAcceptedThenFinal(t *testing.T) {
 	waitFor(t, "the connection", r.connected)
 	ctx := context.Background()
 
-	payload, err := r.a.c.call(ctx, "agent", agentParams("accepted"), callOptions{})
+	payload, err := r.a.c.call(ctx, "agent", agentRequest("accepted"), callOptions{})
 	if err != nil || !strings.Contains(string(payload), `"accepted"`) {
 		t.Fatalf("accepted: %s, %v", payload, err)
 	}
@@ -490,18 +490,18 @@ func TestAcceptedThenFinal(t *testing.T) {
 		t.Fatalf("a request after the ignored final: %v", err)
 	}
 
-	payload, err = r.a.c.call(ctx, "agent", agentParams("final-only"), callOptions{})
+	payload, err = r.a.c.call(ctx, "agent", agentRequest("final-only"), callOptions{})
 	if err != nil || !strings.Contains(string(payload), `"ok"`) {
 		t.Fatalf("final only: %s, %v", payload, err)
 	}
 
-	_, err = r.a.c.call(ctx, "agent", agentParams("refused"), callOptions{})
+	_, err = r.a.c.call(ctx, "agent", agentRequest("refused"), callOptions{})
 	var ge *GatewayError
 	if !errors.As(err, &ge) || ge.Code != "INVALID_REQUEST" || ge.detailCode() != "UNKNOWN_AGENT_ID" || errors.Is(err, ErrUnavailable) {
 		t.Fatalf("refused: %v", err)
 	}
 
-	_, err = r.a.c.call(ctx, "agent", agentParams("dropped"), callOptions{})
+	_, err = r.a.c.call(ctx, "agent", agentRequest("dropped"), callOptions{})
 	var re *RequestError
 	if !errors.As(err, &re) || !re.Sent || !errors.Is(err, ErrConnectionLost) || errors.Is(err, ErrUnavailable) {
 		t.Fatalf("dropped before acceptance: %v, want a sent request whose connection was lost", err)

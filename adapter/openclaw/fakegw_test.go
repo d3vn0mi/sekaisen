@@ -441,7 +441,7 @@ func (g *fakeGateway) handshake(ctx context.Context, fc *fakeConn) bool {
 		"type":     "hello-ok",
 		"protocol": stated,
 		"server":   map[string]any{"version": "2026.9.2", "connId": "conn-" + randomHex(4)},
-		"features": map[string]any{"methods": []string{"agent", "agent.wait", "tasks.get", "sessions.describe"}, "events": []string{"tick"}},
+		"features": map[string]any{"methods": []string{"agent", "agent.wait", "tasks.list", "tasks.get", "sessions.describe", "sessions.abort"}, "events": []string{"tick"}},
 		"snapshot": map[string]any{
 			"presence":     []any{},
 			"health":       map[string]any{"channels": map[string]any{}, "channelLabels": map[string]any{"demo": "Demo"}},
