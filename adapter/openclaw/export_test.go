@@ -29,3 +29,13 @@ func (l *fakeLedger) Connects() int { return len(l.g.acceptTimes()) }
 func SetBackoff(a *Adapter, minimum, maximum time.Duration) {
 	a.c.minBackoff, a.c.maxBackoff = minimum, maximum
 }
+
+// SetAutoApprove sets whether the fake pairs a device on its first connect
+// with the gateway token; off, the connect waits for Approve.
+func (l *fakeLedger) SetAutoApprove(on bool) { l.g.set(func(g *fakeGateway) { g.autoApprove = on }) }
+
+// Approve pairs the device, as `openclaw devices approve` does.
+func (l *fakeLedger) Approve(deviceID string) { l.g.approve(deviceID) }
+
+// Methods are the methods the fake received after the handshake.
+func (l *fakeLedger) Methods() []string { return l.g.receivedMethods() }

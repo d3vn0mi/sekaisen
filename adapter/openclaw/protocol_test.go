@@ -38,6 +38,7 @@ var paramsDef = map[string]string{
 	"connect":           "ConnectParams",
 	"agent":             "AgentParams",
 	"agent.wait":        "AgentWaitParams",
+	"sessions.list":     "SessionsListParams",
 	"tasks.list":        "TasksListParams",
 	"tasks.get":         "TasksGetParams",
 	"sessions.describe": "SessionsDescribeParams",
@@ -409,6 +410,8 @@ func (ps *protoSchema) checkServerFrame(raw []byte, method string) []string {
 		switch method {
 		case "agent", "agent.wait":
 			return append(problems, checkRunAnswer(payload, "server frame "+method+" payload")...)
+		case "sessions.list":
+			return append(problems, checkSessionsListAnswer(payload, "server frame "+method+" payload")...)
 		case "sessions.describe":
 			return append(problems, checkDescribeAnswer(payload, "server frame "+method+" payload")...)
 		case "sessions.abort":
@@ -461,6 +464,38 @@ func checkRunAnswer(v any, path string) []string {
 		s, _ := o.Get(k)
 		if str, _ := s.(string); str == "" {
 			problems = append(problems, path+": "+k+" must be a non-empty string")
+		}
+	}
+	return problems
+}
+
+// checkSessionsListAnswer checks a sessions.list answer, which the
+// contract does not define: a sessions array of rows with a non-empty key,
+// and an optional hasMore flag.
+func checkSessionsListAnswer(v any, path string) []string {
+	o, _ := v.(*format.Object)
+	if o == nil {
+		return []string{path + ": must be an object"}
+	}
+	rows, _ := o.Get("sessions")
+	list, ok := rows.([]any)
+	if !ok {
+		return []string{path + ": sessions must be an array"}
+	}
+	var problems []string
+	for i, r := range list {
+		row, _ := r.(*format.Object)
+		if row == nil {
+			problems = append(problems, fmt.Sprintf("%s: sessions/%d must be an object", path, i))
+			continue
+		}
+		if k, _ := row.Get("key"); k == nil || k == "" {
+			problems = append(problems, fmt.Sprintf("%s: sessions/%d needs a key", path, i))
+		}
+	}
+	if more, has := o.Get("hasMore"); has {
+		if _, isBool := more.(bool); !isBool {
+			problems = append(problems, path+": hasMore must be a boolean")
 		}
 	}
 	return problems

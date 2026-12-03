@@ -103,6 +103,10 @@ type Options struct {
 	// RequestTimeout is how long a request may wait for its answer beyond
 	// any wait the request itself asks the gateway for. Zero means 30s.
 	RequestTimeout time.Duration
+	// Backoff, when set, is both the floor and the cap of the reconnect
+	// backoff; it is for a short-lived tool that wants to retry at a
+	// steady pace. Zero keeps the 1 s to 30 s doubling.
+	Backoff time.Duration
 	// OnError receives what the client carried on past: a lost connection,
 	// a refused handshake, a pairing waiting for approval. When nil, the
 	// message goes to stderr, prefixed "sekaisen: openclaw: ".
@@ -133,6 +137,9 @@ func New(o Options) (*Adapter, error) {
 	}
 	if o.RequestTimeout < 0 {
 		return nil, errors.New("openclaw: RequestTimeout must not be negative")
+	}
+	if o.Backoff < 0 {
+		return nil, errors.New("openclaw: Backoff must not be negative")
 	}
 	if o.TurnCap < 0 || o.MaxConcurrent < 0 {
 		return nil, errors.New("openclaw: TurnCap and MaxConcurrent must not be negative")
@@ -288,12 +295,18 @@ type client struct {
 	// refusedToken is a device token the gateway refused; until another is
 	// issued the gateway token is sent instead.
 	refusedToken string
+	// hello is the hello-ok of the live connection.
+	hello *helloOK
 }
 
 func newClient(o Options) *client {
 	rt := o.RequestTimeout
 	if rt == 0 {
 		rt = defaultRequestTimeout
+	}
+	minBackoff, maxBackoff := defaultMinBackoff, defaultMaxBackoff
+	if o.Backoff > 0 {
+		minBackoff, maxBackoff = o.Backoff, o.Backoff
 	}
 	return &client{
 		url:              o.URL,
@@ -304,8 +317,8 @@ func newClient(o Options) *client {
 		onError:          o.OnError,
 		handshakeTimeout: defaultHandshakeTimeout,
 		writeTimeout:     defaultWriteTimeout,
-		minBackoff:       defaultMinBackoff,
-		maxBackoff:       defaultMaxBackoff,
+		minBackoff:       minBackoff,
+		maxBackoff:       maxBackoff,
 		reconnected:      make(chan struct{}, 1),
 		connChanged:      make(chan struct{}),
 	}
@@ -413,6 +426,7 @@ func (c *client) session(ctx context.Context, id *identity) (served bool, err er
 	cn := newConn(ws, hello)
 	c.mu.Lock()
 	c.conn = cn
+	c.hello = hello
 	first := !c.connected
 	c.connected = true
 	close(c.connChanged)
@@ -427,7 +441,7 @@ func (c *client) session(ctx context.Context, id *identity) (served bool, err er
 	err = cn.serve(ctx)
 	c.mu.Lock()
 	if c.conn == cn {
-		c.conn = nil
+		c.conn, c.hello = nil, nil
 		close(c.connChanged)
 		c.connChanged = make(chan struct{})
 	}
@@ -471,6 +485,9 @@ type helloOK struct {
 		Role        string   `json:"role"`
 		Scopes      []string `json:"scopes"`
 	} `json:"auth"`
+	Server struct {
+		Version string `json:"version"`
+	} `json:"server"`
 	Policy struct {
 		MaxPayload     int64 `json:"maxPayload"`
 		TickIntervalMs int64 `json:"tickIntervalMs"`

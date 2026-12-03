@@ -61,6 +61,7 @@ func newFakeLedger(t *testing.T) *fakeLedger {
 	g.set(func(g *fakeGateway) { g.autoApprove = true })
 	l := &fakeLedger{g: g, remembered: map[string]bool{}, pageSize: ledgerPage, sessions: map[string]map[string]any{}}
 	g.handle("agent", l.agent)
+	g.handle("sessions.list", l.listSessions)
 	g.handle("tasks.list", l.list)
 	g.handle("tasks.get", l.get)
 	g.handle("sessions.describe", l.describe)
@@ -331,6 +332,30 @@ func (l *fakeLedger) get(fc *fakeConn, id string, p *format.Object) {
 		return
 	}
 	fc.respond(id, map[string]any{"task": found})
+}
+
+// listSessions answers sessions.list: a row for every session the fake
+// knows of, from its session rows and its ledger.
+func (l *fakeLedger) listSessions(fc *fakeConn, id string, _ *format.Object) {
+	l.mu.Lock()
+	seen := map[string]bool{}
+	for k := range l.sessions {
+		seen[k] = true
+	}
+	for _, t := range l.tasks {
+		seen[t.SessionKey] = true
+	}
+	l.mu.Unlock()
+	keys := make([]string, 0, len(seen))
+	for k := range seen {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	rows := []any{}
+	for _, k := range keys {
+		rows = append(rows, map[string]any{"key": k, "kind": "direct"})
+	}
+	fc.respond(id, map[string]any{"sessions": rows, "hasMore": false})
 }
 
 func (l *fakeLedger) describe(fc *fakeConn, id string, p *format.Object) {
