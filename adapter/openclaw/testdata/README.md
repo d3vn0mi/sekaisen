@@ -17,9 +17,14 @@ Never edit it. To move to another gateway version, replace the file with that ve
 version and both hashes here and in the test, and run the tests: a frame the client or the fake
 gateway builds that the new contract refuses fails them.
 
-The tests validate every frame both ways with this repository's own JSON Schema validator. The
-validator implements a documented subset of JSON Schema, and a few parts of the contract use
-keywords outside it; those parts are checked by hand, and the tests list them by JSON pointer.
+The tests validate every frame both ways against this contract. A definition is validated by this
+repository's own JSON Schema validator wherever it compiles whole. The validator implements a
+documented subset of JSON Schema, and a few parts of the contract use keywords outside it
+(`patternProperties`, `uniqueItems`, the annotation `x-openclaw-since`); the contract is never
+rewritten to fit. Above those parts the tests walk the schema themselves (type, required names, no
+unknown names where `additionalProperties` is false, array items) and compile each property whole
+again; the parts themselves are checked by hand. `protocol_test.go` lists both sets by JSON pointer
+and `TestProtocolLeaves` pins them.
 
 ## device-auth-v3.json
 
