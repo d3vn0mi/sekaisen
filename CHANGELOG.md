@@ -27,6 +27,13 @@ Pre-0.1. Nothing is installable yet.
   (configurable per agent), never more turns than the harness allows, higher priority first and first in, first
   out within a priority. Its limits hold with several engines on one schema: admission is serialised by a dispatch
   lock, and a reserved turn is a lease only one engine sends.
+- Completion and the OpenClaw adapter in Go. `stage_complete` and `stage_progress` as harness-neutral tools
+  (`completion`), served by `sekaisen-mcp`, a stdio MCP server on a completion-only engine that attaches to the
+  shared PostgreSQL schema with a role that can only read and write run rows, and never holds a password. The
+  adapter (`adapter/openclaw`) drives an OpenClaw gateway from outside it, over the gateway's WebSocket API, so no
+  gateway plugin is needed: a turn cut by a gateway restart ends `lost` and is retried, and `Engine.Resettle`
+  settles turns the gateway forgot. Pipelines that pin providers (`subscription`, `allow`) are refused on it until
+  the gateway is shown to report a provider fallback.
 - The first turn of a retried attempt opens with a note that an earlier attempt was interrupted, and
   why when the engine knows (the system restarted, a deadline, a turn that ended without a result), so
   an agent that sees its cut-off predecessor in a kept session does the task again instead of giving up.

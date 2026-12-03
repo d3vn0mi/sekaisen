@@ -40,7 +40,7 @@ in CI.
 
 | Metric | Today | Direction |
 |--------|-------|-----------|
-| Package coverage | checks, diag, host, render, schema, scheduler, internal/jstext, internal/token, internal/fakeharness, store/memstore 100%; internal/brief 99.3%; internal/limits 99.1%; conformance 97.9%; format 97.1%; internal/fields 97.1%; store/storetest 96.8%; store/pgstore 95.1%; guard 94.8%; simulate 93.8%; internal/covergate 91.4%; engine 91.2% | must not fall |
+| Package coverage | checks, diag, host, render, schema, scheduler, internal/jstext, internal/token, internal/fakeharness, store/memstore 100%; internal/brief 99.3%; internal/limits 99.1%; completion 98.4%; conformance 97.9%; format 97.1%; internal/fields 97.1%; store/storetest 96.8%; store/pgstore 95.5%; guard 94.8%; completion/mcpserver 94.5%; simulate 93.8%; adapter/openclaw 92.8%; internal/covergate 91.4%; engine 91.2%; cmd/sekaisen-mcp 84.5% | must not fall |
 | TypeScript reference (`npm run ci:local`) | passes at `ts-reference` | must keep passing until build step 7 removes it |
 
 ## Exceptions
