@@ -201,11 +201,31 @@ func TestDeviceTokenFile(t *testing.T) {
 func TestGatewayTokenFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gateway-token")
-	writeFile(t, path, "gw-secret-1\n")
-	if tok, err := readGatewayToken(path); err != nil || tok != "gw-secret-1" {
-		t.Fatalf("%q, %v", tok, err)
+	for content, want := range map[string]string{ //nolint:gosec // test strings, not credentials
+		"gw-secret-1\n":                     "gw-secret-1",
+		"gw-secret-1":                       "gw-secret-1",
+		"gw-secret-1\r\n":                   "gw-secret-1",
+		"GATEWAY_TOKEN=gw-secret-1\n":       "gw-secret-1",
+		"_t0=gw-secret-1":                   "gw-secret-1",
+		"OPENCLAW_GATEWAY_TOKEN=gw-sec=r=t": "gw-sec=r=t",
+		"TOKEN=gw-secret-1==\n":             "gw-secret-1==",
+		// Base64 padding after a name-like prefix is a bare token.
+		"gw-secret==\n": "gw-secret==",
+		// A prefix that is no variable name is part of a bare token.
+		"1A=gw-secret-1": "1A=gw-secret-1",
+		"a-b=gw-secret":  "a-b=gw-secret",
+	} {
+		writeFile(t, path, content)
+		if tok, err := readGatewayToken(path); err != nil || tok != want {
+			t.Errorf("%q: %q, %v; want %q", content, tok, err, want)
+		}
 	}
-	for _, bad := range []string{"", "\n", "gw-secret-1\ngw-secret-2\n", " gw-secret-1\n", "gw-secret-1 \n"} {
+	for _, bad := range []string{
+		"", "\n", "\r\n", "gw-secret-1\ngw-secret-2\n", " gw-secret-1\n", "gw-secret-1 \n", "gw-secret-1\n\n",
+		"gw secret\n", "TOKEN=gw-secret-1\nOTHER=gw-secret-2\n", "export TOKEN=gw-secret-1\n",
+		"TOKEN=\n", `TOKEN="gw-secret-1"`, "TOKEN='gw-secret-1'\n", "TOKEN=gw-secret-1 # note\n",
+		"TOKEN=gw\tsecret\n", "gw-secret-1\r\r\n",
+	} {
 		writeFile(t, path, bad)
 		_, err := readGatewayToken(path)
 		if err == nil {

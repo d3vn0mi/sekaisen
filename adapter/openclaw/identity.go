@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 )
 
 // The credential files are the device identity, the device token and the
@@ -161,18 +162,57 @@ func writeDeviceToken(path, deviceID, role string, scopes []string, token string
 	return nil
 }
 
-// readGatewayToken reads the gateway token at path: one line, without the
-// line end.
+// readGatewayToken reads the gateway token at path. The file holds one
+// line: the bare token, or NAME=value as an environment file has it, whose
+// value is the token. NAME is a shell variable name. A line whose text
+// after NAME= starts with "=" is a bare token ending in base64 padding,
+// such as abc==; NAME= with nothing after it, a quoted value, whitespace
+// anywhere and a second line are refused.
 func readGatewayToken(path string) (string, error) {
 	data, err := readCredential(path)
 	if err != nil {
 		return "", err
 	}
-	token := strings.TrimRight(string(data), "\r\n")
-	if token == "" || strings.ContainsAny(token, "\r\n") || strings.TrimSpace(token) != token {
-		return "", fmt.Errorf("openclaw: gateway token %s must hold the token alone, on one line", path)
+	line := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
+	refuse := func(why string) (string, error) {
+		return "", fmt.Errorf("openclaw: gateway token %s must hold one line, the bare token or NAME=token: %s", path, why)
 	}
-	return token, nil
+	switch {
+	case line == "":
+		return refuse("it is empty")
+	case strings.ContainsAny(line, "\r\n"):
+		return refuse("it has more than one line")
+	case strings.IndexFunc(line, unicode.IsSpace) >= 0:
+		return refuse("it holds whitespace")
+	}
+	name, value, found := strings.Cut(line, "=")
+	if !found || !isEnvName(name) || strings.HasPrefix(value, "=") {
+		return line, nil
+	}
+	switch {
+	case value == "":
+		return refuse("NAME= has no value")
+	case strings.ContainsAny(value[:1], `"'`):
+		return refuse("the value is quoted")
+	}
+	return value, nil
+}
+
+// isEnvName reports whether s is a shell variable name:
+// [A-Za-z_][A-Za-z0-9_]*.
+func isEnvName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		switch {
+		case r == '_', r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z':
+		case r >= '0' && r <= '9' && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // readCredential reads a credential file after checking that it is a

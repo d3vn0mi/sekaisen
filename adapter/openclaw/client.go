@@ -84,7 +84,8 @@ type Options struct {
 	// issues one after pairing.
 	DeviceToken string
 	// BootstrapToken is the path of the gateway token, sent only while there
-	// is no device token.
+	// is no device token. The file holds one line: the bare token, or
+	// NAME=token as an environment file has it.
 	BootstrapToken string
 	// Agents are the agents pipelines may use.
 	Agents []string
