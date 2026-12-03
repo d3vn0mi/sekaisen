@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -502,6 +503,58 @@ func TestReadRunOutcomePaging(t *testing.T) {
 	}
 	if _, err := r.a.ReadRunOutcome(ctx, runKey+"|k1"); err == nil || !strings.Contains(err.Error(), "pages") {
 		t.Fatalf("an endless ledger: %v", err)
+	}
+}
+
+// A row updated while the ledger is read moves to the front, and the
+// gateway expires the cursor of a ledger that changed: the read starts
+// again and finds the row, running.
+func TestReadRunOutcomeRowUpdatedMidWalk(t *testing.T) {
+	r := newLedgerRig(t, nil)
+	r.l.Add("k1", runKey, "drafter", "running")
+	for range 3 {
+		r.l.Add("other", runKey, "drafter", "running")
+	}
+	var once sync.Once
+	r.l.set(func(l *fakeLedger) {
+		l.pageSize = 2
+		l.afterPage = func(l *fakeLedger, cursored bool) {
+			if !cursored {
+				once.Do(func() { l.Finish("k1", "running", "", "") })
+			}
+		}
+	})
+	if o := r.read(t, runKey+"|k1"); o.State != adapter.StateRunning {
+		t.Fatalf("a row updated mid-walk: %+v", o)
+	}
+}
+
+// A gateway whose cursors do not expire still must not lose a row that
+// moved to the front during the walk: a multi-page walk that finds
+// nothing reads the first page once more.
+func TestReadRunOutcomeLooseCursorRereadsFirstPage(t *testing.T) {
+	r := newLedgerRig(t, nil)
+	r.l.Add("k1", runKey, "drafter", "running")
+	for range 3 {
+		r.l.Add("other", runKey, "drafter", "running")
+	}
+	var once sync.Once
+	r.l.set(func(l *fakeLedger) {
+		l.pageSize, l.looseCursors = 2, true
+		l.afterPage = func(l *fakeLedger, cursored bool) {
+			if !cursored {
+				once.Do(func() { l.Finish("k1", "running", "", "") })
+			}
+		}
+	})
+	if o := r.read(t, runKey+"|k1"); o.State != adapter.StateRunning {
+		t.Fatalf("a row moved to the front during the walk: %+v", o)
+	}
+	// A run with no row anywhere is still unknown, after one more read of
+	// the first page.
+	r.l.set(func(l *fakeLedger) { l.afterPage = nil })
+	if o := r.read(t, runKey+"|nobody"); o.State != adapter.StateUnknown {
+		t.Fatalf("a missing run: %+v", o)
 	}
 }
 

@@ -31,6 +31,17 @@ type fakeLedger struct {
 	// pageSize is the most rows in one page, when below the client's
 	// limit.
 	pageSize int
+	// rev is the ledger's revision: every change to a row bumps it. A
+	// cursor carries the revision it was issued at, and the gateway
+	// answers a cursor of an older revision as expired.
+	rev int
+	// looseCursors makes the cursors plain offsets that never expire, for
+	// a test of a gateway that does not bind them to the revision.
+	looseCursors bool
+	// afterPage, when set, runs after each tasks.list page is cut and
+	// before it is answered, with whether the request carried a cursor;
+	// the ledger may change in it.
+	afterPage func(l *fakeLedger, cursored bool)
 	// expireCursors answers that many requests carrying a cursor as an
 	// expired cursor.
 	expireCursors int
@@ -125,6 +136,7 @@ func (r *AgentReq) Drop() { _ = r.fc.ws.CloseNow() } // the test wants the socke
 
 func (l *fakeLedger) addLocked(run, session, agent, status string) *fakeTask {
 	l.seq++
+	l.rev++
 	t := &fakeTask{
 		ID: "task-" + strconv.Itoa(l.seq), RunID: run, SessionKey: session, AgentID: agent,
 		Status: status, CreatedAt: int64(1_000 + l.seq), updated: l.seq,
@@ -147,6 +159,7 @@ func (l *fakeLedger) Finish(run, status, errText, summary string) {
 	for _, t := range slices.Backward(l.tasks) {
 		if t.RunID == run {
 			l.seq++
+			l.rev++
 			t.Status, t.Error, t.Summary, t.updated = status, errText, summary, l.seq
 			return
 		}
@@ -175,6 +188,7 @@ func (l *fakeLedger) Restart(cut bool) {
 	for _, t := range l.tasks {
 		if cut && (t.Status == "queued" || t.Status == "running") {
 			l.seq++
+			l.rev++
 			t.Status, t.Error, t.updated = "failed", restartAbort, l.seq
 		}
 	}
@@ -300,7 +314,13 @@ func (l *fakeLedger) list(fc *fakeConn, id string, p *format.Object) {
 	slices.SortStableFunc(rows, func(a, b *fakeTask) int { return b.updated - a.updated })
 	offset := 0
 	if cursor != "" {
-		offset, _ = strconv.Atoi(strings.TrimPrefix(cursor, "c"))
+		off, rev, _ := strings.Cut(strings.TrimPrefix(cursor, "c"), "r")
+		offset, _ = strconv.Atoi(off)
+		if r, _ := strconv.Atoi(rev); !l.looseCursors && r != l.rev {
+			l.mu.Unlock()
+			fc.fail(id, "INVALID_REQUEST", "invalid or expired tasks.list cursor; restart pagination without a cursor", nil)
+			return
+		}
 	}
 	size := min(limit, l.pageSize)
 	end := min(offset+size, len(rows))
@@ -308,10 +328,15 @@ func (l *fakeLedger) list(fc *fakeConn, id string, p *format.Object) {
 	for _, t := range rows[min(offset, end):end] {
 		page = append(page, t.summary(false))
 	}
+	next := "c" + strconv.Itoa(end) + "r" + strconv.Itoa(l.rev)
+	hook := l.afterPage
 	l.mu.Unlock()
+	if hook != nil {
+		hook(l, cursor != "")
+	}
 	res := map[string]any{"tasks": page}
 	if end < len(rows) {
-		res["nextCursor"] = "c" + strconv.Itoa(end)
+		res["nextCursor"] = next
 	}
 	fc.respond(id, res)
 }
@@ -378,6 +403,7 @@ func (l *fakeLedger) abort(fc *fakeConn, id string, p *format.Object) {
 		if t.RunID == run && t.SessionKey == key {
 			if t.Status == "queued" || t.Status == "running" {
 				l.seq++
+				l.rev++
 				t.Status, t.Error, t.updated = "cancelled", "aborted", l.seq
 				aborted = true
 			}

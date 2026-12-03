@@ -94,11 +94,13 @@ type tasksListResult struct {
 // findTask returns the newest row of run in the session's ledger, or nil
 // when no row carries it. Every page is read: the ledger is ordered by
 // update, not by run. A cursor the gateway calls expired (its ledger
-// changed under the read) restarts the read once. Any other failure is an
-// error, never a missing row.
+// changed under the read) restarts the read once. A read of more than one
+// page that finds no row reads the first page once more: a row updated
+// during the walk sorts to the front, whatever the gateway does with its
+// cursors. Any other failure is an error, never a missing row.
 func (a *Adapter) findTask(ctx context.Context, sessionKey, run string) (*taskRow, error) {
 	var best *taskRow
-	cursor, restarted := "", false
+	cursor, restarted, reread := "", false, false
 	for page := 0; ; page++ {
 		if page == maxLedgerPages {
 			return nil, fmt.Errorf("openclaw: the task ledger of %s is over %d pages", sessionKey, maxLedgerPages)
@@ -123,6 +125,10 @@ func (a *Adapter) findTask(ctx context.Context, sessionKey, run string) (*taskRo
 			}
 		}
 		if res.NextCursor == "" {
+			if best == nil && page > 0 && !reread {
+				cursor, reread, page = "", true, -1
+				continue
+			}
 			return best, nil
 		}
 		cursor = res.NextCursor
