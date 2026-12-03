@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
-	"github.com/d3vn0mi/sekaisen/internal/limits"
 )
 
 // The gateway's task ledger is read a page at a time: it has no filter by
@@ -69,9 +68,6 @@ type taskRow struct {
 	RunID           string          `json:"runId"`
 	CreatedAt       json.RawMessage `json:"createdAt"`
 	Error           string          `json:"error"`
-	TerminalSummary string          `json:"terminalSummary"`
-	// Result is the longer summary, which only tasks.get carries.
-	Result string `json:"result"`
 }
 
 // createdAt is when the row was created, in milliseconds, or -1 when the
@@ -143,10 +139,9 @@ func (a *Adapter) findTask(ctx context.Context, sessionKey, run string) (*taskRo
 //   - A turn the gateway cut (its error is the gateway's restart, drain or
 //     lost-task text) ends lost, unless this adapter aborted it.
 //
-// The error of an ended turn is the row's error, else its summary,
-// preferring one that carries a usage-limit refusal; when the gateway cut
-// either to 120 characters, the task's longer summary is read too. The
-// runtime is the session's provider and model, the fallback's while one
+// The error of an ended turn is the gateway's own error text, read again
+// through the task when the gateway cut it, and never the agent's summary
+// (see errorText). The runtime is the session's provider and model, the fallback's while one
 // is active, when the gateway names both.
 func (a *Adapter) ReadRunOutcome(ctx context.Context, runID string) (adapter.RunOutcome, error) {
 	key, run, ok := splitRunID(runID)
@@ -198,45 +193,36 @@ func (a *Adapter) ReadRunOutcome(ctx context.Context, runID string) (adapter.Run
 	return out, nil
 }
 
-// errorText is an ended turn's error: the first of the row's error and
-// summary (and, when the gateway cut either, the task's longer summary)
-// that carries a usage-limit refusal, else the first of them. A task the
-// gateway no longer has keeps the cut text.
+// errorText is an ended turn's error: the gateway's own error text, never
+// a summary. A summary carries the agent's output, and an agent (or a
+// document it read) writing a usage-limit line there must not be able to
+// pause every pipeline on a provider. When the gateway cut the error to
+// 120 characters, the task is read again for a longer one; the gateway's
+// task view cuts it too, so the cut text usually stands, and a refusal
+// line at its start still reads. A task the gateway no longer has keeps
+// the cut text.
 func (a *Adapter) errorText(ctx context.Context, row *taskRow) (string, error) {
-	var texts []string
-	for _, t := range []string{row.Error, row.TerminalSummary} {
-		if t != "" {
-			texts = append(texts, t)
-		}
+	if !strings.HasSuffix(row.Error, cutMark) {
+		return row.Error, nil
 	}
-	if strings.HasSuffix(row.Error, cutMark) || strings.HasSuffix(row.TerminalSummary, cutMark) {
-		raw, err := a.c.call(ctx, "tasks.get", map[string]string{"taskId": row.ID}, callOptions{})
-		var ge *GatewayError
-		switch {
-		case errors.As(err, &ge):
-		case err != nil:
-			return "", fmt.Errorf("openclaw: reading task %s: %w", row.ID, err)
-		default:
-			var res struct {
-				Task taskRow `json:"task"`
-			}
-			if err := json.Unmarshal(raw, &res); err != nil {
-				return "", fmt.Errorf("openclaw: reading task %s: the gateway's answer cannot be read: %w", row.ID, err)
-			}
-			if res.Task.Result != "" {
-				texts = append(texts, res.Task.Result)
-			}
-		}
+	raw, err := a.c.call(ctx, "tasks.get", map[string]string{"taskId": row.ID}, callOptions{})
+	var ge *GatewayError
+	switch {
+	case errors.As(err, &ge):
+		return row.Error, nil
+	case err != nil:
+		return "", fmt.Errorf("openclaw: reading task %s: %w", row.ID, err)
 	}
-	for _, t := range texts {
-		if _, ok := limits.RefusalLine(t); ok {
-			return t, nil
-		}
+	var res struct {
+		Task taskRow `json:"task"`
 	}
-	if len(texts) == 0 {
-		return "", nil
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "", fmt.Errorf("openclaw: reading task %s: the gateway's answer cannot be read: %w", row.ID, err)
 	}
-	return texts[0], nil
+	if len(res.Task.Error) > len(row.Error) {
+		return res.Task.Error, nil
+	}
+	return row.Error, nil
 }
 
 // sessionRow is what the adapter reads of sessions.describe's session.

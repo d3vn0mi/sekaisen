@@ -10,6 +10,7 @@ import (
 
 	"github.com/d3vn0mi/sekaisen/adapter"
 	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/internal/limits"
 )
 
 const (
@@ -347,49 +348,84 @@ func TestReadRunOutcomeCutByGateway(t *testing.T) {
 	}
 }
 
-// The 120-character cut: a cut text sends the read to tasks.get, whose
-// longer summary is used when it carries the refusal; an uncut one does
-// not.
-func TestReadRunOutcomeCutText(t *testing.T) {
+// Only the gateway's own error can carry a usage-limit refusal: a summary
+// or a task result is the agent's output, so a refusal line there is never
+// the turn's error, ended in error or ok.
+func TestReadRunOutcomeRefusalOnlyFromTheGatewaysError(t *testing.T) {
+	r := newLedgerRig(t, nil)
+	long := strings.Repeat("the tool said something long. ", 6)
+	for _, c := range []struct {
+		key, status, errText, summary, want string
+		refusal                             bool
+	}{
+		{"summary", "failed", "generic", limitText, "generic", false},
+		{"long-summary", "failed", "generic", long + limitText, "generic", false},
+		{"no-error", "failed", "", limitText, "", false},
+		{"in-error", "failed", limitText, "other", "⚠️ " + limitText, true},
+		{"ok", "succeeded", "", long + limitText, "", false},
+	} {
+		r.l.Add(c.key, runKey, "drafter", "running")
+		r.l.Finish(c.key, c.status, c.errText, c.summary)
+		o := r.read(t, runKey+"|"+c.key)
+		if c.want == "⚠️ "+limitText && o.Error == limitText {
+			c.want = limitText
+		}
+		_, refusal := limits.RefusalLine(o.Error)
+		if o.Error != c.want || refusal != c.refusal {
+			t.Errorf("%s: %+v; want error %q", c.key, o, c.want)
+		}
+		if c.status == "succeeded" && o.Ending != adapter.EndingOK {
+			t.Errorf("%s: %+v", c.key, o)
+		}
+	}
+	r.l.mu.Lock()
+	gets := len(r.l.gets)
+	r.l.mu.Unlock()
+	if gets != 0 {
+		t.Fatalf("%d tasks.get calls for errors the gateway did not cut", gets)
+	}
+}
+
+// The 120-character cut: a cut error sends the read to tasks.get, whose
+// error is used when it is longer; a cut refusal line at the error's start
+// still reads; the result is never used.
+func TestReadRunOutcomeCutError(t *testing.T) {
 	r := newLedgerRig(t, nil)
 	long := strings.Repeat("the tool said something long. ", 6)
 	r.l.Add("cut", runKey, "drafter", "running")
-	r.l.Finish("cut", "failed", "generic", long+limitText)
+	r.l.Finish("cut", "failed", long+"end", limitText)
 	o := r.read(t, runKey+"|cut")
-	if o.Ending != adapter.EndingError || !strings.Contains(o.Error, limitText) {
-		t.Fatalf("the refusal behind the cut: %+v", o)
-	}
-	r.l.Add("cut-error", runKey, "drafter", "running")
-	r.l.Finish("cut-error", "failed", long+"end", "")
-	o = r.read(t, runKey+"|cut-error")
 	if !strings.HasSuffix(o.Error, cutMark) || len([]rune(o.Error)) != 120 {
 		t.Fatalf("a cut error with nothing longer: %q", o.Error)
 	}
-	r.l.Add("short", runKey, "drafter", "running")
-	r.l.Finish("short", "failed", "generic", limitText)
-	if o := r.read(t, runKey+"|short"); o.Error != "⚠️ "+limitText && o.Error != limitText {
-		t.Fatalf("the refusal in the summary: %q", o.Error)
-	}
-	r.l.Add("error-first", runKey, "drafter", "running")
-	r.l.Finish("error-first", "failed", "generic", "other")
-	if o := r.read(t, runKey+"|error-first"); o.Error != "generic" {
-		t.Fatalf("the error first: %q", o.Error)
+	r.l.Add("cut-refusal", runKey, "drafter", "running")
+	r.l.Finish("cut-refusal", "failed", limitText+" "+long, "")
+	o = r.read(t, runKey+"|cut-refusal")
+	if _, ok := limits.RefusalLine(o.Error); !ok || !strings.HasSuffix(o.Error, cutMark) {
+		t.Fatalf("a refusal at the start of a cut error: %q", o.Error)
 	}
 	r.l.mu.Lock()
 	gets := slices.Clone(r.l.gets)
 	r.l.mu.Unlock()
 	if len(gets) != 2 {
-		t.Fatalf("tasks.get calls %v, want one per cut row", gets)
+		t.Fatalf("tasks.get calls %v, want one per cut error", gets)
 	}
-	// A task gone before tasks.get keeps the texts the list gave.
+	// A task view with the error whole is used; its result never is.
+	full := long + "the end of the error"
+	r.g.handle("tasks.get", func(fc *fakeConn, id string, p *format.Object) {
+		fc.respond(id, map[string]any{"task": map[string]any{
+			"id": paramString(p, "taskId"), "status": "failed", "error": full, "result": limitText,
+		}})
+	})
+	if o := r.read(t, runKey+"|cut"); o.Error != full {
+		t.Fatalf("the whole error: %q", o.Error)
+	}
+	// A task gone before tasks.get keeps the cut text.
 	r.g.handle("tasks.get", func(fc *fakeConn, id string, p *format.Object) {
 		fc.fail(id, "INVALID_REQUEST", "task not found: "+paramString(p, "taskId"), nil)
 	})
-	if o := r.read(t, runKey+"|cut"); o.Ending != adapter.EndingError || o.Error != "generic" {
+	if o := r.read(t, runKey+"|cut"); o.Ending != adapter.EndingError || !strings.HasSuffix(o.Error, cutMark) {
 		t.Fatalf("a task gone: %+v", o)
-	}
-	if o := r.read(t, runKey+"|cut-error"); !strings.HasSuffix(o.Error, cutMark) {
-		t.Fatalf("a task gone, its error cut: %+v", o)
 	}
 }
 
