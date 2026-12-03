@@ -407,24 +407,72 @@ func TestFreshUnknownReadAgain(t *testing.T) {
 	})
 
 	// A dispatch time ahead of this engine's clock (another engine's clock
-	// runs fast, or this one was stepped back) gives no grace: the grace
-	// would last as long as the skew.
-	t.Run("a dispatch dated ahead of the clock is lost at once", func(t *testing.T) {
+	// runs fast, or this one was stepped back) is fresh within one call
+	// timeout of it, as one behind is: skew within what the engine allows
+	// must not end a live turn. Further ahead gives no grace.
+	t.Run("a dispatch dated half a call timeout ahead is read again", func(t *testing.T) {
 		r := loopRig(t)
 		reconcile(t, r.e)
 		id, _ := r.started(t)
 		before := len(r.events(t, id))
 		edit(t, r.st, r.live(t, id).ID, func(sr *store.StageRun) {
-			sr.DispatchedAt = r.clock.Now().Add(time.Hour)
+			sr.DispatchedAt = r.clock.Now().Add(DefaultCallTimeout / 2)
 		})
-		lagging(r.h, 1<<30)
+		reads := lagging(r.h, 1)
 		if err := r.e.Resettle(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if got := byActor(t, r, id, before); len(got) < 2 || !reflect.DeepEqual(got[:2], []string{"lost " + reconciled, "stage_submitted " + reconciled}) {
-			t.Errorf("written: %q", got)
+		r.tick(t)
+		if n := reads.Load(); n != 2 {
+			t.Errorf("%d reads", n)
+		}
+		if rows := r.rows(t, id); len(rows) != 1 || rows[0].State != store.StateWorking || rows[0].AdapterRunID != "fr_1" {
+			t.Errorf("rows: %+v", rows)
+		}
+		if calls := r.h.Calls(); len(calls) != 1 {
+			t.Errorf("calls: %+v", calls)
+		}
+		if got := r.events(t, id)[before:]; len(got) != 0 {
+			t.Errorf("wrote: %q", got)
 		}
 	})
+
+	for _, c := range []struct {
+		name string
+		at   time.Duration // the dispatch time, from the clock
+		lost bool
+	}{
+		{"more than a call timeout ahead is lost", DefaultCallTimeout + time.Second, true},
+		{"behind, within the grace, it is read again", -DefaultCallTimeout / 2, false},
+		{"behind, past the grace, it is lost", -DefaultCallTimeout - time.Second, true},
+	} {
+		t.Run("a dispatch dated "+c.name, func(t *testing.T) {
+			r := loopRig(t)
+			reconcile(t, r.e)
+			id, _ := r.started(t)
+			before := len(r.events(t, id))
+			edit(t, r.st, r.live(t, id).ID, func(sr *store.StageRun) {
+				sr.DispatchedAt = r.clock.Now().Add(c.at)
+			})
+			lagging(r.h, 1<<30)
+			if err := r.e.Resettle(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			got := byActor(t, r, id, before)
+			if !c.lost {
+				if len(got) != 0 {
+					t.Errorf("settled within the grace: %q", got)
+				}
+				return
+			}
+			if len(got) < 2 || !reflect.DeepEqual(got[:2], []string{"lost " + reconciled, "stage_submitted " + reconciled}) {
+				t.Errorf("written: %q", got)
+			}
+			if row := r.rows(t, id)[0]; row.State != store.StateFailed || row.Ending != store.EndingLost {
+				t.Errorf("row: %+v", row)
+			}
+		})
+	}
 
 	// Past its deadline, a fresh turn the harness does not list yet is
 	// still read again rather than timed out: the restart, not the clock,
@@ -455,8 +503,8 @@ func TestFreshUnknownReadAgain(t *testing.T) {
 	})
 }
 
-// freshTurn grants the grace only from a dispatch time at or before now,
-// and for less than one call timeout after it.
+// freshTurn grants the grace to a dispatch time less than one call timeout
+// from now, either side of it.
 func TestFreshTurn(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	for _, c := range []struct {
@@ -468,7 +516,9 @@ func TestFreshTurn(t *testing.T) {
 		{"dispatched now", now, true},
 		{"just inside the grace", now.Add(-DefaultCallTimeout + time.Millisecond), true},
 		{"one call timeout ago", now.Add(-DefaultCallTimeout), false},
-		{"a millisecond ahead", now.Add(time.Millisecond), false},
+		{"a millisecond ahead", now.Add(time.Millisecond), true},
+		{"just inside the grace ahead", now.Add(DefaultCallTimeout - time.Millisecond), true},
+		{"one call timeout ahead", now.Add(DefaultCallTimeout), false},
 		{"an hour ahead", now.Add(time.Hour), false},
 	} {
 		if got := freshTurn(store.StageRun{DispatchedAt: c.at}, now, DefaultCallTimeout); got != c.want {
