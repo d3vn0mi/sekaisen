@@ -501,17 +501,27 @@ func TestDecideNotConcurrent(t *testing.T) {
 	equal(t, "kinds", kinds, []string{"gate", "action"})
 	equal(t, "most at once", most.Load(), int32(1))
 
-	// Two goroutines asking at once: the second waits for the first.
+	// Two goroutines asking at once: the second waits for the first. A
+	// barrier holds the first inside Decide until both goroutines are about
+	// to ask, so the second is on its way in; then, without the lock, it
+	// is inside at once and most reaches 2.
 	inFlight.Store(0)
 	most.Store(0)
+	var started atomic.Int32
 	sim, err := newSimulation(l, parse(t, l, "inputs: { topic: rust }"), Options{Decide: func(Decision) (Answer, bool, error) {
 		n := inFlight.Add(1)
 		defer inFlight.Add(-1)
 		if n > most.Load() {
 			most.Store(n)
 		}
-		for deadline := time.Now().Add(100 * time.Millisecond); inFlight.Load() < 2 && time.Now().Before(deadline); {
+		for deadline := time.Now().Add(5 * time.Second); started.Load() < 2 && time.Now().Before(deadline); {
 			time.Sleep(time.Millisecond)
+		}
+		for deadline := time.Now().Add(200 * time.Millisecond); inFlight.Load() < 2 && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+		if n2 := inFlight.Load(); n2 > most.Load() {
+			most.Store(n2)
 		}
 		return Answer{}, false, nil
 	}})
@@ -521,6 +531,7 @@ func TestDecideNotConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 2 {
 		wg.Go(func() {
+			started.Add(1)
 			if _, _, err := sim.callDecide(Decision{}); err != nil {
 				t.Error(err)
 			}
