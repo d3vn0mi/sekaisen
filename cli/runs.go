@@ -79,7 +79,7 @@ func Runs(ctx context.Context, args []string, std IO, o Options) int {
 		return err
 	})
 	if err != nil {
-		return emit(std.Err, storePrefix(flags)+err.Error()+"\n", 1)
+		return emit(std.Err, storePrefix(flags)+openError(err, flags.DSN)+"\n", 1)
 	}
 
 	if p.flag("json") {

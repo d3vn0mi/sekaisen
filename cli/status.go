@@ -73,7 +73,7 @@ func Status(ctx context.Context, args []string, std IO, o Options) int {
 	defer closeStore()
 	snap, found, err := readSnapshot(ctx, st, runID)
 	if err != nil {
-		return emit(std.Err, storePrefix(flags)+err.Error()+"\n", 1)
+		return emit(std.Err, storePrefix(flags)+openError(err, flags.DSN)+"\n", 1)
 	}
 	if !found {
 		return emit(std.Err, "run "+Printable(runID)+" not found\n", 1)

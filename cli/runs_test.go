@@ -365,3 +365,35 @@ type failingStore struct{ store.Store }
 func (failingStore) InTx(context.Context, func(context.Context, store.Tx) error) error {
 	return errors.New("the read failed")
 }
+
+// A read that fails after the open, with an error holding the connection
+// string (a reconnect's, say), is worded as the open's errors are.
+func TestStoreReadErrorNeverEchoesTheString(t *testing.T) {
+	const dsn = "host=/nonexistent dbname=demo user=reader"
+	o := Options{OpenStore: func(context.Context, StoreFlags) (store.Store, func(), error) {
+		return quotingStore{dsn: dsn}, func() {}, nil
+	}}
+	for _, argv := range [][]string{
+		{"runs", "--store", dsn},
+		{"status", "r_1", "--store", dsn, "--schema", "demo"},
+	} {
+		r := cliWith(t, o, argv...)
+		want := "sekaisen: error store the connection string cannot be read\n"
+		if argv[0] == "status" {
+			want = "demo: error store the connection string cannot be read\n"
+		}
+		if r.code != 1 || r.out != "" || r.err != want || strings.Contains(r.err, "reader") {
+			t.Errorf("%q: %+v", argv, r)
+		}
+	}
+}
+
+// quotingStore fails every transaction with an error that quotes dsn.
+type quotingStore struct {
+	store.Store
+	dsn string
+}
+
+func (q quotingStore) InTx(context.Context, func(context.Context, store.Tx) error) error {
+	return fmt.Errorf("reconnect to `%s`: refused", q.dsn)
+}
