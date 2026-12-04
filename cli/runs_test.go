@@ -217,7 +217,9 @@ func TestStoreArguments(t *testing.T) {
 			{"unreadable", argv("x"), 1, "sekaisen: error store the connection string cannot be read\n", nil},
 			{"unreadable URL", argv("postgres://reader:" + secret + "@%zz/demo"), 1, "sekaisen: error store the connection string cannot be read\n", nil},
 			{"unreadable, a schema", argv("x", "--schema", "demo"), 1, "demo: error store the connection string cannot be read\n", nil},
-			{"unreadable, an empty schema", argv("x", "--schema="), 1, "sekaisen: error store the connection string cannot be read\n", nil},
+			{"an empty schema", argv(memDSN, "--schema="), 2, "usage: " + usage[name] + "\n", nil},
+			{"an empty schema, a separate value", argv(memDSN, "--schema", ""), 2, "usage: " + usage[name] + "\n", nil},
+			{"an empty schema, an unreadable string", argv("x", "--schema="), 2, "usage: " + usage[name] + "\n", nil},
 			{"the open fails", argv("host=/nonexistent dbname=" + secret), 1, "sekaisen: error store could not connect\n", errors.New("could not connect")},
 			{"the open fails, a schema", argv(memDSN, "--schema", "demo"), 1, "demo: error store could not connect\n", errors.New("could not connect")},
 		} {

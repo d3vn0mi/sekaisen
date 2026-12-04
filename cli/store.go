@@ -50,21 +50,18 @@ func storeFlags(p parsedArgs) (f StoreFlags, given bool) {
 // storePrefix starts every line about the store: the schema's name, never
 // the connection string, which can carry a host name and credentials.
 func storePrefix(f StoreFlags) string {
-	if f.Schema == "" {
-		return defaultSchema + ": error store "
-	}
 	return f.Schema + ": error store "
 }
 
 // openStore checks the connection string and opens the store. An empty
-// string is a usage error, since it would connect through the libpq
+// string, or an empty --schema (absent means the default), is a usage error, since it would connect through the libpq
 // environment without saying so; a password in it is refused before
 // anything connects; a string that cannot be read is reported in fixed words,
 // never in the parser's, which can quote it. When done is true the problem
 // has been reported and code is the exit code; otherwise the caller reads st
 // and calls closeStore.
 func (c command) openStore(ctx context.Context, f StoreFlags, o Options) (st store.Store, closeStore func(), code int, done bool) {
-	if f.DSN == "" {
+	if f.DSN == "" || f.Schema == "" {
 		return nil, nil, c.usageError(""), true
 	}
 	hasPassword, err := pgdsn.HasPassword(f.DSN)
