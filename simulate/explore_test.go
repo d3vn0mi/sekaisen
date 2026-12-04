@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/guard"
 )
 
 var exploreLimits = ExploreOptions{MaxDepth: 40, MaxPaths: 2000}
@@ -393,4 +394,19 @@ func readFile(t *testing.T, file string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// TestExploreGuardTerms: the state key reads every count, attempts and
+// field term of the branch guards once each, in first-seen order.
+func TestExploreGuardTerms(t *testing.T) {
+	l := reviewLoopWith(t, `if: "count(check.fail) < 3"`,
+		`if: "count(check.fail) < 3 and attempts(draft) < 4 and (count(check.fail) < 9 or check.findings == \"x\")"`)
+	equal(t, "terms", guardTerms(l.Def), []guard.Term{
+		{Kind: guard.KindCount, Stage: "check", Name: "fail"},
+		{Kind: guard.KindAttempts, Stage: "draft"},
+		{Kind: guard.KindField, Stage: "check", Name: "findings"},
+	})
+	if r := explored(t, l, ExploreOptions{MaxDepth: 3, MaxPaths: 2000}); r.Paths < 2 {
+		t.Errorf("%d paths", r.Paths)
+	}
 }
