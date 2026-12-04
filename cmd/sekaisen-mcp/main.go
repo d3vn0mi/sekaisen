@@ -26,18 +26,15 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"regexp"
-	"slices"
-	"strconv"
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/d3vn0mi/sekaisen/completion"
 	"github.com/d3vn0mi/sekaisen/completion/mcpserver"
 	"github.com/d3vn0mi/sekaisen/engine"
+	"github.com/d3vn0mi/sekaisen/internal/pgdsn"
 	"github.com/d3vn0mi/sekaisen/store/pgstore"
 )
 
@@ -81,7 +78,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		say(errw, "sekaisen-mcp: PGPASSWORD is set; an agent's environment must not hold the database password: give the credentials through peer authentication or a passfile (PGPASSFILE) instead\n")
 		return 2
 	}
-	hasPw, err := hasPassword(*dsn)
+	hasPw, err := pgdsn.HasPassword(*dsn)
 	if err != nil {
 		// pgx's message can quote the string; the string is the host's.
 		say(errw, "sekaisen-mcp: --store cannot be read as a connection string\n")
@@ -142,53 +139,4 @@ func open(ctx context.Context, dsn string, o pgstore.Options) ([]completion.Tool
 		return nil, nil, err
 	}
 	return completion.Tools(e), closeAll, nil
-}
-
-// hasPassword reports whether a connection string names a password,
-// however empty, as pgx reads it: in a URL's user information or query, or
-// as a key=value pair. A passfile or service file the string points to may
-// hold one; that is the host's, not the string's, and is allowed.
-//
-// pgx is asked to parse the string with every key it names allowed but
-// password: each key it refuses is allowed in turn, until it refuses
-// password, parses the string, or fails for another reason (a string pgx
-// cannot read is an error, whose text is never the string's).
-func hasPassword(dsn string) (bool, error) {
-	allowed := []string{}
-	for range len(dsn) + 2 {
-		_, err := pgconn.ParseConfigWithOptions(dsn, pgconn.ParseConfigOptions{ConnStringAllowedKeys: allowed})
-		if err == nil {
-			return false, nil
-		}
-		key, refused := refusedKey(err)
-		if !refused {
-			return false, errUnreadable
-		}
-		if key == "password" || slices.Contains(allowed, key) {
-			return true, nil
-		}
-		allowed = append(allowed, key)
-	}
-	return true, nil // more keys than the string can name: not a string pgx reads as we do
-}
-
-// errUnreadable is a connection string pgx cannot parse.
-var errUnreadable = errors.New("the connection string cannot be read")
-
-// refusedKeyText is how pgx names a key outside ConnStringAllowedKeys, at
-// the end of its error.
-var refusedKeyText = regexp.MustCompile(`connection string key ("(?:[^"\\]|\\.)*") is not in ConnStringAllowedKeys$`)
-
-// refusedKey is the key pgx refused as not allowed, if that is what err is.
-func refusedKey(err error) (string, bool) {
-	var pe *pgconn.ParseConfigError
-	if !errors.As(err, &pe) {
-		return "", false
-	}
-	m := refusedKeyText.FindStringSubmatch(pe.Error())
-	if m == nil {
-		return "", false
-	}
-	key, err := strconv.Unquote(m[1])
-	return key, err == nil
 }

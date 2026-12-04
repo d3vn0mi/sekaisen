@@ -177,46 +177,6 @@ func TestPasswordRefused(t *testing.T) {
 			t.Errorf("%q: the error repeats the password: %q", dsn, errs)
 		}
 	}
-	for _, dsn := range []string{
-		"postgres://agent@db.example.test/app?passfile=/run/agent/pgpass",
-		"host=/run/postgresql user=agent dbname='password is not a key' passfile=/x",
-		`host=a dbname='it\'s password=no'`,
-		"application_name=a\\ password=b",
-		"host=x options='-c password=y'",
-		"dbname='postgres://u:p@h/d'",
-		// An empty password in a URL is no password to pgx (or libpq).
-		"postgresql://agent:@db.example.test/app",
-		"host=x port=5432 sslmode=disable application_name=a search_path=b",
-		"postgres://agent@h1:1,h2:2/app?sslmode=disable&ssl=true&application_name=x",
-	} {
-		if has, err := hasPassword(dsn); has || err != nil {
-			t.Errorf("%q read as carrying a password (%v) or unreadable (%v)", dsn, has, err)
-		}
-	}
-}
-
-// A passfile, named by PGPASSFILE or in the string, is where the password
-// belongs: pgx reads one from it, and the string is still accepted.
-func TestPassfileAllowed(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "pgpass")
-	if err := os.WriteFile(path, []byte("*:*:*:agent:from-the-passfile\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PGPASSWORD", "")
-	for _, c := range []struct{ env, dsn string }{
-		{path, "host=db.example.test user=agent dbname=app"},
-		{"", "host=db.example.test user=agent dbname=app passfile=" + path},
-		{"", "postgres://agent@db.example.test/app?passfile=" + path},
-	} {
-		t.Setenv("PGPASSFILE", c.env)
-		cfg, err := pgxpool.ParseConfig(c.dsn)
-		if err != nil || cfg.ConnConfig.Password != "from-the-passfile" {
-			t.Fatalf("%q: pgx did not read the passfile: %v", c.dsn, err)
-		}
-		if has, err := hasPassword(c.dsn); has || err != nil {
-			t.Errorf("%q (PGPASSFILE %q) read as carrying a password", c.dsn, c.env)
-		}
-	}
 }
 
 // A password in the environment is refused before anything is parsed or
