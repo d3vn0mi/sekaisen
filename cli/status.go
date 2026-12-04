@@ -89,7 +89,8 @@ func Status(ctx context.Context, args []string, std IO, o Options) int {
 	if snap.def == nil {
 		why = "is not in the store"
 	} else if l, err := engine.LoadPinned(*snap.def); err != nil {
-		why = err.Error()
+		// The engine's clause for the version, after one "cannot be loaded".
+		why = "cannot be loaded: " + strings.TrimPrefix(err.Error(), "cannot be loaded: ")
 	} else {
 		ts := make([]store.Transition, len(snap.log))
 		stages := make(map[int64]string, len(snap.log))

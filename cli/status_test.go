@@ -383,7 +383,8 @@ func TestStatusEmptyGate(t *testing.T) {
 }
 
 // A stored definition that does not load gives no coverage and no diagram;
-// --mermaid says why, in the words the engine uses for a pinned version.
+// --mermaid says it cannot be loaded, and why in the words the engine uses
+// for a pinned version.
 func TestStatusDefinitionThatDoesNotLoad(t *testing.T) {
 	l, err := format.Load(fixLoop)
 	if err != nil {
@@ -399,8 +400,8 @@ func TestStatusDefinitionThatDoesNotLoad(t *testing.T) {
 		d    store.Definition
 		why  string
 	}{
-		{"problems", store.Definition{Hash: lb.Hash, Source: broken}, "has problems: yaml: "},
-		{"another hash", store.Definition{Hash: handHash, Source: l.Source, Briefs: l.BriefBytes}, "does not match its hash: it loads as " + l.Hash},
+		{"problems", store.Definition{Hash: lb.Hash, Source: broken}, "cannot be loaded: has problems: yaml: "},
+		{"another hash", store.Definition{Hash: handHash, Source: l.Source, Briefs: l.BriefBytes}, "cannot be loaded: does not match its hash: it loads as " + l.Hash},
 	} {
 		st := handStore(t, func(ctx context.Context, tx store.Tx) error {
 			if err := handRunOn(ctx, tx, store.Gate{}, c.d.Hash); err != nil {
