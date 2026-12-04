@@ -3,11 +3,15 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/d3vn0mi/sekaisen/format"
 	"github.com/d3vn0mi/sekaisen/store"
@@ -246,6 +250,59 @@ func TestStoreArguments(t *testing.T) {
 		r := cliWith(t, Options{}, argv(memDSN)...)
 		if r.code != 1 || r.out != "" || r.err != "sekaisen: error store no store opener is set\n" {
 			t.Errorf("%s without an opener: %+v", name, r)
+		}
+	}
+}
+
+// Each command reads in one transaction, so status shows one snapshot of a
+// run.
+func TestStoreOneTransaction(t *testing.T) {
+	fx := makeStore(t, fixtureOptions{})
+	for _, argv := range [][]string{
+		{"runs", "--store", memDSN},
+		{"runs", "--store", memDSN, "--json", "--status", "completed"},
+		{"status", fx.gated, "--store", memDSN},
+		{"status", fx.gated, "--store", memDSN, "--json"},
+		{"status", fx.gated, "--store", memDSN, "--mermaid"},
+		{"status", fx.done, "--store", memDSN, "--json", "--mermaid"},
+		{"status", "nope", "--store", memDSN},
+	} {
+		op := &opener{st: fx.st}
+		cliWith(t, op.options(), argv...)
+		if op.txs != 1 {
+			t.Errorf("%q: %d transactions", argv, op.txs)
+		}
+	}
+}
+
+// An opener's error that quotes the connection string, such as the pool
+// parser's for a key the password check lets through, is never printed: the
+// line is the fixed one of a string that cannot be read.
+func TestStoreOpenErrorNeverEchoesTheString(t *testing.T) {
+	const dsn = "host=/nonexistent dbname=demo user=reader pool_max_conns=abc"
+	_, parseErr := pgxpool.ParseConfig(dsn)
+	var pe *pgconn.ParseConfigError
+	if !errors.As(parseErr, &pe) || !strings.Contains(parseErr.Error(), dsn) {
+		t.Fatalf("the pool parser's error: %v", parseErr)
+	}
+	for _, c := range []struct {
+		name string
+		err  error
+	}{
+		{"the pool parser's error", parseErr},
+		{"a wrapped parse error", fmt.Errorf("open: %w", &pgconn.ParseConfigError{})},
+		{"an error quoting the string", fmt.Errorf("cannot parse `%s`: x", dsn)},
+	} {
+		for _, argv := range [][]string{{"runs", "--store", dsn}, {"status", "r_1", "--store", dsn, "--schema", "demo"}} {
+			o := Options{OpenStore: func(context.Context, StoreFlags) (store.Store, func(), error) { return nil, nil, c.err }}
+			r := cliWith(t, o, argv...)
+			want := "sekaisen: error store the connection string cannot be read\n"
+			if argv[0] == "status" {
+				want = "demo: error store the connection string cannot be read\n"
+			}
+			if r.code != 1 || r.out != "" || r.err != want || strings.Contains(r.err, "reader") {
+				t.Errorf("%s, %s: %+v", c.name, argv[0], r)
+			}
 		}
 	}
 }

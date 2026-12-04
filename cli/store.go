@@ -3,7 +3,10 @@ package cli
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/d3vn0mi/sekaisen/internal/pgdsn"
 	"github.com/d3vn0mi/sekaisen/store"
@@ -73,9 +76,22 @@ func (c command) openStore(ctx context.Context, f StoreFlags, o Options) (st sto
 	}
 	st, closeStore, err = o.OpenStore(ctx, f)
 	if err != nil {
-		return nil, nil, emit(c.std.Err, storePrefix(f)+err.Error()+"\n", 1), true
+		return nil, nil, emit(c.std.Err, storePrefix(f)+openError(err, f.DSN)+"\n", 1), true
 	}
 	return st, closeStore, 0, false
+}
+
+// openError is the text of an opener's error. pgx's own parsers quote the
+// whole connection string when they refuse it, and the pool's parser refuses
+// keys the password check's parser lets through (pool_max_conns=abc): such
+// an error, and any other that holds the string, is reported in the fixed
+// words of a string that cannot be read.
+func openError(err error, dsn string) string {
+	var parse *pgconn.ParseConfigError
+	if errors.As(err, &parse) || strings.Contains(err.Error(), dsn) {
+		return pgdsn.ErrUnreadable.Error()
+	}
+	return err.Error()
 }
 
 // iso writes t as JavaScript's Date.prototype.toISOString does, in UTC with

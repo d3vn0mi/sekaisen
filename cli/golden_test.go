@@ -540,13 +540,13 @@ func (m *idNumbers) normalise(text string) string {
 // numbered in the generator's scan order, one numbering for all of files:
 // each call's argv, then its stdout, then its stderr. The gated run comes
 // first in both stores (in the first runs listing, or in the first status
-// call's argv), which the numbering must confirm.
-func replayStore(t *testing.T, fx storeFixture, files ...string) int {
+// call's argv), which the numbering must confirm. Each expected difference
+// it meets is recorded in seen.
+func replayStore(t *testing.T, fx storeFixture, seen map[string]bool, files ...string) int {
 	t.Helper()
 	ids := newIDNumbers()
 	byNumber := map[string]string{"r_1": fx.gated, "r_2": fx.done}
 	op := &opener{st: fx.st}
-	seen := map[string]bool{}
 	n := 0
 	for _, file := range files {
 		for _, want := range readGolden(t, file) {
@@ -580,7 +580,6 @@ func replayStore(t *testing.T, fx storeFixture, files ...string) int {
 			t.Errorf("%q: run %s was numbered %q, want %s", files, raw, ids.n[raw], number)
 		}
 	}
-	checkDifferencesSeen(t, "store/", seen)
 	return n
 }
 
@@ -594,13 +593,15 @@ func TestStoreGoldens(t *testing.T) {
 	if !slices.Equal(files, []string{"store/control-chars.json", "store/runs.json", "store/status.json"}) {
 		t.Fatalf("store goldens %q", files)
 	}
-	calls := replayStore(t, fx, "store/runs.json", "store/status.json")
+	seen := map[string]bool{}
+	calls := replayStore(t, fx, seen, "store/runs.json", "store/status.json")
 	if calls != 7+9 {
 		t.Errorf("compared %d calls on the scenario's store, want %d", calls, 7+9)
 	}
-	if calls := replayStore(t, control, "store/control-chars.json"); calls != 4 {
+	if calls := replayStore(t, control, seen, "store/control-chars.json"); calls != 4 {
 		t.Errorf("compared %d calls on the control-character store, want 4", calls)
 	}
+	checkDifferencesSeen(t, "store/", seen)
 }
 
 // The rules above, each shown to let Go's own words through and to keep

@@ -170,18 +170,31 @@ func makeControlStore(t *testing.T) storeFixture {
 // before the store is opened pass it, and the memstore opener ignores it.
 const memDSN = "host=/nonexistent dbname=demo"
 
-// opener opens st for every call and records the flags each call got; the
-// store stays open for the next call.
+// opener opens st for every call and records the flags each call got and
+// how many transactions the calls opened; the store stays open for the next
+// call.
 type opener struct {
 	st    store.Store
 	calls []StoreFlags
+	txs   int
 }
 
 func (o *opener) options() Options {
 	return Options{OpenStore: func(_ context.Context, f StoreFlags) (store.Store, func(), error) {
 		o.calls = append(o.calls, f)
-		return o.st, func() {}, nil
+		return countingStore{o.st, &o.txs}, func() {}, nil
 	}}
+}
+
+// countingStore counts the transactions opened on it.
+type countingStore struct {
+	store.Store
+	n *int
+}
+
+func (c countingStore) InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error) error {
+	*c.n++
+	return c.Store.InTx(ctx, fn)
 }
 
 // cliWith runs Main with argv and o.

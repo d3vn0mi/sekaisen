@@ -76,7 +76,7 @@ func Status(ctx context.Context, args []string, std IO, o Options) int {
 		return emit(std.Err, storePrefix(flags)+err.Error()+"\n", 1)
 	}
 	if !found {
-		return emit(std.Err, "run "+runID+" not found\n", 1)
+		return emit(std.Err, "run "+Printable(runID)+" not found\n", 1)
 	}
 
 	// The definition the run is pinned to, as the engine loads it. Without
