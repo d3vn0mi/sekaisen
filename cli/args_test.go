@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// simulateOptions and statusOptions have the shapes of the simulate and
-// status commands' options.
+// simulateOptions and runsOptions have the shapes of the simulate and runs
+// commands' options.
 var (
 	simulateOptions = optionSet{
 		"script": stringOption, "explore": boolOption, "json": boolOption, "help": boolOption,

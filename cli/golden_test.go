@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -244,34 +246,63 @@ func sameText(want, got string) bool {
 	return textPattern(want).MatchString(got)
 }
 
-// sameCheckJSON reports whether Go's `check --json` output got matches the
-// recorded want. Each recorded row is rewritten in diag.Finding's key order
-// (the reference writes some references rows with the message before the
-// stage), its message replaced by Go's where Go writes it in its own words
-// (a file that cannot be read, the YAML parser's text), and the whole is
-// then compared byte for byte.
-func sameCheckJSON(t *testing.T, want, got string) bool {
-	t.Helper()
-	wantRows := decodeRows(t, want)
-	gotRows := decodeRows(t, got)
+// findingKeys are a check --json row's keys in diag.Finding's order.
+var findingKeys = []string{"file", "check", "severity", "stage", "message"}
+
+// nodeReadError is the start of Node.js's text for a file that cannot be read.
+var nodeReadError = regexp.MustCompile(`^E[A-Z]+: `)
+
+// sameCheckJSON returns nil when Go's `check --json` output got matches the
+// recorded want, and else what differs. The recorded text must first come
+// back byte for byte from the encoder the command uses, so the comparison
+// below holds the reference's bytes and not the encoder's. Then each
+// recorded row is rewritten in diag.Finding's key order (the reference
+// writes some references rows with the message before the stage; no other
+// row may need it, and no row may hold another key), its message replaced
+// by Go's where Go writes it in its own words (a file that cannot be read,
+// the YAML parser's text, the regular expression engine's), and the whole is
+// compared with got byte for byte.
+func sameCheckJSON(want, got string) error {
+	wantRows := decodeRows(want)
+	if wantRows == nil {
+		return errors.New("the recorded output is not an array of rows")
+	}
+	plain := make([]any, 0, len(wantRows))
+	for _, w := range wantRows {
+		plain = append(plain, w)
+	}
+	again, err := indentJSON(plain)
+	if err != nil {
+		return err
+	}
+	if again != want {
+		return fmt.Errorf("the recorded output does not come back from the encoder:\n%q\n%q", want, again)
+	}
+	gotRows := decodeRows(got)
 	if gotRows == nil || len(gotRows) != len(wantRows) {
-		return false
+		return errors.New("a different number of rows, or not rows")
 	}
 	rows := make([]any, 0, len(wantRows))
 	for i, w := range wantRows {
+		check, _ := w.Get("check")
 		o := format.NewObject()
-		for _, k := range []string{"file", "check", "severity", "stage", "message"} {
+		for _, k := range findingKeys {
 			if v, ok := w.Get(k); ok {
 				o.Set(k, v)
 			}
+		}
+		if o.Len() != w.Len() {
+			return fmt.Errorf("row %d: a key outside %q: %q", i, findingKeys, w.Keys())
+		}
+		if check != "references" && !slices.Equal(o.Keys(), w.Keys()) {
+			return fmt.Errorf("row %d: a %v row in another key order: %q", i, check, w.Keys())
 		}
 		msg, _ := w.Get("message")
 		gotMsg, _ := gotRows[i].Get("message")
 		m, _ := msg.(string)
 		g, _ := gotMsg.(string)
-		check, _ := w.Get("check")
 		switch {
-		case check == "load" && regexp.MustCompile(`^E[A-Z]+: `).MatchString(m) && g != "":
+		case check == "load" && nodeReadError.MatchString(m) && g != "":
 			o.Set("message", g)
 		case check == "schema" && strings.HasPrefix(m, "yaml: ") && strings.HasPrefix(g, "yaml: "):
 			o.Set("message", g)
@@ -283,15 +314,17 @@ func sameCheckJSON(t *testing.T, want, got string) bool {
 	}
 	text, err := indentJSON(rows)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
-	return text == got
+	if text != got {
+		return errors.New("the rows differ")
+	}
+	return nil
 }
 
 // decodeRows decodes check's JSON rows in their key order; nil when text is
 // not such an array.
-func decodeRows(t *testing.T, text string) []*format.Object {
-	t.Helper()
+func decodeRows(text string) []*format.Object {
 	v, err := format.DecodeJSON([]byte(text))
 	if err != nil {
 		return nil
@@ -333,7 +366,11 @@ func compareCall(t *testing.T, file string, want, got goldenCall) {
 	}
 	sameOut := false
 	if isCheckJSON(want) {
-		sameOut = sameCheckJSON(t, want.Stdout, got.Stdout)
+		err := sameCheckJSON(want.Stdout, got.Stdout)
+		if err != nil {
+			t.Logf("%s %q: %v", file, want.Argv, err)
+		}
+		sameOut = err == nil
 	} else {
 		sameOut = sameText(want.Stdout, got.Stdout)
 	}
@@ -470,8 +507,8 @@ func TestGoldenRules(t *testing.T) {
 }
 
 func TestGoldenCheckJSONRule(t *testing.T) {
-	row := func(keys ...string) string {
-		values := map[string]string{"file": "f", "check": "references", "severity": "error", "stage": "a", "message": "m"}
+	row := func(check string, keys ...string) string {
+		values := map[string]string{"file": "f", "check": check, "severity": "error", "stage": "a", "message": "m → n", "extra": "e"}
 		var b strings.Builder
 		b.WriteString("  {\n")
 		for i, k := range keys {
@@ -484,22 +521,48 @@ func TestGoldenCheckJSONRule(t *testing.T) {
 		b.WriteString("  }")
 		return b.String()
 	}
-	reference := "[\n" + row("file", "check", "severity", "message", "stage") + "\n]\n"
-	finding := "[\n" + row("file", "check", "severity", "stage", "message") + "\n]\n"
-	if !sameCheckJSON(t, reference, finding) {
+	array := func(rows ...string) string { return "[\n" + strings.Join(rows, ",\n") + "\n]\n" }
+	reference := array(row("references", "file", "check", "severity", "message", "stage"))
+	finding := array(row("references", "file", "check", "severity", "stage", "message"))
+	same := func(want, got string) bool { return sameCheckJSON(want, got) == nil }
+	if !same(reference, finding) {
 		t.Error("the reference's key order is not read as diag.Finding's")
 	}
-	if sameCheckJSON(t, reference, reference) {
+	if same(reference, reference) {
 		t.Error("Go's rows in the reference's order pass")
 	}
-	if sameCheckJSON(t, finding, strings.Replace(finding, `"m"`, `"n"`, 1)) {
+	if same(finding, strings.Replace(finding, "m → n", "m → o", 1)) {
 		t.Error("a message is not compared")
 	}
-	if sameCheckJSON(t, finding, strings.Replace(finding, "\n  }", "}", 1)) {
+	if same(finding, strings.Replace(finding, "\n  }", "}", 1)) {
 		t.Error("the bytes are not compared")
 	}
-	if sameCheckJSON(t, finding, "[]\n") || sameCheckJSON(t, finding, "{}") || sameCheckJSON(t, finding, "[1]") || sameCheckJSON(t, finding, "nope") {
-		t.Error("other JSON passes")
+	if same(finding, strings.Replace(finding, "→", `\u2192`, 1)) {
+		t.Error("an escape JSON.stringify does not write passes")
+	}
+	// The recorded text must be what the encoder writes, or the encoder
+	// would stand in for the reference's bytes.
+	escaped := strings.Replace(finding, "→", `\u2192`, 1)
+	if same(escaped, escaped) || same(escaped, finding) {
+		t.Error("a recorded text the encoder does not write back is accepted")
+	}
+	for _, other := range []string{"[]\n", "{}", "[1]", "nope"} {
+		if same(finding, other) {
+			t.Errorf("%q passes", other)
+		}
+		if same(other, finding) {
+			t.Errorf("a recorded %q passes", other)
+		}
+	}
+	// Only references rows may have the message before the stage.
+	graph := array(row("graph", "file", "check", "severity", "message", "stage"))
+	if err := sameCheckJSON(graph, array(row("graph", "file", "check", "severity", "stage", "message"))); err == nil || !strings.Contains(err.Error(), "another key order") {
+		t.Errorf("a graph row in another order: %v", err)
+	}
+	// A key diag.Finding does not have is never dropped.
+	extra := array(row("references", "file", "check", "severity", "stage", "message", "extra"))
+	if err := sameCheckJSON(extra, finding); err == nil || !strings.Contains(err.Error(), "a key outside") {
+		t.Errorf("an extra key: %v", err)
 	}
 	load := `[
   {
@@ -510,10 +573,10 @@ func TestGoldenCheckJSONRule(t *testing.T) {
   }
 ]
 `
-	if !sameCheckJSON(t, load, strings.Replace(load, "ENOENT: no such file or directory, open 'x'", "open x: no such file or directory", 1)) {
+	if !same(load, strings.Replace(load, "ENOENT: no such file or directory, open 'x'", "open x: no such file or directory", 1)) {
 		t.Error("Go's read error is refused")
 	}
-	if sameCheckJSON(t, load, strings.Replace(load, `"file": "x"`, `"file": "y"`, 1)) {
+	if same(load, strings.Replace(load, `"file": "x"`, `"file": "y"`, 1)) {
 		t.Error("the file of a read error is not compared")
 	}
 }
