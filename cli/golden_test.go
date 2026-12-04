@@ -196,7 +196,7 @@ var (
 	patternTail = regexp.MustCompile(`(?m): error schema [^\n]*?: invalid pattern: ([^\n]*)$`)
 	// A parse error: Node.js's util.parseArgs text, one to three lines,
 	// before the usage line.
-	parseErrorHead = regexp.MustCompile(`^(?:Unknown option '|Option ')[^\n]*\n(?:[^\n]*\n)*?(?:usage: )`)
+	parseErrorHead = regexp.MustCompile(`^(?:Unknown option '([^'\n]*)'|Option '(--[^' \n]*)(?: <value>)?' (does not take an argument|argument missing|argument is ambiguous\.))[^\n]*\n(?:[^\n]*\n)*?(?:usage: )`)
 )
 
 // patternQuote starts the regular expression engine's own message.
@@ -223,10 +223,10 @@ func textPattern(want string) *regexp.Regexp {
 	for _, m := range yamlTail.FindAllStringSubmatchIndex(want, -1) {
 		spans = append(spans, span{m[2], m[3], `[^\n]+`})
 	}
-	if m := parseErrorHead.FindStringIndex(want); m != nil {
-		// Go's own line, in one of its forms; the usage line after it is
-		// compared.
-		spans = append(spans, span{0, m[1] - len("usage: "), `(?:unknown option -|option --)[^\n]+\n`})
+	if m := parseErrorHead.FindStringSubmatchIndex(want); m != nil {
+		// Go's own line, in the form that answers Node.js's kind of error,
+		// naming the same option; the usage line after it is compared.
+		spans = append(spans, span{0, m[1] - len("usage: "), goParseError(want, m)})
 	}
 	sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
 	var b strings.Builder
@@ -240,6 +240,23 @@ func textPattern(want string) *regexp.Regexp {
 	b.WriteString(regexp.QuoteMeta(want[at:]))
 	b.WriteString(`$`)
 	return regexp.MustCompile(b.String())
+}
+
+// goParseError is the pattern of Go's line for the parse error whose head
+// the recorded text want has, found at the submatch indexes m of
+// parseErrorHead: one kind of error stands for the same kind only.
+func goParseError(want string, m []int) string {
+	if m[2] >= 0 {
+		return "unknown option " + regexp.QuoteMeta(want[m[2]:m[3]]) + `\n`
+	}
+	name := regexp.QuoteMeta(want[m[4]:m[5]])
+	switch want[m[6]:m[7]] {
+	case "does not take an argument":
+		return "option " + name + ` takes no value\n`
+	case "argument missing":
+		return "option " + name + ` needs a value\n`
+	}
+	return "option " + name + ` needs a value; [^\n]+\n`
 }
 
 // sameText reports whether Go's text got matches the recorded text want.
@@ -655,6 +672,15 @@ func TestGoldenRules(t *testing.T) {
 			"option --current needs a value; to give one that starts with a dash, write --current=-x\nusage: sekaisen render <file>\n", true},
 		{"parse error, unknown option", "Unknown option '--nope'. To specify …\nusage: u\n", "unknown option --nope\nusage: u\n", true},
 		{"parse error, Node's text", "Unknown option '--nope'. To specify …\nusage: u\n", "Unknown option '--nope'\nusage: u\n", false},
+		{"parse error, a missing value", "Option '--current <value>' argument missing\nusage: u\n", "option --current needs a value\nusage: u\n", true},
+		{"parse error, a missing value said as unknown", "Option '--current <value>' argument missing\nusage: u\n", "unknown option --current\nusage: u\n", false},
+		{"parse error, a missing value said as no value", "Option '--current <value>' argument missing\nusage: u\n", "option --current takes no value\nusage: u\n", false},
+		{"parse error, no value taken", "Option '--json' does not take an argument\nusage: u\n", "option --json takes no value\nusage: u\n", true},
+		{"parse error, no value taken said as missing", "Option '--json' does not take an argument\nusage: u\n", "option --json needs a value\nusage: u\n", false},
+		{"parse error, ambiguous", "Option '--script' argument is ambiguous.\nDid you forget?\nusage: u\n", "option --script needs a value; to give one that starts with a dash, write --script=-x\nusage: u\n", true},
+		{"parse error, ambiguous said as plain missing", "Option '--script' argument is ambiguous.\nusage: u\n", "option --script needs a value\nusage: u\n", false},
+		{"parse error, another option", "Option '--script' argument missing\nusage: u\n", "option --current needs a value\nusage: u\n", false},
+		{"parse error, another unknown option", "Unknown option '--nope'. To specify …\nusage: u\n", "unknown option --other\nusage: u\n", false},
 		{"parse error, two lines", "Unknown option '--nope'.\nusage: u\n", "unknown option --nope\nmore\nusage: u\n", false},
 		{"parse error, the usage still compared", "Unknown option '--nope'.\nusage: u\n", "unknown option --nope\nusage: v\n", false},
 		{"value error", "--max-depth takes a whole number\nusage: u\n", "unknown option --max-depth\nusage: u\n", false},
