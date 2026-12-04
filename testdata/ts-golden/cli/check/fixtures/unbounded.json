@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "test/fixtures/defs/unbounded/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "test/fixtures/defs/unbounded/pipeline.yaml: error termination [a] cycle a → b → a is unbounded\ntest/fixtures/defs/unbounded/pipeline.yaml: info policy providers: fleet\ncheck: 1 errors, 0 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "test/fixtures/defs/unbounded/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"test/fixtures/defs/unbounded/pipeline.yaml\",\n    \"check\": \"termination\",\n    \"severity\": \"error\",\n    \"stage\": \"a\",\n    \"message\": \"cycle a → b → a is unbounded\"\n  },\n  {\n    \"file\": \"test/fixtures/defs/unbounded/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

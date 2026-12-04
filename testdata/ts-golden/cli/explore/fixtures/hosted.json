@@ -1,0 +1,98 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/hosted/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 0,
+    "stdout": "explore: 2 paths, 0 problems\nedges: 2/2\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/hosted/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 2,\n  \"truncated\": false,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"c.yes\",\n      \"c.no\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/hosted/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "0"
+    ],
+    "code": 0,
+    "stdout": "explore: 1 paths, 0 problems\nedges: 1/2\nuntaken: c.no\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/hosted/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "0",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 1,\n  \"truncated\": false,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"c.yes\"\n    ],\n    \"untaken\": [\n      \"c.no\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/hosted/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "3"
+    ],
+    "code": 0,
+    "stdout": "explore: 2 paths, 0 problems\nedges: 2/2\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/hosted/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "3",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 2,\n  \"truncated\": false,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"c.yes\",\n      \"c.no\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/hosted/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "1"
+    ],
+    "code": 0,
+    "stdout": "explore: 2 paths, 0 problems\nedges: 2/2\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/hosted/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "1",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 2,\n  \"truncated\": false,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"c.yes\",\n      \"c.no\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  }
+]

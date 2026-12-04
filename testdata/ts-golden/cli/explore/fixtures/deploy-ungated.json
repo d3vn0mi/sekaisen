@@ -1,0 +1,98 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-ungated/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 1,
+    "stdout": "explore: 24 paths, 11 problems\nproblem: policy at release (11 paths): check:ready → release:released\nedges: 6/6\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-ungated/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 24,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:released\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\",\n        \"release:released\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\",\n        \"release:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\",\n        \"release:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\",\n        \"release:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\",\n        \"release:~lost\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\",\n        \"release:~usage_limited\",\n        \"release:released\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~usage_limited\",\n        \"release:released\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"check.ready\",\n      \"check.unsure\",\n      \"review.approve\",\n      \"review.reject\",\n      \"review.on_timeout\",\n      \"release.released\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-ungated/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "0"
+    ],
+    "code": 1,
+    "stdout": "explore: 1 paths, 1 problems\nproblem: policy at release (1 path): check:ready → release:released\nedges: 2/6\nuntaken: check.unsure, review.approve, review.reject, review.on_timeout\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-ungated/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "0",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 1,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:released\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"check.ready\",\n      \"release.released\"\n    ],\n    \"untaken\": [\n      \"check.unsure\",\n      \"review.approve\",\n      \"review.reject\",\n      \"review.on_timeout\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-ungated/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "3"
+    ],
+    "code": 1,
+    "stdout": "explore: 3 paths, 1 problems\nexplore: truncated at 3 paths\nproblem: policy at release (1 path): check:ready → release:released\nedges: 5/6\nuntaken: review.on_timeout\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-ungated/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "3",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 3,\n  \"truncated\": true,\n  \"problems\": [\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:released\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"check.ready\",\n      \"check.unsure\",\n      \"review.approve\",\n      \"review.reject\",\n      \"release.released\"\n    ],\n    \"untaken\": [\n      \"review.on_timeout\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-ungated/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "1"
+    ],
+    "code": 1,
+    "stdout": "explore: 7 paths, 12 problems\nproblem: policy at release (6 paths): check:ready → release:released\nproblem: step_limit at review (1 path): check:unsure\nproblem: step_limit at release (5 paths): check:ready → release:~no_result\nedges: 3/6\nuntaken: review.approve, review.reject, review.on_timeout\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-ungated/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "1",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 7,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:released\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:unsure\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"review\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~no_result\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~turn_error\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~timeout\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~usage_limited\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~usage_limited\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"release\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"check.ready\",\n      \"check.unsure\",\n      \"release.released\"\n    ],\n    \"untaken\": [\n      \"review.approve\",\n      \"review.reject\",\n      \"review.on_timeout\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  }
+]

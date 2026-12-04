@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "test/fixtures/defs/hosted/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "test/fixtures/defs/hosted/pipeline.yaml: warning references [c] check demo.ready is not registered by the host\ntest/fixtures/defs/hosted/pipeline.yaml: info policy providers: fleet\ncheck: 0 errors, 1 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "test/fixtures/defs/hosted/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "[\n  {\n    \"file\": \"test/fixtures/defs/hosted/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"c\",\n    \"message\": \"check demo.ready is not registered by the host\"\n  },\n  {\n    \"file\": \"test/fixtures/defs/hosted/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

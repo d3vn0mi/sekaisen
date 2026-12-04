@@ -1,0 +1,25 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/lost-retry/pipeline.yaml",
+      "--script",
+      "conformance/cases/lost-retry/script.yaml"
+    ],
+    "code": 0,
+    "stdout": "1 [run] run_created: - -> working by simulator\n2 [draft] stage_submitted: - -> submitted by simulator\n3 [draft] turn_started: submitted -> working by engine\n4 [draft] lost: working -> failed by engine:reconcile\n5 [draft] stage_submitted: - -> submitted by engine:reconcile\n6 [draft] turn_started: submitted -> working by engine\n7 [draft] stage_completed drafted: working -> completed by agent:drafter\n8 [check] stage_submitted: - -> submitted by engine\n9 [draft] turn_ended: completed -> completed by engine\n10 [check] turn_started: submitted -> working by engine\n11 [check] no_result: working -> failed by engine\n12 [check] stage_submitted: - -> submitted by engine\n13 [check] turn_started: submitted -> working by engine\n14 [check] turn_error: working -> failed by engine\n15 [run] run_ended: working -> failed by engine\nstatus: failed\nedges: 1/3\nuntaken: check.pass, check.fail\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/lost-retry/pipeline.yaml",
+      "--script",
+      "conformance/cases/lost-retry/script.yaml",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"status\": \"failed\",\n  \"reachedEnd\": true,\n  \"log\": [\n    {\n      \"seq\": 1,\n      \"run_stage\": \"run\",\n      \"from\": null,\n      \"to\": \"working\",\n      \"event\": \"run_created\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 2,\n      \"run_stage\": \"draft\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 3,\n      \"run_stage\": \"draft\",\n      \"from\": \"submitted\",\n      \"to\": \"working\",\n      \"event\": \"turn_started\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 4,\n      \"run_stage\": \"draft\",\n      \"from\": \"working\",\n      \"to\": \"failed\",\n      \"event\": \"lost\",\n      \"actor\": \"engine:reconcile\"\n    },\n    {\n      \"seq\": 5,\n      \"run_stage\": \"draft\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"engine:reconcile\"\n    },\n    {\n      \"seq\": 6,\n      \"run_stage\": \"draft\",\n      \"from\": \"submitted\",\n      \"to\": \"working\",\n      \"event\": \"turn_started\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 7,\n      \"run_stage\": \"draft\",\n      \"from\": \"working\",\n      \"to\": \"completed\",\n      \"event\": \"stage_completed\",\n      \"outcome\": \"drafted\",\n      \"actor\": \"agent:drafter\"\n    },\n    {\n      \"seq\": 8,\n      \"run_stage\": \"check\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 9,\n      \"run_stage\": \"draft\",\n      \"from\": \"completed\",\n      \"to\": \"completed\",\n      \"event\": \"turn_ended\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 10,\n      \"run_stage\": \"check\",\n      \"from\": \"submitted\",\n      \"to\": \"working\",\n      \"event\": \"turn_started\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 11,\n      \"run_stage\": \"check\",\n      \"from\": \"working\",\n      \"to\": \"failed\",\n      \"event\": \"no_result\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 12,\n      \"run_stage\": \"check\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 13,\n      \"run_stage\": \"check\",\n      \"from\": \"submitted\",\n      \"to\": \"working\",\n      \"event\": \"turn_started\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 14,\n      \"run_stage\": \"check\",\n      \"from\": \"working\",\n      \"to\": \"failed\",\n      \"event\": \"turn_error\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 15,\n      \"run_stage\": \"run\",\n      \"from\": \"working\",\n      \"to\": \"failed\",\n      \"event\": \"run_ended\",\n      \"actor\": \"engine\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"draft.drafted\"\n    ],\n    \"untaken\": [\n      \"check.pass\",\n      \"check.fail\"\n    ]\n  },\n  \"problems\": [],\n  \"notes\": [],\n  \"elapsedMs\": 720000\n}\n",
+    "stderr": ""
+  }
+]

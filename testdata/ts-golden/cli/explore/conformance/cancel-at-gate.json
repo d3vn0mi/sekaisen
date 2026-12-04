@@ -1,0 +1,23 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/cancel-at-gate/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 0,
+    "stdout": "explore: 10 paths, 0 problems\nedges: 3/3\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/cancel-at-gate/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 10,\n  \"truncated\": false,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"draft.drafted\",\n      \"review.approve\",\n      \"review.reject\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  }
+]

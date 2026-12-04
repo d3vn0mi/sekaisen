@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "conformance/cases/fix-loop-cap/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "conformance/cases/fix-loop-cap/pipeline.yaml: info policy providers: fleet\ncheck: 0 errors, 0 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "conformance/cases/fix-loop-cap/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "[\n  {\n    \"file\": \"conformance/cases/fix-loop-cap/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

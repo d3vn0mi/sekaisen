@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "test/fixtures/defs/fix-loop/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "test/fixtures/defs/fix-loop/pipeline.yaml: warning references [publish] action demo.publish is not registered by the host\ntest/fixtures/defs/fix-loop/pipeline.yaml: info policy providers: fleet\ncheck: 0 errors, 1 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "test/fixtures/defs/fix-loop/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "[\n  {\n    \"file\": \"test/fixtures/defs/fix-loop/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"publish\",\n    \"message\": \"action demo.publish is not registered by the host\"\n  },\n  {\n    \"file\": \"test/fixtures/defs/fix-loop/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

@@ -1,0 +1,189 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/bad-duration.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/bad-duration.yaml: error script stages.draft[0]: after: invalid duration: \"soon\"\ntestdata/ts-golden-src/scripts/bad-duration.yaml: error script stages.draft[1]: after: invalid duration: 90\ntestdata/ts-golden-src/scripts/bad-duration.yaml: error script stages.draft[2]: after: invalid duration: \"1.5h\"\ntestdata/ts-golden-src/scripts/bad-duration.yaml: error script stages.draft[3]: resets: invalid duration: \"forever\"\ntestdata/ts-golden-src/scripts/bad-duration.yaml: error script stages.draft[4]: resets: invalid duration: 0\ntestdata/ts-golden-src/scripts/bad-duration.yaml: error script stages.review[0]: after: invalid duration: \"-1m\"\ntestdata/ts-golden-src/scripts/bad-duration.yaml: error script cancel: after: invalid duration: \"soon\"\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/cancel-no-after.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/cancel-no-after.yaml: error script cancel: after is required\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/cancel-scalar.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/cancel-scalar.yaml: error script cancel must be a mapping with after\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/invalid-fields.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/invalid-fields.yaml: error script stages.draft[0]: fields for outcome drafted are invalid: /summary: must be string. Declared fields: summary: string?\ntestdata/ts-golden-src/scripts/invalid-fields.yaml: error script stages.draft[1]: fields must be an object; outcome drafted takes fields: summary: string?\ntestdata/ts-golden-src/scripts/invalid-fields.yaml: error script stages.draft[2]: fields must be an object; outcome drafted takes fields: summary: string?\ntestdata/ts-golden-src/scripts/invalid-fields.yaml: error script stages.draft[3]: outcome blocked declares no fields; pass {} or leave fields out\ntestdata/ts-golden-src/scripts/invalid-fields.yaml: error script stages.draft[5]: fields go only with outcome\ntestdata/ts-golden-src/scripts/invalid-fields.yaml: error script stages.draft[6]: fields go only with outcome\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/invalid-inputs.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/invalid-inputs.yaml: error script inputs: /topic: must be string\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/missing-inputs.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/missing-inputs.yaml: error script inputs: /topic: is required\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/not-mapping.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/not-mapping.yaml: error script a script must be a mapping\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/resets-without-usage-limited.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/resets-without-usage-limited.yaml: error script stages.draft[0]: resets goes only with ending: usage_limited\ntestdata/ts-golden-src/scripts/resets-without-usage-limited.yaml: error script stages.draft[1]: resets goes only with ending: usage_limited\ntestdata/ts-golden-src/scripts/resets-without-usage-limited.yaml: error script stages.draft[2]: resets goes only with ending: usage_limited\ntestdata/ts-golden-src/scripts/resets-without-usage-limited.yaml: error script stages.review[0]: resets goes only with ending: usage_limited\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/scalar.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/scalar.yaml: error script a script must be a mapping\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/shapes.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/shapes.yaml: error script stages.draft: must be a list of visits\ntestdata/ts-golden-src/scripts/shapes.yaml: error script actions.demo.publish: must be a list\ntestdata/ts-golden-src/scripts/shapes.yaml: error script checks must be a mapping of names to lists\ntestdata/ts-golden-src/scripts/shapes.yaml: error script facts must be a mapping of names to lists\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/two-kinds.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/two-kinds.yaml: error script stages.draft[0]: a visit has exactly one of outcome, ending, progress or resolve\ntestdata/ts-golden-src/scripts/two-kinds.yaml: error script stages.draft[1]: a visit has exactly one of outcome, ending, progress or resolve\ntestdata/ts-golden-src/scripts/two-kinds.yaml: error script stages.draft[2]: a visit has exactly one of outcome, ending, progress or resolve\ntestdata/ts-golden-src/scripts/two-kinds.yaml: error script stages.draft[3]: a visit has exactly one of outcome, ending, progress or resolve\ntestdata/ts-golden-src/scripts/two-kinds.yaml: error script stages.review[0]: a visit has exactly one of outcome, ending, progress or resolve\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/unknown-host.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/unknown-host.yaml: error script stages.nope: no stage named nope\ntestdata/ts-golden-src/scripts/unknown-host.yaml: error script stages.publish: publish is an action stage; script its action under actions\ntestdata/ts-golden-src/scripts/unknown-host.yaml: error script stages.done: a end stage is not scripted\ntestdata/ts-golden-src/scripts/unknown-host.yaml: error script actions.demo.publish[0]: \"maybe\" is neither ok nor fail\ntestdata/ts-golden-src/scripts/unknown-host.yaml: error script actions.demo.publish[2]: true is neither ok nor fail\ntestdata/ts-golden-src/scripts/unknown-host.yaml: error script actions.demo.other: no action stage runs demo.other\ntestdata/ts-golden-src/scripts/unknown-host.yaml: error script checks.demo.ready: no check stage runs demo.ready\ntestdata/ts-golden-src/scripts/unknown-host.yaml: error script facts.demo.done: no gate polls demo.done\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/unknown-keys.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/unknown-keys.yaml: error script unknown key extra\ntestdata/ts-golden-src/scripts/unknown-keys.yaml: error script unknown key seed\ntestdata/ts-golden-src/scripts/unknown-keys.yaml: error script stages.draft[0]: unknown key colour\ntestdata/ts-golden-src/scripts/unknown-keys.yaml: error script stages.draft[1]: unknown key retry\ntestdata/ts-golden-src/scripts/unknown-keys.yaml: error script stages.review[0]: unknown key by\ntestdata/ts-golden-src/scripts/unknown-keys.yaml: error script cancel: unknown key by\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/unknown-outcome.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.draft[0]: unknown outcome \"maybe\"; declared: drafted, blocked\ntestdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.draft[1]: unknown outcome 3; declared: drafted, blocked\ntestdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.draft[2]: unknown outcome null; declared: drafted, blocked\ntestdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.draft[3]: unknown ending \"exploded\"; one of no_result, lost, timeout, usage_limited, turn_error\ntestdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.draft[4]: unknown ending \"ok\"; one of no_result, lost, timeout, usage_limited, turn_error\ntestdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.draft[5]: draft is an agent stage; use outcome, progress or ending\ntestdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.draft[6]: progress takes a note, a non-empty string\ntestdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.draft[7]: progress takes a note, a non-empty string\ntestdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.draft[8]: a visit must be a mapping\ntestdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.review[0]: unknown outcome \"maybe\"; declared: approve, reject\ntestdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.review[1]: unknown outcome [\"approve\"]; declared: approve, reject\ntestdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.review[2]: review is a gate; use resolve, or ending: timeout\ntestdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.review[3]: a gate's only ending is timeout\ntestdata/ts-golden-src/scripts/unknown-outcome.yaml: error script stages.review[4]: review is a gate; use resolve, or ending: timeout\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "testdata/ts-golden-src/scripts/yaml-syntax.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/scripts/yaml-syntax.yaml: error script yaml: Flow sequence in block collection must be sufficiently indented and end with a ] at line 4, column 1:\n\nstages: [\n\n^\n\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "/nonexistent/p.yaml",
+      "--script",
+      "test/fixtures/defs/fix-loop/scripts/happy.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "/nonexistent/p.yaml: error load ENOENT: no such file or directory, open '/nonexistent/p.yaml'\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "/nonexistent/s.yaml"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "/nonexistent/s.yaml: error load ENOENT: no such file or directory, open '/nonexistent/s.yaml'\n"
+  }
+]

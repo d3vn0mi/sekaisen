@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "testdata/ts-golden-src/timing/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "testdata/ts-golden-src/timing/pipeline.yaml: info policy providers: fleet\ntestdata/ts-golden-src/timing/pipeline.yaml: error timing [rushed] stage rushed deadline 90s is below 2 turn(s) of 60s\ntestdata/ts-golden-src/timing/pipeline.yaml: error timing [nag] stage nag reminder 30s is below 60s\ntestdata/ts-golden-src/timing/pipeline.yaml: error timing [late] stage late reminder 7200s is later than its timeout 3600s\ntestdata/ts-golden-src/timing/pipeline.yaml: error timing [quick] stage quick reminder 30s is below 60s\ncheck: 4 errors, 0 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "testdata/ts-golden-src/timing/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"testdata/ts-golden-src/timing/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/timing/pipeline.yaml\",\n    \"check\": \"timing\",\n    \"severity\": \"error\",\n    \"stage\": \"rushed\",\n    \"message\": \"stage rushed deadline 90s is below 2 turn(s) of 60s\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/timing/pipeline.yaml\",\n    \"check\": \"timing\",\n    \"severity\": \"error\",\n    \"stage\": \"nag\",\n    \"message\": \"stage nag reminder 30s is below 60s\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/timing/pipeline.yaml\",\n    \"check\": \"timing\",\n    \"severity\": \"error\",\n    \"stage\": \"late\",\n    \"message\": \"stage late reminder 7200s is later than its timeout 3600s\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/timing/pipeline.yaml\",\n    \"check\": \"timing\",\n    \"severity\": \"error\",\n    \"stage\": \"quick\",\n    \"message\": \"stage quick reminder 30s is below 60s\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

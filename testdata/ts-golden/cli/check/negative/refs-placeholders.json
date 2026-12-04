@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "testdata/ts-golden-src/refs-placeholders/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "testdata/ts-golden-src/refs-placeholders/pipeline.yaml: error references [first] brief briefs/first.md: placeholder {{nobody}} names neither inputs nor a stage\ntestdata/ts-golden-src/refs-placeholders/pipeline.yaml: error references [first] brief briefs/first.md: placeholder {{ghost.summary}} names neither inputs nor a stage\ntestdata/ts-golden-src/refs-placeholders/pipeline.yaml: error references [first] brief briefs/first.md: placeholder {{inputs}} names neither inputs nor a stage\ntestdata/ts-golden-src/refs-placeholders/pipeline.yaml: warning references [second] brief briefs/second.md: placeholder {{side.summary}} names stage side, which is not on every path to second\ntestdata/ts-golden-src/refs-placeholders/pipeline.yaml: error references [approve] gate prompt: placeholder {{nope}} names neither inputs nor a stage\ntestdata/ts-golden-src/refs-placeholders/pipeline.yaml: info policy providers: fleet\ncheck: 4 errors, 1 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "testdata/ts-golden-src/refs-placeholders/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"testdata/ts-golden-src/refs-placeholders/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"error\",\n    \"message\": \"brief briefs/first.md: placeholder {{nobody}} names neither inputs nor a stage\",\n    \"stage\": \"first\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/refs-placeholders/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"error\",\n    \"message\": \"brief briefs/first.md: placeholder {{ghost.summary}} names neither inputs nor a stage\",\n    \"stage\": \"first\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/refs-placeholders/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"error\",\n    \"message\": \"brief briefs/first.md: placeholder {{inputs}} names neither inputs nor a stage\",\n    \"stage\": \"first\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/refs-placeholders/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"second\",\n    \"message\": \"brief briefs/second.md: placeholder {{side.summary}} names stage side, which is not on every path to second\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/refs-placeholders/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"error\",\n    \"message\": \"gate prompt: placeholder {{nope}} names neither inputs nor a stage\",\n    \"stage\": \"approve\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/refs-placeholders/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

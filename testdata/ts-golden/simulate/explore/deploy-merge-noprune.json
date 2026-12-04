@@ -1,0 +1,244 @@
+{
+  "paths": 44,
+  "truncated": false,
+  "problems": [
+    {
+      "path": [
+        "c:go",
+        "rel:shipped",
+        "m:ok"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:alt",
+        "x:ok",
+        "m:bad",
+        "rel2:shipped"
+      ],
+      "problem": "policy",
+      "stage": "rel2"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~no_result"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~turn_error"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~timeout"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~lost",
+        "rel:shipped",
+        "m:ok"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~lost",
+        "rel:~no_result"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~lost",
+        "rel:~turn_error"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~lost",
+        "rel:~timeout"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~lost",
+        "rel:~lost"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~lost",
+        "rel:~usage_limited",
+        "rel:shipped",
+        "m:ok"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~usage_limited",
+        "rel:shipped",
+        "m:ok"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~usage_limited",
+        "rel:~no_result"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~usage_limited",
+        "rel:~turn_error"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~usage_limited",
+        "rel:~timeout"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~usage_limited",
+        "rel:~lost",
+        "rel:shipped",
+        "m:ok"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:~usage_limited",
+        "rel:~usage_limited",
+        "rel:shipped",
+        "m:ok"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:shipped",
+        "m:bad",
+        "rel2:shipped"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:shipped",
+        "m:bad",
+        "rel2:shipped"
+      ],
+      "problem": "policy",
+      "stage": "rel2"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:shipped",
+        "m:~no_result"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:shipped",
+        "m:~turn_error"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:shipped",
+        "m:~timeout"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:shipped",
+        "m:~lost",
+        "m:ok"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    },
+    {
+      "path": [
+        "c:go",
+        "rel:shipped",
+        "m:~usage_limited",
+        "m:ok"
+      ],
+      "problem": "policy",
+      "stage": "rel"
+    }
+  ],
+  "coverage": {
+    "taken": [
+      "c.go",
+      "c.alt",
+      "rel.shipped",
+      "x.ok",
+      "m.ok",
+      "m.bad",
+      "rel2.shipped"
+    ],
+    "untaken": []
+  }
+}

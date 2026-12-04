@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "testdata/ts-golden-src/schema-top/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "testdata/ts-golden-src/schema-top/pipeline.yaml: error schema /stages: is required\ntestdata/ts-golden-src/schema-top/pipeline.yaml: error schema /format: must equal 1\ntestdata/ts-golden-src/schema-top/pipeline.yaml: error schema /id: must match pattern ^[a-z][a-z0-9_-]{0,63}$\ntestdata/ts-golden-src/schema-top/pipeline.yaml: error schema /title: must be string\ntestdata/ts-golden-src/schema-top/pipeline.yaml: error schema /version: must be >= 0\ntestdata/ts-golden-src/schema-top/pipeline.yaml: error schema /providers: must match exactly one of oneOf (matched 0)\ntestdata/ts-golden-src/schema-top/pipeline.yaml: error schema /start: must have at least 1 characters\ntestdata/ts-golden-src/schema-top/pipeline.yaml: error schema /owner: unexpected property\ncheck: 8 errors, 0 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "testdata/ts-golden-src/schema-top/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"testdata/ts-golden-src/schema-top/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"/stages: is required\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/schema-top/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"/format: must equal 1\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/schema-top/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"/id: must match pattern ^[a-z][a-z0-9_-]{0,63}$\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/schema-top/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"/title: must be string\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/schema-top/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"/version: must be >= 0\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/schema-top/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"/providers: must match exactly one of oneOf (matched 0)\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/schema-top/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"/start: must have at least 1 characters\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/schema-top/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"/owner: unexpected property\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

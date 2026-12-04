@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "conformance/cases/cancel/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "conformance/cases/cancel/pipeline.yaml: warning references [cleanup] action demo.cleanup is not registered by the host\nconformance/cases/cancel/pipeline.yaml: info policy providers: fleet\ncheck: 0 errors, 1 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "conformance/cases/cancel/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "[\n  {\n    \"file\": \"conformance/cases/cancel/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"cleanup\",\n    \"message\": \"action demo.cleanup is not registered by the host\"\n  },\n  {\n    \"file\": \"conformance/cases/cancel/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

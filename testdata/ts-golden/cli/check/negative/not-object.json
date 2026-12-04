@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "testdata/ts-golden-src/not-object/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "testdata/ts-golden-src/not-object/pipeline.yaml: error schema : must be object\ncheck: 1 errors, 0 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "testdata/ts-golden-src/not-object/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"testdata/ts-golden-src/not-object/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \": must be object\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

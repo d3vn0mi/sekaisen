@@ -1,0 +1,23 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/lost-retry/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 0,
+    "stdout": "explore: 21 paths, 0 problems\nedges: 3/3\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/lost-retry/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 21,\n  \"truncated\": false,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"draft.drafted\",\n      \"check.pass\",\n      \"check.fail\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  }
+]

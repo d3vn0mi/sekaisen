@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "conformance/cases/happy/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "conformance/cases/happy/pipeline.yaml: warning references [ready] check demo.ready is not registered by the host\nconformance/cases/happy/pipeline.yaml: warning references [notify] action demo.notify is not registered by the host\nconformance/cases/happy/pipeline.yaml: info policy providers: fleet\ncheck: 0 errors, 2 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "conformance/cases/happy/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "[\n  {\n    \"file\": \"conformance/cases/happy/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"ready\",\n    \"message\": \"check demo.ready is not registered by the host\"\n  },\n  {\n    \"file\": \"conformance/cases/happy/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"notify\",\n    \"message\": \"action demo.notify is not registered by the host\"\n  },\n  {\n    \"file\": \"conformance/cases/happy/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

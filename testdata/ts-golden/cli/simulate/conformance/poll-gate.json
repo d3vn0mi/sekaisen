@@ -1,0 +1,25 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/poll-gate/pipeline.yaml",
+      "--script",
+      "conformance/cases/poll-gate/script.yaml"
+    ],
+    "code": 0,
+    "stdout": "1 [run] run_created: - -> working by simulator\n2 [open_request] stage_submitted: - -> submitted by simulator\n3 [open_request] turn_error: submitted -> failed by engine\n4 [open_request] stage_submitted: - -> submitted by engine\n5 [open_request] stage_completed: submitted -> completed by action:demo.open_request\n6 [merged] stage_submitted: - -> submitted by engine\n7 [merged] gate_opened: submitted -> working by engine\n8 [merged] gate_passed merged: working -> completed by fact:demo.merged\n9 [run] run_ended: working -> completed by engine\nstatus: completed\nedges: 2/3\nuntaken: merged.on_timeout\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/poll-gate/pipeline.yaml",
+      "--script",
+      "conformance/cases/poll-gate/script.yaml",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"status\": \"completed\",\n  \"reachedEnd\": true,\n  \"log\": [\n    {\n      \"seq\": 1,\n      \"run_stage\": \"run\",\n      \"from\": null,\n      \"to\": \"working\",\n      \"event\": \"run_created\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 2,\n      \"run_stage\": \"open_request\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 3,\n      \"run_stage\": \"open_request\",\n      \"from\": \"submitted\",\n      \"to\": \"failed\",\n      \"event\": \"turn_error\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 4,\n      \"run_stage\": \"open_request\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 5,\n      \"run_stage\": \"open_request\",\n      \"from\": \"submitted\",\n      \"to\": \"completed\",\n      \"event\": \"stage_completed\",\n      \"actor\": \"action:demo.open_request\"\n    },\n    {\n      \"seq\": 6,\n      \"run_stage\": \"merged\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 7,\n      \"run_stage\": \"merged\",\n      \"from\": \"submitted\",\n      \"to\": \"working\",\n      \"event\": \"gate_opened\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 8,\n      \"run_stage\": \"merged\",\n      \"from\": \"working\",\n      \"to\": \"completed\",\n      \"event\": \"gate_passed\",\n      \"outcome\": \"merged\",\n      \"actor\": \"fact:demo.merged\"\n    },\n    {\n      \"seq\": 9,\n      \"run_stage\": \"run\",\n      \"from\": \"working\",\n      \"to\": \"completed\",\n      \"event\": \"run_ended\",\n      \"actor\": \"engine\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"open_request.next\",\n      \"merged.merged\"\n    ],\n    \"untaken\": [\n      \"merged.on_timeout\"\n    ]\n  },\n  \"problems\": [],\n  \"notes\": [],\n  \"elapsedMs\": 1200000\n}\n",
+    "stderr": ""
+  }
+]

@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "test/fixtures/defs/check-cycle/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "test/fixtures/defs/check-cycle/pipeline.yaml: warning references [c1] check demo.first is not registered by the host\ntest/fixtures/defs/check-cycle/pipeline.yaml: warning references [c2] check demo.second is not registered by the host\ntest/fixtures/defs/check-cycle/pipeline.yaml: error termination [c1] cycle c1 → c2 → c1 is unbounded\ntest/fixtures/defs/check-cycle/pipeline.yaml: info policy providers: fleet\ncheck: 1 errors, 2 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "test/fixtures/defs/check-cycle/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"test/fixtures/defs/check-cycle/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"c1\",\n    \"message\": \"check demo.first is not registered by the host\"\n  },\n  {\n    \"file\": \"test/fixtures/defs/check-cycle/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"c2\",\n    \"message\": \"check demo.second is not registered by the host\"\n  },\n  {\n    \"file\": \"test/fixtures/defs/check-cycle/pipeline.yaml\",\n    \"check\": \"termination\",\n    \"severity\": \"error\",\n    \"stage\": \"c1\",\n    \"message\": \"cycle c1 → c2 → c1 is unbounded\"\n  },\n  {\n    \"file\": \"test/fixtures/defs/check-cycle/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

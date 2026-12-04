@@ -1,0 +1,488 @@
+[
+  {
+    "argv": [],
+    "code": 2,
+    "stdout": "",
+    "stderr": "usage: sekaisen <command> [options]\n\ncommands:\n  check <file...> [--json]   verify pipeline definitions\n  render <file> [--current <stage>]   print a Mermaid diagram\n  simulate <file> --script <yaml> [--json]   run a scripted simulation\n  simulate <file> --explore [--max-depth N] [--max-paths N] [--max-steps N] [--json]\n                             explore every path up to a bound\n                             (each path at most --max-steps ticks, 200 by default)\n  runs --store <path> [--status <s>[,<s>…]]… [--limit N] [--json]\n                             list runs, most recently updated first\n  status <run_id> --store <path> [--json] [--mermaid]\n                             show one run (the store is opened read-only)\n\n  --help                     show this text\n"
+  },
+  {
+    "argv": [
+      "--help"
+    ],
+    "code": 0,
+    "stdout": "usage: sekaisen <command> [options]\n\ncommands:\n  check <file...> [--json]   verify pipeline definitions\n  render <file> [--current <stage>]   print a Mermaid diagram\n  simulate <file> --script <yaml> [--json]   run a scripted simulation\n  simulate <file> --explore [--max-depth N] [--max-paths N] [--max-steps N] [--json]\n                             explore every path up to a bound\n                             (each path at most --max-steps ticks, 200 by default)\n  runs --store <path> [--status <s>[,<s>…]]… [--limit N] [--json]\n                             list runs, most recently updated first\n  status <run_id> --store <path> [--json] [--mermaid]\n                             show one run (the store is opened read-only)\n\n  --help                     show this text\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "-h"
+    ],
+    "code": 0,
+    "stdout": "usage: sekaisen <command> [options]\n\ncommands:\n  check <file...> [--json]   verify pipeline definitions\n  render <file> [--current <stage>]   print a Mermaid diagram\n  simulate <file> --script <yaml> [--json]   run a scripted simulation\n  simulate <file> --explore [--max-depth N] [--max-paths N] [--max-steps N] [--json]\n                             explore every path up to a bound\n                             (each path at most --max-steps ticks, 200 by default)\n  runs --store <path> [--status <s>[,<s>…]]… [--limit N] [--json]\n                             list runs, most recently updated first\n  status <run_id> --store <path> [--json] [--mermaid]\n                             show one run (the store is opened read-only)\n\n  --help                     show this text\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "--help",
+      "x"
+    ],
+    "code": 0,
+    "stdout": "usage: sekaisen <command> [options]\n\ncommands:\n  check <file...> [--json]   verify pipeline definitions\n  render <file> [--current <stage>]   print a Mermaid diagram\n  simulate <file> --script <yaml> [--json]   run a scripted simulation\n  simulate <file> --explore [--max-depth N] [--max-paths N] [--max-steps N] [--json]\n                             explore every path up to a bound\n                             (each path at most --max-steps ticks, 200 by default)\n  runs --store <path> [--status <s>[,<s>…]]… [--limit N] [--json]\n                             list runs, most recently updated first\n  status <run_id> --store <path> [--json] [--mermaid]\n                             show one run (the store is opened read-only)\n\n  --help                     show this text\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "frobnicate"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "unknown command: frobnicate\nusage: sekaisen <command> [options]\n\ncommands:\n  check <file...> [--json]   verify pipeline definitions\n  render <file> [--current <stage>]   print a Mermaid diagram\n  simulate <file> --script <yaml> [--json]   run a scripted simulation\n  simulate <file> --explore [--max-depth N] [--max-paths N] [--max-steps N] [--json]\n                             explore every path up to a bound\n                             (each path at most --max-steps ticks, 200 by default)\n  runs --store <path> [--status <s>[,<s>…]]… [--limit N] [--json]\n                             list runs, most recently updated first\n  status <run_id> --store <path> [--json] [--mermaid]\n                             show one run (the store is opened read-only)\n\n  --help                     show this text\n"
+  },
+  {
+    "argv": [
+      "check",
+      "--help"
+    ],
+    "code": 0,
+    "stdout": "usage: sekaisen check <file...> [--json]\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "usage: sekaisen check <file...> [--json]\n"
+  },
+  {
+    "argv": [
+      "check",
+      "--nope",
+      "test/fixtures/defs/review-loop/pipeline.yaml"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Unknown option '--nope'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"--nope\"\nusage: sekaisen check <file...> [--json]\n"
+  },
+  {
+    "argv": [
+      "check",
+      "--json=1",
+      "test/fixtures/defs/review-loop/pipeline.yaml"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Option '--json' does not take an argument\nusage: sekaisen check <file...> [--json]\n"
+  },
+  {
+    "argv": [
+      "check",
+      "-x",
+      "test/fixtures/defs/review-loop/pipeline.yaml"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Unknown option '-x'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"-x\"\nusage: sekaisen check <file...> [--json]\n"
+  },
+  {
+    "argv": [
+      "check",
+      "-h"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Unknown option '-h'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"-h\"\nusage: sekaisen check <file...> [--json]\n"
+  },
+  {
+    "argv": [
+      "render",
+      "--help"
+    ],
+    "code": 0,
+    "stdout": "usage: sekaisen render <file> [--current <stage>]\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "render"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "usage: sekaisen render <file> [--current <stage>]\n"
+  },
+  {
+    "argv": [
+      "render",
+      "test/fixtures/defs/review-loop/pipeline.yaml",
+      "extra"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "usage: sekaisen render <file> [--current <stage>]\n"
+  },
+  {
+    "argv": [
+      "render",
+      "test/fixtures/defs/review-loop/pipeline.yaml",
+      "--current"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Option '--current <value>' argument missing\nusage: sekaisen render <file> [--current <stage>]\n"
+  },
+  {
+    "argv": [
+      "render",
+      "test/fixtures/defs/review-loop/pipeline.yaml",
+      "--current",
+      "-x"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Option '--current' argument is ambiguous.\nDid you forget to specify the option argument for '--current'?\nTo specify an option argument starting with a dash use '--current=-XYZ'.\nusage: sekaisen render <file> [--current <stage>]\n"
+  },
+  {
+    "argv": [
+      "render",
+      "test/fixtures/defs/review-loop/pipeline.yaml",
+      "--current",
+      "--json"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Option '--current' argument is ambiguous.\nDid you forget to specify the option argument for '--current'?\nTo specify an option argument starting with a dash use '--current=-XYZ'.\nusage: sekaisen render <file> [--current <stage>]\n"
+  },
+  {
+    "argv": [
+      "render",
+      "test/fixtures/defs/review-loop/pipeline.yaml",
+      "--nope"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Unknown option '--nope'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"--nope\"\nusage: sekaisen render <file> [--current <stage>]\n"
+  },
+  {
+    "argv": [
+      "render",
+      "-x",
+      "test/fixtures/defs/review-loop/pipeline.yaml"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Unknown option '-x'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"-x\"\nusage: sekaisen render <file> [--current <stage>]\n"
+  },
+  {
+    "argv": [
+      "render",
+      "-h"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Unknown option '-h'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"-h\"\nusage: sekaisen render <file> [--current <stage>]\n"
+  },
+  {
+    "argv": [
+      "render",
+      "--json=1",
+      "test/fixtures/defs/review-loop/pipeline.yaml"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Unknown option '--json'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"--json\"\nusage: sekaisen render <file> [--current <stage>]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "--help"
+    ],
+    "code": 0,
+    "stdout": "usage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "usage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "usage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "extra",
+      "--script",
+      "test/fixtures/defs/fix-loop/scripts/happy.yaml"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "usage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "test/fixtures/defs/fix-loop/scripts/happy.yaml",
+      "--nope"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Unknown option '--nope'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"--nope\"\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "test/fixtures/defs/fix-loop/scripts/happy.yaml",
+      "--explore"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "usage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "test/fixtures/defs/fix-loop/scripts/happy.yaml",
+      "--max-paths",
+      "5"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "usage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "test/fixtures/defs/fix-loop/scripts/happy.yaml",
+      "--max-depth",
+      "5"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "usage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "test/fixtures/defs/fix-loop/scripts/happy.yaml",
+      "--max-steps",
+      "5"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "usage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Option '--script <value>' argument missing\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "--json"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Option '--script' argument is ambiguous.\nDid you forget to specify the option argument for '--script'?\nTo specify an option argument starting with a dash use '--script=-XYZ'.\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "-x"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Option '--script' argument is ambiguous.\nDid you forget to specify the option argument for '--script'?\nTo specify an option argument starting with a dash use '--script=-XYZ'.\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script=-x"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "-x: error load ENOENT: no such file or directory, open '-x'\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "-x"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Unknown option '-x'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"-x\"\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "-h"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Unknown option '-h'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"-h\"\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--json=1",
+      "--explore"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Option '--json' does not take an argument\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-depth"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Option '--max-depth <value>' argument missing\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "-1"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "Option '--max-depth' argument is ambiguous.\nDid you forget to specify the option argument for '--max-depth'?\nTo specify an option argument starting with a dash use '--max-depth=-XYZ'.\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "x"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "--max-depth takes a whole number, --max-paths and --max-steps positive ones\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "1.5"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "--max-depth takes a whole number, --max-paths and --max-steps positive ones\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "0"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "--max-depth takes a whole number, --max-paths and --max-steps positive ones\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "1.5"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "--max-depth takes a whole number, --max-paths and --max-steps positive ones\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "0"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "--max-depth takes a whole number, --max-paths and --max-steps positive ones\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "-"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "--max-depth takes a whole number, --max-paths and --max-steps positive ones\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      ""
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "--max-depth takes a whole number, --max-paths and --max-steps positive ones\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "1e3"
+    ],
+    "code": 2,
+    "stdout": "",
+    "stderr": "--max-depth takes a whole number, --max-paths and --max-steps positive ones\nusage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]\n"
+  }
+]

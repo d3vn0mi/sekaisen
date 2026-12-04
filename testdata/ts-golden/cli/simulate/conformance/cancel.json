@@ -1,0 +1,25 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/cancel/pipeline.yaml",
+      "--script",
+      "conformance/cases/cancel/script.yaml"
+    ],
+    "code": 1,
+    "stdout": "1 [run] run_created: - -> working by simulator\n2 [draft] stage_submitted: - -> submitted by simulator\n3 [draft] turn_started: submitted -> working by engine\n4 [draft] stage_completed drafted: working -> completed by agent:drafter\n5 [publish] stage_submitted: - -> submitted by engine\n6 [draft] turn_ended: completed -> completed by engine\n7 [publish] turn_started: submitted -> working by engine\n8 [publish] stage_canceled: working -> canceled by simulator\n9 [publish] abort_requested: canceled -> canceled by simulator\n10 [run] run_canceled: working -> canceled by simulator\n11 [cleanup] stage_submitted: - -> submitted by simulator\n12 [publish] abort_settled: canceled -> canceled by engine\n13 [cleanup] cancel_action_completed: submitted -> completed by engine\nnote: overtaken: publish: outcome published was due after the stage run had moved on\nstatus: canceled (did not reach an end)\nedges: 1/3\nuntaken: publish.published, cleanup.next\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/cancel/pipeline.yaml",
+      "--script",
+      "conformance/cases/cancel/script.yaml",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"status\": \"canceled\",\n  \"reachedEnd\": false,\n  \"log\": [\n    {\n      \"seq\": 1,\n      \"run_stage\": \"run\",\n      \"from\": null,\n      \"to\": \"working\",\n      \"event\": \"run_created\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 2,\n      \"run_stage\": \"draft\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 3,\n      \"run_stage\": \"draft\",\n      \"from\": \"submitted\",\n      \"to\": \"working\",\n      \"event\": \"turn_started\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 4,\n      \"run_stage\": \"draft\",\n      \"from\": \"working\",\n      \"to\": \"completed\",\n      \"event\": \"stage_completed\",\n      \"outcome\": \"drafted\",\n      \"actor\": \"agent:drafter\"\n    },\n    {\n      \"seq\": 5,\n      \"run_stage\": \"publish\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 6,\n      \"run_stage\": \"draft\",\n      \"from\": \"completed\",\n      \"to\": \"completed\",\n      \"event\": \"turn_ended\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 7,\n      \"run_stage\": \"publish\",\n      \"from\": \"submitted\",\n      \"to\": \"working\",\n      \"event\": \"turn_started\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 8,\n      \"run_stage\": \"publish\",\n      \"from\": \"working\",\n      \"to\": \"canceled\",\n      \"event\": \"stage_canceled\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 9,\n      \"run_stage\": \"publish\",\n      \"from\": \"canceled\",\n      \"to\": \"canceled\",\n      \"event\": \"abort_requested\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 10,\n      \"run_stage\": \"run\",\n      \"from\": \"working\",\n      \"to\": \"canceled\",\n      \"event\": \"run_canceled\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 11,\n      \"run_stage\": \"cleanup\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 12,\n      \"run_stage\": \"publish\",\n      \"from\": \"canceled\",\n      \"to\": \"canceled\",\n      \"event\": \"abort_settled\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 13,\n      \"run_stage\": \"cleanup\",\n      \"from\": \"submitted\",\n      \"to\": \"completed\",\n      \"event\": \"cancel_action_completed\",\n      \"actor\": \"engine\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"draft.drafted\"\n    ],\n    \"untaken\": [\n      \"publish.published\",\n      \"cleanup.next\"\n    ]\n  },\n  \"problems\": [],\n  \"notes\": [\n    \"overtaken: publish: outcome published was due after the stage run had moved on\"\n  ],\n  \"elapsedMs\": 600000\n}\n",
+    "stderr": ""
+  }
+]

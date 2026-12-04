@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "test/fixtures/defs/deploy-ungated/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "test/fixtures/defs/deploy-ungated/pipeline.yaml: warning references [check] check demo.ready is not registered by the host\ntest/fixtures/defs/deploy-ungated/pipeline.yaml: info policy providers: fleet\ntest/fixtures/defs/deploy-ungated/pipeline.yaml: error policy [release] stage release deploys but can be reached without an operator gate: check → release\ncheck: 1 errors, 1 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "test/fixtures/defs/deploy-ungated/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"test/fixtures/defs/deploy-ungated/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"check\",\n    \"message\": \"check demo.ready is not registered by the host\"\n  },\n  {\n    \"file\": \"test/fixtures/defs/deploy-ungated/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  },\n  {\n    \"file\": \"test/fixtures/defs/deploy-ungated/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"error\",\n    \"stage\": \"release\",\n    \"message\": \"stage release deploys but can be reached without an operator gate: check → release\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

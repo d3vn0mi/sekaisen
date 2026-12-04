@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "testdata/ts-golden-src/graph/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "testdata/ts-golden-src/graph/pipeline.yaml: error graph [draft] stage draft outcome drafted: the last branch must be unconditional\ntestdata/ts-golden-src/graph/pipeline.yaml: error graph [silent] stage silent has no exit\ntestdata/ts-golden-src/graph/pipeline.yaml: error graph [orphan] stage orphan is not reachable from start\ntestdata/ts-golden-src/graph/pipeline.yaml: error graph [done] stage done is not reachable from start\ntestdata/ts-golden-src/graph/pipeline.yaml: error graph [silent] no end is reachable from stage silent\ntestdata/ts-golden-src/graph/pipeline.yaml: error graph [stuck] no end is reachable from stage stuck\ntestdata/ts-golden-src/graph/pipeline.yaml: info policy providers: fleet\ncheck: 6 errors, 0 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "testdata/ts-golden-src/graph/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"testdata/ts-golden-src/graph/pipeline.yaml\",\n    \"check\": \"graph\",\n    \"severity\": \"error\",\n    \"stage\": \"draft\",\n    \"message\": \"stage draft outcome drafted: the last branch must be unconditional\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/graph/pipeline.yaml\",\n    \"check\": \"graph\",\n    \"severity\": \"error\",\n    \"stage\": \"silent\",\n    \"message\": \"stage silent has no exit\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/graph/pipeline.yaml\",\n    \"check\": \"graph\",\n    \"severity\": \"error\",\n    \"stage\": \"orphan\",\n    \"message\": \"stage orphan is not reachable from start\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/graph/pipeline.yaml\",\n    \"check\": \"graph\",\n    \"severity\": \"error\",\n    \"stage\": \"done\",\n    \"message\": \"stage done is not reachable from start\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/graph/pipeline.yaml\",\n    \"check\": \"graph\",\n    \"severity\": \"error\",\n    \"stage\": \"silent\",\n    \"message\": \"no end is reachable from stage silent\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/graph/pipeline.yaml\",\n    \"check\": \"graph\",\n    \"severity\": \"error\",\n    \"stage\": \"stuck\",\n    \"message\": \"no end is reachable from stage stuck\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/graph/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

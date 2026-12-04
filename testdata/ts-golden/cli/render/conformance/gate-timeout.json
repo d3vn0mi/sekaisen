@@ -1,0 +1,22 @@
+[
+  {
+    "argv": [
+      "render",
+      "conformance/cases/gate-timeout/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "stateDiagram-v2\n  state \"review (gate)\" as s_review\n  state \"confirm (gate)\" as s_confirm\n  state \"done (end)\" as s_done\n  state \"failed (end)\" as s_failed\n  [*] --> s_review\n  s_review --> s_confirm : approve\n  s_review --> s_failed : reject\n  s_confirm --> s_failed : object\n  s_confirm --> s_done : on_timeout\n  s_done --> [*] : completed\n  s_failed --> [*] : failed\n  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px\n  classDef taken fill:#d1fae5,stroke:#047857\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "render",
+      "conformance/cases/gate-timeout/pipeline.yaml",
+      "--current",
+      "review"
+    ],
+    "code": 0,
+    "stdout": "stateDiagram-v2\n  state \"review (gate)\" as s_review\n  state \"confirm (gate)\" as s_confirm\n  state \"done (end)\" as s_done\n  state \"failed (end)\" as s_failed\n  [*] --> s_review\n  s_review --> s_confirm : approve\n  s_review --> s_failed : reject\n  s_confirm --> s_failed : object\n  s_confirm --> s_done : on_timeout\n  s_done --> [*] : completed\n  s_failed --> [*] : failed\n  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px\n  classDef taken fill:#d1fae5,stroke:#047857\n  class s_review current\n",
+    "stderr": ""
+  }
+]

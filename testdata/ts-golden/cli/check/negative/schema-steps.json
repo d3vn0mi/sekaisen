@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "testdata/ts-golden-src/schema-steps/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "testdata/ts-golden-src/schema-steps/pipeline.yaml: error schema schema: /stages/a/requires/tools/99992: schema evaluation too large (over 100000 steps)\ncheck: 1 errors, 0 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "testdata/ts-golden-src/schema-steps/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"testdata/ts-golden-src/schema-steps/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"schema: /stages/a/requires/tools/99992: schema evaluation too large (over 100000 steps)\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

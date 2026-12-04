@@ -1,0 +1,23 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/gate-timeout/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 0,
+    "stdout": "explore: 3 paths, 0 problems\nedges: 4/4\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/gate-timeout/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 3,\n  \"truncated\": false,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"review.approve\",\n      \"review.reject\",\n      \"confirm.object\",\n      \"confirm.on_timeout\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  }
+]

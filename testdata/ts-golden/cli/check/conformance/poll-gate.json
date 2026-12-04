@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "conformance/cases/poll-gate/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "conformance/cases/poll-gate/pipeline.yaml: warning references [open_request] action demo.open_request is not registered by the host\nconformance/cases/poll-gate/pipeline.yaml: warning references [merged] fact demo.merged is not registered by the host\nconformance/cases/poll-gate/pipeline.yaml: info policy providers: fleet\ncheck: 0 errors, 2 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "conformance/cases/poll-gate/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "[\n  {\n    \"file\": \"conformance/cases/poll-gate/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"open_request\",\n    \"message\": \"action demo.open_request is not registered by the host\"\n  },\n  {\n    \"file\": \"conformance/cases/poll-gate/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"merged\",\n    \"message\": \"fact demo.merged is not registered by the host\"\n  },\n  {\n    \"file\": \"conformance/cases/poll-gate/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

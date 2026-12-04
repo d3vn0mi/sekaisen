@@ -1,0 +1,98 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 0,
+    "stdout": "explore: 83 paths, 0 problems\nedges: 9/9\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 83,\n  \"truncated\": false,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"draft.drafted\",\n      \"draft.blocked\",\n      \"check.pass\",\n      \"check.fail[0]\",\n      \"check.fail[1]\",\n      \"review.approve\",\n      \"review.reject\",\n      \"review.on_timeout\",\n      \"publish.next\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "0"
+    ],
+    "code": 0,
+    "stdout": "explore: 1 paths, 0 problems\nedges: 3/9\nuntaken: draft.blocked, check.fail[0], check.fail[1], review.approve, review.reject, review.on_timeout\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "0",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 1,\n  \"truncated\": false,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"draft.drafted\",\n      \"check.pass\",\n      \"publish.next\"\n    ],\n    \"untaken\": [\n      \"draft.blocked\",\n      \"check.fail[0]\",\n      \"check.fail[1]\",\n      \"review.approve\",\n      \"review.reject\",\n      \"review.on_timeout\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "3"
+    ],
+    "code": 0,
+    "stdout": "explore: 3 paths, 0 problems\nexplore: truncated at 3 paths\nedges: 4/9\nuntaken: check.fail[0], check.fail[1], review.approve, review.reject, review.on_timeout\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "3",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 3,\n  \"truncated\": true,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"draft.drafted\",\n      \"draft.blocked\",\n      \"check.pass\",\n      \"publish.next\"\n    ],\n    \"untaken\": [\n      \"check.fail[0]\",\n      \"check.fail[1]\",\n      \"review.approve\",\n      \"review.reject\",\n      \"review.on_timeout\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "1"
+    ],
+    "code": 1,
+    "stdout": "explore: 7 paths, 6 problems\nproblem: step_limit at check (1 path): draft:drafted\nproblem: step_limit at draft (5 paths): draft:~no_result\nedges: 2/9\nuntaken: check.pass, check.fail[0], check.fail[1], review.approve, review.reject, review.on_timeout, publish.next\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "1",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 7,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"draft:drafted\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"check\"\n    },\n    {\n      \"path\": [\n        \"draft:~no_result\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"draft\"\n    },\n    {\n      \"path\": [\n        \"draft:~turn_error\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"draft\"\n    },\n    {\n      \"path\": [\n        \"draft:~timeout\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"draft\"\n    },\n    {\n      \"path\": [\n        \"draft:~lost\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"draft\"\n    },\n    {\n      \"path\": [\n        \"draft:~usage_limited\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"draft\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"draft.drafted\",\n      \"draft.blocked\"\n    ],\n    \"untaken\": [\n      \"check.pass\",\n      \"check.fail[0]\",\n      \"check.fail[1]\",\n      \"review.approve\",\n      \"review.reject\",\n      \"review.on_timeout\",\n      \"publish.next\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  }
+]

@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "testdata/ts-golden-src/policy-subscription/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "testdata/ts-golden-src/policy-subscription/pipeline.yaml: info policy providers: subscription\ntestdata/ts-golden-src/policy-subscription/pipeline.yaml: error policy [ship] stage ship deploys but can be reached without an operator gate: ship\ncheck: 1 errors, 0 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "testdata/ts-golden-src/policy-subscription/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"testdata/ts-golden-src/policy-subscription/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: subscription\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/policy-subscription/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"error\",\n    \"stage\": \"ship\",\n    \"message\": \"stage ship deploys but can be reached without an operator gate: ship\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

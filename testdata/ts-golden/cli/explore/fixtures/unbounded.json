@@ -1,0 +1,98 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/unbounded/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 1,
+    "stdout": "explore: 19 paths, 7 problems\nproblem: step_limit at a (7 paths): a:ok → b:bad → a:ok\nedges: 3/3\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/unbounded/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 19,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"a:ok\",\n        \"b:bad\",\n        \"a:ok\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"a\"\n    },\n    {\n      \"path\": [\n        \"a:~lost\",\n        \"a:ok\",\n        \"b:bad\",\n        \"a:ok\",\n        \"b:bad\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"a\"\n    },\n    {\n      \"path\": [\n        \"a:~lost\",\n        \"a:~usage_limited\",\n        \"a:ok\",\n        \"b:bad\",\n        \"a:ok\",\n        \"b:bad\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"a\"\n    },\n    {\n      \"path\": [\n        \"a:~usage_limited\",\n        \"a:ok\",\n        \"b:bad\",\n        \"a:ok\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"a\"\n    },\n    {\n      \"path\": [\n        \"a:ok\",\n        \"b:~lost\",\n        \"b:bad\",\n        \"a:ok\",\n        \"b:bad\",\n        \"a:ok\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"a\"\n    },\n    {\n      \"path\": [\n        \"a:ok\",\n        \"b:~lost\",\n        \"b:~usage_limited\",\n        \"b:bad\",\n        \"a:ok\",\n        \"b:bad\",\n        \"a:ok\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"a\"\n    },\n    {\n      \"path\": [\n        \"a:ok\",\n        \"b:~usage_limited\",\n        \"b:bad\",\n        \"a:ok\",\n        \"b:bad\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"a\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"a.ok\",\n      \"b.bad\",\n      \"b.good\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/unbounded/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "0"
+    ],
+    "code": 1,
+    "stdout": "explore: 1 paths, 1 problems\nproblem: step_limit at a (1 path): a:ok → b:bad → a:ok\nedges: 2/3\nuntaken: b.good\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/unbounded/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "0",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 1,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"a:ok\",\n        \"b:bad\",\n        \"a:ok\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"a\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"a.ok\",\n      \"b.bad\"\n    ],\n    \"untaken\": [\n      \"b.good\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/unbounded/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "3"
+    ],
+    "code": 1,
+    "stdout": "explore: 3 paths, 1 problems\nexplore: truncated at 3 paths\nproblem: step_limit at a (1 path): a:ok → b:bad → a:ok\nedges: 2/3\nuntaken: b.good\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/unbounded/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "3",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 3,\n  \"truncated\": true,\n  \"problems\": [\n    {\n      \"path\": [\n        \"a:ok\",\n        \"b:bad\",\n        \"a:ok\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"a\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"a.ok\",\n      \"b.bad\"\n    ],\n    \"untaken\": [\n      \"b.good\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/unbounded/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "1"
+    ],
+    "code": 1,
+    "stdout": "explore: 5 paths, 5 problems\nproblem: step_limit at b (1 path): a:ok\nproblem: step_limit at a (4 paths): a:~no_result\nedges: 1/3\nuntaken: b.bad, b.good\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/unbounded/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "1",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 5,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"a:ok\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"b\"\n    },\n    {\n      \"path\": [\n        \"a:~no_result\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"a\"\n    },\n    {\n      \"path\": [\n        \"a:~turn_error\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"a\"\n    },\n    {\n      \"path\": [\n        \"a:~lost\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"a\"\n    },\n    {\n      \"path\": [\n        \"a:~usage_limited\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"a\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"a.ok\"\n    ],\n    \"untaken\": [\n      \"b.bad\",\n      \"b.good\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  }
+]

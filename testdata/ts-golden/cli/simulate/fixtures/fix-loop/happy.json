@@ -1,0 +1,25 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "test/fixtures/defs/fix-loop/scripts/happy.yaml"
+    ],
+    "code": 0,
+    "stdout": "1 [run] run_created: - -> working by simulator\n2 [draft] stage_submitted: - -> submitted by simulator\n3 [draft] turn_started: submitted -> working by engine\n4 [draft] stage_completed drafted: working -> completed by agent:drafter\n5 [check] stage_submitted: - -> submitted by engine\n6 [draft] turn_ended: completed -> completed by engine\n7 [check] turn_started: submitted -> working by engine\n8 [check] stage_completed pass: working -> completed by agent:checker\n9 [publish] stage_submitted: - -> submitted by engine\n10 [check] turn_ended: completed -> completed by engine\n11 [publish] stage_completed: submitted -> completed by action:demo.publish\n12 [run] run_ended: working -> completed by engine\nstatus: completed\nedges: 3/9\nuntaken: draft.blocked, check.fail[0], check.fail[1], review.approve, review.reject, review.on_timeout\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--script",
+      "test/fixtures/defs/fix-loop/scripts/happy.yaml",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"status\": \"completed\",\n  \"reachedEnd\": true,\n  \"log\": [\n    {\n      \"seq\": 1,\n      \"run_stage\": \"run\",\n      \"from\": null,\n      \"to\": \"working\",\n      \"event\": \"run_created\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 2,\n      \"run_stage\": \"draft\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 3,\n      \"run_stage\": \"draft\",\n      \"from\": \"submitted\",\n      \"to\": \"working\",\n      \"event\": \"turn_started\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 4,\n      \"run_stage\": \"draft\",\n      \"from\": \"working\",\n      \"to\": \"completed\",\n      \"event\": \"stage_completed\",\n      \"outcome\": \"drafted\",\n      \"actor\": \"agent:drafter\"\n    },\n    {\n      \"seq\": 5,\n      \"run_stage\": \"check\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 6,\n      \"run_stage\": \"draft\",\n      \"from\": \"completed\",\n      \"to\": \"completed\",\n      \"event\": \"turn_ended\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 7,\n      \"run_stage\": \"check\",\n      \"from\": \"submitted\",\n      \"to\": \"working\",\n      \"event\": \"turn_started\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 8,\n      \"run_stage\": \"check\",\n      \"from\": \"working\",\n      \"to\": \"completed\",\n      \"event\": \"stage_completed\",\n      \"outcome\": \"pass\",\n      \"actor\": \"agent:checker\"\n    },\n    {\n      \"seq\": 9,\n      \"run_stage\": \"publish\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 10,\n      \"run_stage\": \"check\",\n      \"from\": \"completed\",\n      \"to\": \"completed\",\n      \"event\": \"turn_ended\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 11,\n      \"run_stage\": \"publish\",\n      \"from\": \"submitted\",\n      \"to\": \"completed\",\n      \"event\": \"stage_completed\",\n      \"actor\": \"action:demo.publish\"\n    },\n    {\n      \"seq\": 12,\n      \"run_stage\": \"run\",\n      \"from\": \"working\",\n      \"to\": \"completed\",\n      \"event\": \"run_ended\",\n      \"actor\": \"engine\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"draft.drafted\",\n      \"check.pass\",\n      \"publish.next\"\n    ],\n    \"untaken\": [\n      \"draft.blocked\",\n      \"check.fail[0]\",\n      \"check.fail[1]\",\n      \"review.approve\",\n      \"review.reject\",\n      \"review.on_timeout\"\n    ]\n  },\n  \"problems\": [],\n  \"notes\": [],\n  \"elapsedMs\": 0\n}\n",
+    "stderr": ""
+  }
+]

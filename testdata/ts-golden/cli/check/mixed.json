@@ -1,0 +1,25 @@
+[
+  {
+    "argv": [
+      "check",
+      "test/fixtures/defs/review-loop/pipeline.yaml",
+      "test/fixtures/defs/unbounded/pipeline.yaml",
+      "/nonexistent/p.yaml"
+    ],
+    "code": 1,
+    "stdout": "test/fixtures/defs/review-loop/pipeline.yaml: info policy providers: fleet\ntest/fixtures/defs/unbounded/pipeline.yaml: error termination [a] cycle a → b → a is unbounded\ntest/fixtures/defs/unbounded/pipeline.yaml: info policy providers: fleet\n/nonexistent/p.yaml: error load ENOENT: no such file or directory, open '/nonexistent/p.yaml'\ncheck: 2 errors, 0 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "test/fixtures/defs/review-loop/pipeline.yaml",
+      "test/fixtures/defs/unbounded/pipeline.yaml",
+      "/nonexistent/p.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"test/fixtures/defs/review-loop/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  },\n  {\n    \"file\": \"test/fixtures/defs/unbounded/pipeline.yaml\",\n    \"check\": \"termination\",\n    \"severity\": \"error\",\n    \"stage\": \"a\",\n    \"message\": \"cycle a → b → a is unbounded\"\n  },\n  {\n    \"file\": \"test/fixtures/defs/unbounded/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  },\n  {\n    \"file\": \"/nonexistent/p.yaml\",\n    \"check\": \"load\",\n    \"severity\": \"error\",\n    \"message\": \"ENOENT: no such file or directory, open '/nonexistent/p.yaml'\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

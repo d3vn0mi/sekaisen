@@ -1,0 +1,25 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/usage-pause/pipeline.yaml",
+      "--script",
+      "conformance/cases/usage-pause/script.yaml"
+    ],
+    "code": 0,
+    "stdout": "1 [run] run_created: - -> working by simulator\n2 [draft] stage_submitted: - -> submitted by simulator\n3 [draft] turn_started: submitted -> working by engine\n4 [draft] usage_limited: working -> submitted by engine\n5 [draft] turn_started: submitted -> working by engine\n6 [draft] usage_limited: working -> submitted by engine\n7 [draft] turn_started: submitted -> working by engine\n8 [draft] usage_limited: working -> submitted by engine\n9 [draft] turn_started: submitted -> working by engine\n10 [draft] stage_completed drafted: working -> completed by agent:drafter\n11 [run] run_ended: working -> completed by engine\nstatus: completed\nedges: 1/1\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/usage-pause/pipeline.yaml",
+      "--script",
+      "conformance/cases/usage-pause/script.yaml",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"status\": \"completed\",\n  \"reachedEnd\": true,\n  \"log\": [\n    {\n      \"seq\": 1,\n      \"run_stage\": \"run\",\n      \"from\": null,\n      \"to\": \"working\",\n      \"event\": \"run_created\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 2,\n      \"run_stage\": \"draft\",\n      \"from\": null,\n      \"to\": \"submitted\",\n      \"event\": \"stage_submitted\",\n      \"actor\": \"simulator\"\n    },\n    {\n      \"seq\": 3,\n      \"run_stage\": \"draft\",\n      \"from\": \"submitted\",\n      \"to\": \"working\",\n      \"event\": \"turn_started\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 4,\n      \"run_stage\": \"draft\",\n      \"from\": \"working\",\n      \"to\": \"submitted\",\n      \"event\": \"usage_limited\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 5,\n      \"run_stage\": \"draft\",\n      \"from\": \"submitted\",\n      \"to\": \"working\",\n      \"event\": \"turn_started\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 6,\n      \"run_stage\": \"draft\",\n      \"from\": \"working\",\n      \"to\": \"submitted\",\n      \"event\": \"usage_limited\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 7,\n      \"run_stage\": \"draft\",\n      \"from\": \"submitted\",\n      \"to\": \"working\",\n      \"event\": \"turn_started\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 8,\n      \"run_stage\": \"draft\",\n      \"from\": \"working\",\n      \"to\": \"submitted\",\n      \"event\": \"usage_limited\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 9,\n      \"run_stage\": \"draft\",\n      \"from\": \"submitted\",\n      \"to\": \"working\",\n      \"event\": \"turn_started\",\n      \"actor\": \"engine\"\n    },\n    {\n      \"seq\": 10,\n      \"run_stage\": \"draft\",\n      \"from\": \"working\",\n      \"to\": \"completed\",\n      \"event\": \"stage_completed\",\n      \"outcome\": \"drafted\",\n      \"actor\": \"agent:drafter\"\n    },\n    {\n      \"seq\": 11,\n      \"run_stage\": \"run\",\n      \"from\": \"working\",\n      \"to\": \"completed\",\n      \"event\": \"run_ended\",\n      \"actor\": \"engine\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"draft.drafted\"\n    ],\n    \"untaken\": []\n  },\n  \"problems\": [],\n  \"notes\": [],\n  \"elapsedMs\": 6420000\n}\n",
+    "stderr": ""
+  }
+]

@@ -1,0 +1,23 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/happy/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 0,
+    "stdout": "explore: 23 paths, 0 problems\nedges: 7/9\nuntaken: publish.published[0], notify.next\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/happy/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 23,\n  \"truncated\": false,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"draft.drafted\",\n      \"draft.blocked\",\n      \"ready.ready\",\n      \"ready.not_ready\",\n      \"review.approve\",\n      \"review.reject\",\n      \"publish.published[1]\"\n    ],\n    \"untaken\": [\n      \"publish.published[0]\",\n      \"notify.next\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  }
+]

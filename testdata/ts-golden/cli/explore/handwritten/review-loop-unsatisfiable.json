@@ -1,0 +1,23 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "testdata/ts-golden-src/explore/review-loop-unsatisfiable/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/explore/review-loop-unsatisfiable/pipeline.yaml: error explore check:fail: field url: no minimal string matches pattern ^https://\n"
+  },
+  {
+    "argv": [
+      "simulate",
+      "testdata/ts-golden-src/explore/review-loop-unsatisfiable/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "",
+    "stderr": "testdata/ts-golden-src/explore/review-loop-unsatisfiable/pipeline.yaml: error explore check:fail: field url: no minimal string matches pattern ^https://\n"
+  }
+]

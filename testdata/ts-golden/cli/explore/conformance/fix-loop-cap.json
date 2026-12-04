@@ -1,0 +1,23 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/fix-loop-cap/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 0,
+    "stdout": "explore: 37 paths, 0 problems\nedges: 4/4\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "conformance/cases/fix-loop-cap/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 37,\n  \"truncated\": false,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"draft.drafted\",\n      \"check.pass\",\n      \"check.fail[0]\",\n      \"check.fail[1]\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  }
+]

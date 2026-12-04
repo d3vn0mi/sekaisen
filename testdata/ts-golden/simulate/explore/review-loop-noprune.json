@@ -1,0 +1,18 @@
+{
+  "paths": 104,
+  "truncated": false,
+  "problems": [],
+  "coverage": {
+    "taken": [
+      "draft.drafted",
+      "draft.blocked",
+      "check.pass",
+      "check.fail[0]",
+      "publish.approve",
+      "publish.reject"
+    ],
+    "untaken": [
+      "check.fail[1]"
+    ]
+  }
+}

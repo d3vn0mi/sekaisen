@@ -1,0 +1,98 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-merge/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 1,
+    "stdout": "explore: 66 paths, 57 problems\nproblem: policy at rel (33 paths): c:go → rel:~no_result\nproblem: policy at rel2 (24 paths): c:alt → x:ok → m:bad → rel2:shipped\nedges: 7/7\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-merge/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 66,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:ok\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:ok\",\n        \"m:bad\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:ok\",\n        \"m:bad\",\n        \"rel2:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:ok\",\n        \"m:bad\",\n        \"rel2:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:ok\",\n        \"m:bad\",\n        \"rel2:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:ok\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:ok\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:ok\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:ok\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:ok\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~lost\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:ok\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~usage_limited\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:ok\",\n        \"m:bad\",\n        \"rel2:~usage_limited\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:ok\",\n        \"m:~lost\",\n        \"m:bad\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~lost\",\n        \"rel:shipped\",\n        \"m:ok\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~lost\",\n        \"rel:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~lost\",\n        \"rel:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~lost\",\n        \"rel:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~lost\",\n        \"rel:~lost\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~lost\",\n        \"rel:~usage_limited\",\n        \"rel:shipped\",\n        \"m:ok\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~usage_limited\",\n        \"rel:shipped\",\n        \"m:ok\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~lost\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~lost\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~usage_limited\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~lost\",\n        \"rel2:~usage_limited\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~usage_limited\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:bad\",\n        \"rel2:~usage_limited\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:~lost\",\n        \"m:ok\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:~lost\",\n        \"m:bad\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:~lost\",\n        \"m:bad\",\n        \"rel2:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel2\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:~lost\",\n        \"m:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:~lost\",\n        \"m:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:~lost\",\n        \"m:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:~lost\",\n        \"m:~lost\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:~lost\",\n        \"m:~usage_limited\",\n        \"m:ok\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:~usage_limited\",\n        \"m:ok\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"c.go\",\n      \"c.alt\",\n      \"rel.shipped\",\n      \"x.ok\",\n      \"m.ok\",\n      \"m.bad\",\n      \"rel2.shipped\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-merge/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "0"
+    ],
+    "code": 1,
+    "stdout": "explore: 1 paths, 1 problems\nproblem: policy at rel (1 path): c:go → rel:shipped → m:ok\nedges: 3/7\nuntaken: c.alt, x.ok, m.bad, rel2.shipped\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-merge/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "0",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 1,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:ok\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"c.go\",\n      \"rel.shipped\",\n      \"m.ok\"\n    ],\n    \"untaken\": [\n      \"c.alt\",\n      \"x.ok\",\n      \"m.bad\",\n      \"rel2.shipped\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-merge/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "3"
+    ],
+    "code": 1,
+    "stdout": "explore: 3 paths, 1 problems\nexplore: truncated at 3 paths\nproblem: policy at rel (1 path): c:go → rel:shipped → m:ok\nedges: 5/7\nuntaken: m.bad, rel2.shipped\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-merge/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "3",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 3,\n  \"truncated\": true,\n  \"problems\": [\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\",\n        \"m:ok\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"c.go\",\n      \"c.alt\",\n      \"rel.shipped\",\n      \"x.ok\",\n      \"m.ok\"\n    ],\n    \"untaken\": [\n      \"m.bad\",\n      \"rel2.shipped\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-merge/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "1"
+    ],
+    "code": 1,
+    "stdout": "explore: 12 paths, 18 problems\nproblem: policy at rel (6 paths): c:go → rel:shipped\nproblem: step_limit at m (2 paths): c:go → rel:shipped\nproblem: step_limit at x (5 paths): c:alt → x:~no_result\nproblem: step_limit at rel (5 paths): c:go → rel:~no_result\nedges: 4/7\nuntaken: m.ok, m.bad, rel2.shipped\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/deploy-merge/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "1",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 12,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:shipped\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"m\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:ok\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"m\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:~no_result\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"x\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:~turn_error\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"x\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:~timeout\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"x\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:~lost\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"x\"\n    },\n    {\n      \"path\": [\n        \"c:alt\",\n        \"x:~usage_limited\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"x\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~no_result\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~turn_error\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~timeout\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~lost\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~lost\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~usage_limited\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"rel\"\n    },\n    {\n      \"path\": [\n        \"c:go\",\n        \"rel:~usage_limited\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"rel\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"c.go\",\n      \"c.alt\",\n      \"rel.shipped\",\n      \"x.ok\"\n    ],\n    \"untaken\": [\n      \"m.ok\",\n      \"m.bad\",\n      \"rel2.shipped\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  }
+]

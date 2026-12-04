@@ -1,0 +1,98 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/check-cycle/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 1,
+    "stdout": "explore: 2 paths, 1 problems\nproblem: step_limit at c1 (1 path): c1:x → c2:back → c1:x\nedges: 3/3\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/check-cycle/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 2,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"c1:x\",\n        \"c2:back\",\n        \"c1:x\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"c1\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"c1.x\",\n      \"c2.back\",\n      \"c2.out\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/check-cycle/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "0"
+    ],
+    "code": 1,
+    "stdout": "explore: 1 paths, 1 problems\nproblem: step_limit at c1 (1 path): c1:x → c2:back → c1:x\nedges: 2/3\nuntaken: c2.out\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/check-cycle/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "0",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 1,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"c1:x\",\n        \"c2:back\",\n        \"c1:x\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"c1\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"c1.x\",\n      \"c2.back\"\n    ],\n    \"untaken\": [\n      \"c2.out\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/check-cycle/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "3"
+    ],
+    "code": 1,
+    "stdout": "explore: 2 paths, 1 problems\nproblem: step_limit at c1 (1 path): c1:x → c2:back → c1:x\nedges: 3/3\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/check-cycle/pipeline.yaml",
+      "--explore",
+      "--max-paths",
+      "3",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 2,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"c1:x\",\n        \"c2:back\",\n        \"c1:x\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"c1\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"c1.x\",\n      \"c2.back\",\n      \"c2.out\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/check-cycle/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "1"
+    ],
+    "code": 1,
+    "stdout": "explore: 1 paths, 1 problems\nproblem: step_limit at c2 (1 path): c1:x\nedges: 1/3\nuntaken: c2.back, c2.out\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "test/fixtures/defs/check-cycle/pipeline.yaml",
+      "--explore",
+      "--max-steps",
+      "1",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 1,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"c1:x\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"c2\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"c1.x\"\n    ],\n    \"untaken\": [\n      \"c2.back\",\n      \"c2.out\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  }
+]

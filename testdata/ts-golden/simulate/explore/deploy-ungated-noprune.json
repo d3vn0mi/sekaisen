@@ -1,0 +1,160 @@
+{
+  "paths": 24,
+  "truncated": false,
+  "problems": [
+    {
+      "path": [
+        "check:ready",
+        "release:released"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~no_result"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~turn_error"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~timeout"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~lost",
+        "release:released"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~lost",
+        "release:~no_result"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~lost",
+        "release:~turn_error"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~lost",
+        "release:~timeout"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~lost",
+        "release:~lost"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~lost",
+        "release:~usage_limited",
+        "release:released"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~usage_limited",
+        "release:released"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~usage_limited",
+        "release:~no_result"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~usage_limited",
+        "release:~turn_error"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~usage_limited",
+        "release:~timeout"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~usage_limited",
+        "release:~lost",
+        "release:released"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    },
+    {
+      "path": [
+        "check:ready",
+        "release:~usage_limited",
+        "release:~usage_limited",
+        "release:released"
+      ],
+      "problem": "policy",
+      "stage": "release"
+    }
+  ],
+  "coverage": {
+    "taken": [
+      "check.ready",
+      "check.unsure",
+      "review.approve",
+      "review.reject",
+      "review.on_timeout",
+      "release.released"
+    ],
+    "untaken": []
+  }
+}

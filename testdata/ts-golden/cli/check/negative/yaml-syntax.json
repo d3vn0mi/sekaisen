@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "testdata/ts-golden-src/yaml-syntax/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "testdata/ts-golden-src/yaml-syntax/pipeline.yaml: error schema yaml: Map keys must be unique at line 5, column 1:\n\nstart: a\nstart: b\n^\n\ncheck: 1 errors, 0 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "testdata/ts-golden-src/yaml-syntax/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"testdata/ts-golden-src/yaml-syntax/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"yaml: Map keys must be unique at line 5, column 1:\\n\\nstart: a\\nstart: b\\n^\\n\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

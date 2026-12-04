@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "testdata/ts-golden-src/briefs-escape/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "testdata/ts-golden-src/briefs-escape/pipeline.yaml: error schema brief ../shared/outside.md: must be inside the pipeline's folder\ntestdata/ts-golden-src/briefs-escape/pipeline.yaml: error schema brief /demo/brief.md: must be inside the pipeline's folder\ntestdata/ts-golden-src/briefs-escape/pipeline.yaml: error schema brief briefs/folder: cannot be read\ntestdata/ts-golden-src/briefs-escape/pipeline.yaml: error schema brief briefs/link.md: resolves outside the pipeline's folder\ntestdata/ts-golden-src/briefs-escape/pipeline.yaml: error schema brief briefs/missing.md: cannot be read\ntestdata/ts-golden-src/briefs-escape/pipeline.yaml: error references [up] brief ../shared/outside.md does not exist\ntestdata/ts-golden-src/briefs-escape/pipeline.yaml: error references [rooted] brief /demo/brief.md does not exist\ntestdata/ts-golden-src/briefs-escape/pipeline.yaml: error references [missing] brief briefs/missing.md does not exist\ntestdata/ts-golden-src/briefs-escape/pipeline.yaml: error references [linked] brief briefs/link.md does not exist\ntestdata/ts-golden-src/briefs-escape/pipeline.yaml: error references [folder] brief briefs/folder does not exist\ntestdata/ts-golden-src/briefs-escape/pipeline.yaml: info policy providers: fleet\ncheck: 10 errors, 0 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "testdata/ts-golden-src/briefs-escape/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"testdata/ts-golden-src/briefs-escape/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"brief ../shared/outside.md: must be inside the pipeline's folder\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/briefs-escape/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"brief /demo/brief.md: must be inside the pipeline's folder\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/briefs-escape/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"brief briefs/folder: cannot be read\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/briefs-escape/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"brief briefs/link.md: resolves outside the pipeline's folder\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/briefs-escape/pipeline.yaml\",\n    \"check\": \"schema\",\n    \"severity\": \"error\",\n    \"message\": \"brief briefs/missing.md: cannot be read\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/briefs-escape/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"error\",\n    \"message\": \"brief ../shared/outside.md does not exist\",\n    \"stage\": \"up\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/briefs-escape/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"error\",\n    \"message\": \"brief /demo/brief.md does not exist\",\n    \"stage\": \"rooted\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/briefs-escape/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"error\",\n    \"message\": \"brief briefs/missing.md does not exist\",\n    \"stage\": \"missing\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/briefs-escape/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"error\",\n    \"message\": \"brief briefs/link.md does not exist\",\n    \"stage\": \"linked\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/briefs-escape/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"error\",\n    \"message\": \"brief briefs/folder does not exist\",\n    \"stage\": \"folder\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/briefs-escape/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

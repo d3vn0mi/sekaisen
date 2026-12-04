@@ -1,0 +1,22 @@
+[
+  {
+    "argv": [
+      "render",
+      "conformance/cases/continuation/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "stateDiagram-v2\n  state \"draft (agent: drafter)\" as s_draft\n  state \"done (end)\" as s_done\n  state \"failed (end)\" as s_failed\n  [*] --> s_draft\n  s_draft --> s_done : drafted\n  s_done --> [*] : completed\n  s_failed --> [*] : failed\n  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px\n  classDef taken fill:#d1fae5,stroke:#047857\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "render",
+      "conformance/cases/continuation/pipeline.yaml",
+      "--current",
+      "draft"
+    ],
+    "code": 0,
+    "stdout": "stateDiagram-v2\n  state \"draft (agent: drafter)\" as s_draft\n  state \"done (end)\" as s_done\n  state \"failed (end)\" as s_failed\n  [*] --> s_draft\n  s_draft --> s_done : drafted\n  s_done --> [*] : completed\n  s_failed --> [*] : failed\n  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px\n  classDef taken fill:#d1fae5,stroke:#047857\n  class s_draft current\n",
+    "stderr": ""
+  }
+]

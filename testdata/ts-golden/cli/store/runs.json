@@ -1,0 +1,85 @@
+[
+  {
+    "argv": [
+      "runs",
+      "--store",
+      "<store>"
+    ],
+    "code": 0,
+    "stdout": "r_1 fix-loop input_required review 2023-11-14T22:14:20.000Z\nr_2 fix-loop completed done 2023-11-14T22:13:20.000Z\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "runs",
+      "--store",
+      "<store>",
+      "--status",
+      "completed"
+    ],
+    "code": 0,
+    "stdout": "r_2 fix-loop completed done 2023-11-14T22:13:20.000Z\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "runs",
+      "--store",
+      "<store>",
+      "--status",
+      "completed",
+      "--status",
+      "input_required"
+    ],
+    "code": 0,
+    "stdout": "r_1 fix-loop input_required review 2023-11-14T22:14:20.000Z\nr_2 fix-loop completed done 2023-11-14T22:13:20.000Z\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "runs",
+      "--store",
+      "<store>",
+      "--status",
+      "completed,input_required"
+    ],
+    "code": 0,
+    "stdout": "r_1 fix-loop input_required review 2023-11-14T22:14:20.000Z\nr_2 fix-loop completed done 2023-11-14T22:13:20.000Z\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "runs",
+      "--store",
+      "<store>",
+      "--status",
+      "failed"
+    ],
+    "code": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "runs",
+      "--store",
+      "<store>",
+      "--limit",
+      "1"
+    ],
+    "code": 0,
+    "stdout": "r_1 fix-loop input_required review 2023-11-14T22:14:20.000Z\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "runs",
+      "--store",
+      "<store>",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "[\n  {\n    \"run_id\": \"r_1\",\n    \"pipeline\": \"fix-loop\",\n    \"status\": \"input_required\",\n    \"current_stage\": \"review\",\n    \"updated_at\": \"2023-11-14T22:14:20.000Z\"\n  },\n  {\n    \"run_id\": \"r_2\",\n    \"pipeline\": \"fix-loop\",\n    \"status\": \"completed\",\n    \"current_stage\": \"done\",\n    \"updated_at\": \"2023-11-14T22:13:20.000Z\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

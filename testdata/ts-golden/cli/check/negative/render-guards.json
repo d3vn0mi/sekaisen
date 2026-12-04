@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "testdata/ts-golden-src/render-guards/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "testdata/ts-golden-src/render-guards/pipeline.yaml: warning references [a_b] action demo.notify is not registered by the host\ntestdata/ts-golden-src/render-guards/pipeline.yaml: info policy providers: fleet\ncheck: 0 errors, 1 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "testdata/ts-golden-src/render-guards/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "[\n  {\n    \"file\": \"testdata/ts-golden-src/render-guards/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"a_b\",\n    \"message\": \"action demo.notify is not registered by the host\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/render-guards/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "testdata/ts-golden-src/failure/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "testdata/ts-golden-src/failure/pipeline.yaml: warning references [notify] action demo.notify is not registered by the host\ntestdata/ts-golden-src/failure/pipeline.yaml: warning references [ping] action demo.ping is not registered by the host\ntestdata/ts-golden-src/failure/pipeline.yaml: warning references [ready] check demo.ready is not registered by the host\ntestdata/ts-golden-src/failure/pipeline.yaml: info policy providers: fleet\ntestdata/ts-golden-src/failure/pipeline.yaml: warning failure [notify] stage notify: retry.on lists only no_result, lost, which an action stage never ends with; an action ends turn_error or timeout\ntestdata/ts-golden-src/failure/pipeline.yaml: error failure [notify] stage notify can fail but the pipeline has no failed end\ntestdata/ts-golden-src/failure/pipeline.yaml: warning failure [ping] stage ping: retry.max > 0 but retry.on is empty\ntestdata/ts-golden-src/failure/pipeline.yaml: error failure [ping] stage ping can fail but the pipeline has no failed end\ntestdata/ts-golden-src/failure/pipeline.yaml: error failure [hold] stage hold can fail but the pipeline has no failed end\ntestdata/ts-golden-src/failure/pipeline.yaml: error failure [ready] stage ready can fail but the pipeline has no failed end\ncheck: 4 errors, 5 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "testdata/ts-golden-src/failure/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"testdata/ts-golden-src/failure/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"notify\",\n    \"message\": \"action demo.notify is not registered by the host\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/failure/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"ping\",\n    \"message\": \"action demo.ping is not registered by the host\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/failure/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"ready\",\n    \"message\": \"check demo.ready is not registered by the host\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/failure/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/failure/pipeline.yaml\",\n    \"check\": \"failure\",\n    \"severity\": \"warning\",\n    \"stage\": \"notify\",\n    \"message\": \"stage notify: retry.on lists only no_result, lost, which an action stage never ends with; an action ends turn_error or timeout\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/failure/pipeline.yaml\",\n    \"check\": \"failure\",\n    \"severity\": \"error\",\n    \"stage\": \"notify\",\n    \"message\": \"stage notify can fail but the pipeline has no failed end\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/failure/pipeline.yaml\",\n    \"check\": \"failure\",\n    \"severity\": \"warning\",\n    \"stage\": \"ping\",\n    \"message\": \"stage ping: retry.max > 0 but retry.on is empty\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/failure/pipeline.yaml\",\n    \"check\": \"failure\",\n    \"severity\": \"error\",\n    \"stage\": \"ping\",\n    \"message\": \"stage ping can fail but the pipeline has no failed end\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/failure/pipeline.yaml\",\n    \"check\": \"failure\",\n    \"severity\": \"error\",\n    \"stage\": \"hold\",\n    \"message\": \"stage hold can fail but the pipeline has no failed end\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/failure/pipeline.yaml\",\n    \"check\": \"failure\",\n    \"severity\": \"error\",\n    \"stage\": \"ready\",\n    \"message\": \"stage ready can fail but the pipeline has no failed end\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

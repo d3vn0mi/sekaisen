@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "testdata/ts-golden-src/policy-allow/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "testdata/ts-golden-src/policy-allow/pipeline.yaml: error graph [failed] stage failed is not reachable from start\ntestdata/ts-golden-src/policy-allow/pipeline.yaml: info policy providers: allow [demo-one, demo-two]\ntestdata/ts-golden-src/policy-allow/pipeline.yaml: error policy [ship] stage ship deploys but can be reached without an operator gate: review → ship\ntestdata/ts-golden-src/policy-allow/pipeline.yaml: error failure [ship] stage ship can fail but the pipeline has no failed end\ncheck: 3 errors, 0 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "testdata/ts-golden-src/policy-allow/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"testdata/ts-golden-src/policy-allow/pipeline.yaml\",\n    \"check\": \"graph\",\n    \"severity\": \"error\",\n    \"stage\": \"failed\",\n    \"message\": \"stage failed is not reachable from start\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/policy-allow/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: allow [demo-one, demo-two]\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/policy-allow/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"error\",\n    \"stage\": \"ship\",\n    \"message\": \"stage ship deploys but can be reached without an operator gate: review → ship\"\n  },\n  {\n    \"file\": \"testdata/ts-golden-src/policy-allow/pipeline.yaml\",\n    \"check\": \"failure\",\n    \"severity\": \"error\",\n    \"stage\": \"ship\",\n    \"message\": \"stage ship can fail but the pipeline has no failed end\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

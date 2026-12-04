@@ -299,6 +299,43 @@ name, so the lower-case zone rows read the zone they name.
 length of `stringify` in UTF-8. A lone surrogate is written as its `\uXXXX` escape by
 `JSON.stringify`, so every `stringify` is well-formed UTF-16.
 
+## Command line
+
+`cli/` holds what `main(argv, io)` of `dist/cli/main.js` does, called in process from the repository
+root with paths relative to it: for each case `{argv, code, stdout, stderr}`, in a JSON array. The
+repository root in an output (a Node file error) is written `<root>`; a path a case's own argv names
+(`/nonexistent/p.yaml`) is kept. The generator fails when the root, the home directory or the
+temporary directory of the store still appears in a file, and when an id is raw. 96 files, 309 cases:
+
+| File | Cases |
+|------|-------|
+| `cli/main.json` | No argument, `--help`, `-h`, `--help x`, an unknown command; for check, render and simulate, `--help` and each usage error: an unknown option, `--json=1`, `-x`, `-h`, a missing value, an ambiguous value, missing and extra positionals, the simulate mode and count errors. |
+| `cli/check/<source>/<name>.json` | `check <file>` and `check --json <file>` for each of the 33 pipelines. `cli/check/mixed.json`: a clean file, a broken one and `/nonexistent/p.yaml` in one call. |
+| `cli/render/<source>/<name>.json` | `render <file>` and `render <file> --current <start stage>`, for each pipeline with no load problem. `cli/render/errors.json`: an unknown stage, `constructor` (the reference reads it as a stage of every object), a missing file. |
+| `cli/simulate/<source>/<name>.json` | `simulate <file> --script <script>`, text and `--json`, for each simulation. `cli/simulate/errors.json`: each broken script of `testdata/ts-golden-src/scripts/`, a missing pipeline and a missing script. |
+| `cli/explore/<source>/<name>.json` | `simulate <file> --explore`, text and `--json`, for each conformance case and fixture and the 3 hand-written definitions (source `handwritten`); the fixtures also at `--max-depth 0`, `--max-paths 3` and `--max-steps 1`, text and JSON. |
+| `cli/store/*.json` | The store scenario below: `runs.json` (plain, one status, two statuses by two flags and by a comma, a status no run has, `--limit 1`, `--json`), `status.json` (each run as text, `--json`, `--mermaid` and both, and an unknown run) and `control-chars.json` (the text and JSON of both runs of a store whose agent-derived text holds control characters). |
+
+The hand-written explore definitions in `testdata/ts-golden-src/explore/` are the three edits
+`explore.test.ts` makes to a definition in memory, written as files with a copy of their fixture's
+`briefs/`: `review-loop-no-end` (a failing guard: a `no_end` path), `deploy-ungated-timeout` (a gate's
+timeout leading to a deploy: a `policy` path through `review:~timeout`) and `review-loop-unsatisfiable`
+(fields no minimal value satisfies: `<file>: error explore check:fail: field url: no minimal string matches pattern ^https://`).
+The generator checks that each file loads to its in-memory edit, and that its result is what its test expects.
+They are no pipelines of the 33 above and have no folder of findings.
+
+**The store scenario.** The generator writes the store of `test/unit/cli/store-fixture.ts` with the
+TypeScript engine on a temporary SQLite file: a virtual clock at 1700000000000 ms, the fake adapter, the
+`fix-loop` fixture, one run that completes after a drafter turn reporting `demo-provider` and
+`demo-model`, and a minute later a run held at the review gate after three failed checks. Run ids are
+replaced by the generator's `r_<n>` numbering, one numbering per store, in the order of first appearance
+(argv, then stdout, then stderr, case by case). `argv` holds `<store>` for the file's path: the Go test
+rebuilds each call with its own store and ids, and compares stdout, stderr and the exit code only.
+
+`simulate/explore/<name>-noprune.json` holds the library's `explore(loaded, {maxDepth: 3, maxPaths:
+100000, prune: false})` for the six fixtures of the pruning test (`review-loop`, `fix-loop`, `deploy-ungated`, `deploy-merge`, `check-cycle`, `unbounded`): an
+`ExploreResult`, `JSON.stringify(result, null, 2)` and a newline.
+
 ## Files read but not recorded
 
 Every other file under `conformance/cases/`, `test/fixtures/defs/` and `testdata/ts-golden-src/`:
@@ -337,6 +374,11 @@ Every other file under `conformance/cases/`, `test/fixtures/defs/` and `testdata
 | `testdata/ts-golden-src/briefs-escape/briefs/link.md` | a brief or brief path, read through its pipeline |
 | `testdata/ts-golden-src/briefs-escape/briefs/ok.md` | a brief or brief path, read through its pipeline |
 | `testdata/ts-golden-src/duration-overflow/briefs/a.md` | a brief or brief path, read through its pipeline |
+| `testdata/ts-golden-src/explore/deploy-ungated-timeout/briefs/release.md` | a brief, read through its pipeline |
+| `testdata/ts-golden-src/explore/review-loop-no-end/briefs/check.md` | a brief, read through its pipeline |
+| `testdata/ts-golden-src/explore/review-loop-no-end/briefs/draft.md` | a brief, read through its pipeline |
+| `testdata/ts-golden-src/explore/review-loop-unsatisfiable/briefs/check.md` | a brief, read through its pipeline |
+| `testdata/ts-golden-src/explore/review-loop-unsatisfiable/briefs/draft.md` | a brief, read through its pipeline |
 | `testdata/ts-golden-src/graph/briefs/a.md` | a brief or brief path, read through its pipeline |
 | `testdata/ts-golden-src/policy-allow/briefs/a.md` | a brief or brief path, read through its pipeline |
 | `testdata/ts-golden-src/policy-subscription/briefs/a.md` | a brief or brief path, read through its pipeline |
@@ -348,7 +390,7 @@ Every other file under `conformance/cases/`, `test/fixtures/defs/` and `testdata
 | `testdata/ts-golden-src/shared/outside.md` | a file outside every pipeline's folder, for a brief link |
 | `testdata/ts-golden-src/timing/briefs/a.md` | a brief or brief path, read through its pipeline |
 
-Every `pipeline.yaml` in those folders and in `testdata/ts-golden-src/` is recorded, and so is every run
+Every `pipeline.yaml` in those folders and in `testdata/ts-golden-src/` is recorded (the hand-written ones under `explore/` by the command line section), and so is every run
 script, broken script and input table named above. A shorthand field named `__proto__`, which the TypeScript loader drops
 from `properties`, would have to be: no source uses one.
 

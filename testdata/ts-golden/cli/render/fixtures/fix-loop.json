@@ -1,0 +1,22 @@
+[
+  {
+    "argv": [
+      "render",
+      "test/fixtures/defs/fix-loop/pipeline.yaml"
+    ],
+    "code": 0,
+    "stdout": "stateDiagram-v2\n  state \"draft (agent: drafter)\" as s_draft\n  state \"check (agent: checker)\" as s_check\n  state \"review (gate)\" as s_review\n  state \"publish (action)\" as s_publish\n  state \"done (end)\" as s_done\n  state \"failed (end)\" as s_failed\n  [*] --> s_draft\n  s_draft --> s_check : drafted\n  s_draft --> s_failed : blocked\n  s_check --> s_publish : pass\n  s_check --> s_draft : fail [count(check.fail) < 3]\n  s_check --> s_review : fail\n  s_review --> s_publish : approve\n  s_review --> s_failed : reject\n  s_review --> s_failed : on_timeout\n  s_publish --> s_done\n  s_done --> [*] : completed\n  s_failed --> [*] : failed\n  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px\n  classDef taken fill:#d1fae5,stroke:#047857\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "render",
+      "test/fixtures/defs/fix-loop/pipeline.yaml",
+      "--current",
+      "draft"
+    ],
+    "code": 0,
+    "stdout": "stateDiagram-v2\n  state \"draft (agent: drafter)\" as s_draft\n  state \"check (agent: checker)\" as s_check\n  state \"review (gate)\" as s_review\n  state \"publish (action)\" as s_publish\n  state \"done (end)\" as s_done\n  state \"failed (end)\" as s_failed\n  [*] --> s_draft\n  s_draft --> s_check : drafted\n  s_draft --> s_failed : blocked\n  s_check --> s_publish : pass\n  s_check --> s_draft : fail [count(check.fail) < 3]\n  s_check --> s_review : fail\n  s_review --> s_publish : approve\n  s_review --> s_failed : reject\n  s_review --> s_failed : on_timeout\n  s_publish --> s_done\n  s_done --> [*] : completed\n  s_failed --> [*] : failed\n  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px\n  classDef taken fill:#d1fae5,stroke:#047857\n  class s_draft current\n",
+    "stderr": ""
+  }
+]

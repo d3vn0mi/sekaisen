@@ -5,11 +5,13 @@
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -842,6 +844,8 @@ const brokenScripts = [];
 /** Hand-written input tables, each recorded row by row in the golden of the same name. */
 const INPUT_TABLES = ["resets.json", "json-values.json"];
 const tables = [];
+/** { name, file } for each hand-written explore definition. */
+const handwritten = [];
 
 const casesDir = path.join(root, "conformance/cases");
 for (const file of walk(casesDir)) {
@@ -909,7 +913,20 @@ const negativeDir = path.join(root, "testdata/ts-golden-src");
 for (const file of walk(negativeDir)) {
   const r = rel(file);
   const base = path.basename(file);
-  if (base === "pipeline.yaml") {
+  if (r.startsWith(`${rel(negativeDir)}/explore/`)) {
+    // Hand-written definitions for the explorer: recorded by the CLI section
+    // alone, so they are no pipeline of the 33 and have no folder of findings.
+    if (base === "pipeline.yaml") {
+      handwritten.push({
+        name: path.basename(path.dirname(file)),
+        file,
+      });
+    } else if (r.includes("/briefs/")) {
+      skipped.push([r, "a brief, read through its pipeline"]);
+    } else {
+      skipped.push([r, "not a pipeline definition"]);
+    }
+  } else if (base === "pipeline.yaml") {
     pipelines.push({
       source: "negative",
       name: rel(path.dirname(file)).slice(rel(negativeDir).length + 1),
@@ -1472,6 +1489,502 @@ writeFileSync(
   json({ tools: completionToolList, cases: completionCases }),
 );
 
+// --- the command line ----------------------------------------------------------------
+
+// `main(argv, io)` of dist/cli/main.js, in process, from the repository root.
+// Each case records {argv, code, stdout, stderr}; a path of this machine in an
+// output becomes `<root>`, and one that is left is a bug of this script.
+const { main: cliMain } = await load("cli/main.js");
+const { explore } = await load("index.js");
+const { Engine, loadDefinition, openSqliteStore } = await load("index.js");
+const { VirtualClock } = await load("engine/clock.js");
+
+const home = os.homedir();
+const tmp = os.tmpdir();
+
+/** Fails when `text` holds a path of this machine, a raw id or a `:main` session key. */
+function assertPortable(where, text, extra = []) {
+  const found = [root, home, tmp, ...extra].filter((p) => text.includes(p));
+  if (found.length > 0) {
+    console.error(`ts-golden: ${where} still holds a machine path: ${found}`);
+    process.exit(1);
+  }
+  if (hasRawId(text)) {
+    console.error(`ts-golden: ${where} still holds a raw id`);
+    process.exit(1);
+  }
+  if (/:main\b/.test(text)) {
+    console.error(`ts-golden: ${where} holds a session key ending in :main`);
+    process.exit(1);
+  }
+}
+
+/** One call of the command line. `argv` is what main receives. */
+async function cliCall(argv) {
+  let stdout = "";
+  let stderr = "";
+  const code = await cliMain(argv, {
+    out: (t) => {
+      stdout += t;
+    },
+    err: (t) => {
+      stderr += t;
+    },
+  });
+  const scrub = (s) => s.split(root).join("<root>");
+  return { argv, code, stdout: scrub(stdout), stderr: scrub(stderr) };
+}
+
+const cliWritten = [];
+/** Writes cli/<name>.json holding `cases`, after the machine checks. */
+function writeCli(name, cases, extra = []) {
+  const text = json(cases);
+  assertPortable(`cli/${name}.json`, text, extra);
+  const file = path.join(out, "cli", `${name}.json`);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  cliWritten.push({ name, cases: cases.length });
+}
+
+const withText = async (argv, tails) => {
+  const cases = [];
+  for (const tail of tails) cases.push(await cliCall([...argv, ...tail]));
+  return cases;
+};
+
+const cliAll = async (list) => {
+  const cases = [];
+  for (const argv of list) cases.push(await cliCall(argv));
+  return cases;
+};
+
+const startDir = process.cwd();
+process.chdir(root);
+const FIX_LOOP_REL = "test/fixtures/defs/fix-loop/pipeline.yaml";
+const REVIEW_LOOP_REL = "test/fixtures/defs/review-loop/pipeline.yaml";
+const UNBOUNDED_REL = "test/fixtures/defs/unbounded/pipeline.yaml";
+const HAPPY_REL = "test/fixtures/defs/fix-loop/scripts/happy.yaml";
+
+// cli/main.json: the dispatcher and each usage error.
+const mainArgs = [
+  [],
+  ["--help"],
+  ["-h"],
+  ["--help", "x"],
+  ["frobnicate"],
+  ["check", "--help"],
+  ["check"],
+  ["check", "--nope", REVIEW_LOOP_REL],
+  ["check", "--json=1", REVIEW_LOOP_REL],
+  ["check", "-x", REVIEW_LOOP_REL],
+  ["check", "-h"],
+  ["render", "--help"],
+  ["render"],
+  ["render", REVIEW_LOOP_REL, "extra"],
+  ["render", REVIEW_LOOP_REL, "--current"],
+  ["render", REVIEW_LOOP_REL, "--current", "-x"],
+  ["render", REVIEW_LOOP_REL, "--current", "--json"],
+  ["render", REVIEW_LOOP_REL, "--nope"],
+  ["render", "-x", REVIEW_LOOP_REL],
+  ["render", "-h"],
+  ["render", "--json=1", REVIEW_LOOP_REL],
+  ["simulate", "--help"],
+  ["simulate"],
+  ["simulate", FIX_LOOP_REL],
+  ["simulate", FIX_LOOP_REL, "extra", "--script", HAPPY_REL],
+  ["simulate", FIX_LOOP_REL, "--script", HAPPY_REL, "--nope"],
+  ["simulate", FIX_LOOP_REL, "--script", HAPPY_REL, "--explore"],
+  ["simulate", FIX_LOOP_REL, "--script", HAPPY_REL, "--max-paths", "5"],
+  ["simulate", FIX_LOOP_REL, "--script", HAPPY_REL, "--max-depth", "5"],
+  ["simulate", FIX_LOOP_REL, "--script", HAPPY_REL, "--max-steps", "5"],
+  ["simulate", FIX_LOOP_REL, "--script"],
+  ["simulate", FIX_LOOP_REL, "--script", "--json"],
+  ["simulate", FIX_LOOP_REL, "--script", "-x"],
+  ["simulate", FIX_LOOP_REL, "--script=-x"],
+  ["simulate", FIX_LOOP_REL, "-x"],
+  ["simulate", FIX_LOOP_REL, "-h"],
+  ["simulate", FIX_LOOP_REL, "--json=1", "--explore"],
+  ["simulate", FIX_LOOP_REL, "--explore", "--max-depth"],
+  ["simulate", FIX_LOOP_REL, "--explore", "--max-depth", "-1"],
+  ["simulate", FIX_LOOP_REL, "--explore", "--max-depth", "x"],
+  ["simulate", FIX_LOOP_REL, "--explore", "--max-depth", "1.5"],
+  ["simulate", FIX_LOOP_REL, "--explore", "--max-paths", "0"],
+  ["simulate", FIX_LOOP_REL, "--explore", "--max-paths", "1.5"],
+  ["simulate", FIX_LOOP_REL, "--explore", "--max-steps", "0"],
+  ["simulate", FIX_LOOP_REL, "--explore", "--max-steps", "-"],
+  ["simulate", FIX_LOOP_REL, "--explore", "--max-steps", ""],
+  ["simulate", FIX_LOOP_REL, "--explore", "--max-steps", "1e3"],
+];
+writeCli("main", await cliAll(mainArgs));
+
+// cli/check: every pipeline, and a mixed list.
+const problemsOf = new Map(written.map((w) => [w.id, w.problems]));
+const rows = (p) => `${rel(p.file)}`;
+for (const p of pipelines) {
+  writeCli(
+    `check/${p.source}/${p.name}`,
+    await withText(["check"], [[rows(p)], ["--json", rows(p)]]),
+  );
+}
+writeCli(
+  "check/mixed",
+  await withText(
+    ["check"],
+    [
+      [REVIEW_LOOP_REL, UNBOUNDED_REL, "/nonexistent/p.yaml"],
+      ["--json", REVIEW_LOOP_REL, UNBOUNDED_REL, "/nonexistent/p.yaml"],
+    ],
+  ),
+);
+
+// cli/render: pipelines with no load problem, from the start stage and plain.
+for (const p of pipelines) {
+  if (problemsOf.get(`${p.source}/${p.name}`) !== 0) continue;
+  const start = loadDefinitionSync(p.file).def.start;
+  writeCli(
+    `render/${p.source}/${p.name}`,
+    await withText(["render", rows(p)], [[], ["--current", start]]),
+  );
+}
+writeCli(
+  "render/errors",
+  await cliAll([
+    ["render", REVIEW_LOOP_REL, "--current", "nowhere"],
+    ["render", REVIEW_LOOP_REL, "--current", "constructor"],
+    ["render", "/nonexistent/p.yaml"],
+  ]),
+);
+
+// cli/simulate: each simulation golden, text and JSON; then the broken ones.
+for (const s of simulations) {
+  writeCli(
+    `simulate/${s.source}/${s.name}`,
+    await withText(
+      ["simulate", rel(s.pipeline), "--script", rel(s.script)],
+      [[], ["--json"]],
+    ),
+  );
+}
+const brokenCases = [];
+for (const b of brokenScripts) {
+  brokenCases.push(
+    await cliCall([
+      "simulate",
+      rel(BROKEN_SCRIPT_DEF),
+      "--script",
+      rel(b.file),
+    ]),
+  );
+}
+brokenCases.push(
+  await cliCall(["simulate", "/nonexistent/p.yaml", "--script", HAPPY_REL]),
+  await cliCall(["simulate", FIX_LOOP_REL, "--script", "/nonexistent/s.yaml"]),
+);
+writeCli("simulate/errors", brokenCases);
+
+// The hand-written explore definitions are the edits explore.test.ts makes to a
+// definition in memory, written as files. Each must say what its test expects.
+const exploreSources = [
+  ...pipelines
+    .filter((p) => p.source !== "negative")
+    .map((p) => ({ source: p.source, name: p.name, file: p.file })),
+  ...handwritten.map((h) => ({ source: "handwritten", ...h })),
+];
+const mustBe = (what, ok) => {
+  if (!ok) {
+    console.error(`ts-golden: hand-written explore definition: ${what}`);
+    process.exit(1);
+  }
+};
+const handLoaded = async (name) => {
+  const h = handwritten.find((x) => x.name === name);
+  mustBe(`${name} is missing`, h !== undefined);
+  const loaded = loadDefinitionSync(h.file);
+  mustBe(`${name} has load problems`, loaded.problems.length === 0);
+  return loaded;
+};
+const baseDef = (fixture) =>
+  structuredClone(
+    loadDefinitionSync(path.join(defsDir, fixture, "pipeline.yaml")).def,
+  );
+const sameDef = (name, loaded, edited) => {
+  const { id: _id, ...mine } = JSON.parse(JSON.stringify(loaded.def));
+  const { id: _base, ...theirs } = JSON.parse(JSON.stringify(edited));
+  mustBe(
+    `${name} differs from its in-memory edit`,
+    JSON.stringify(mine) === JSON.stringify(theirs),
+  );
+};
+const LIMITS = { maxDepth: 40, maxPaths: 2000 };
+{
+  const loaded = await handLoaded("review-loop-no-end");
+  const def = baseDef("review-loop");
+  def.stages.check.outcomes.fail = {
+    ...def.stages.check.outcomes.fail,
+    next: [{ if: "check.findings > 1", to: "draft" }, { to: "failed" }],
+  };
+  sameDef("review-loop-no-end", loaded, def);
+  const r = await explore(loaded, LIMITS);
+  mustBe(
+    "review-loop-no-end lacks its no_end path",
+    r.problems.some(
+      (p) =>
+        p.problem === "no_end" &&
+        p.stage === "check" &&
+        p.path.join() === "draft:drafted,check:fail",
+    ) && r.problems.every((p) => p.problem === "no_end"),
+  );
+}
+{
+  const loaded = await handLoaded("deploy-ungated-timeout");
+  const def = baseDef("deploy-ungated");
+  def.stages.review.onTimeout = { next: "release" };
+  sameDef("deploy-ungated-timeout", loaded, def);
+  const r = await explore(loaded, LIMITS);
+  mustBe(
+    "deploy-ungated-timeout lacks its ~timeout path",
+    r.problems.some(
+      (p) =>
+        p.problem === "policy" &&
+        p.stage === "release" &&
+        p.path.join() === "check:unsure,review:~timeout,release:released",
+    ) && !r.problems.some((p) => p.path.includes("review:approve")),
+  );
+}
+{
+  const loaded = await handLoaded("review-loop-unsatisfiable");
+  const def = baseDef("review-loop");
+  def.stages.check.outcomes.fail = {
+    ...def.stages.check.outcomes.fail,
+    fields: {
+      type: "object",
+      properties: { url: { type: "string", pattern: "^https://" } },
+      required: ["url"],
+    },
+  };
+  sameDef("review-loop-unsatisfiable", loaded, def);
+  let message;
+  try {
+    await explore(loaded, LIMITS);
+  } catch (e) {
+    message = e.message;
+  }
+  mustBe(
+    "review-loop-unsatisfiable does not fail as expected",
+    message ===
+      "check:fail: field url: no minimal string matches pattern ^https://",
+  );
+}
+
+// cli/explore: the defaults, text and JSON; the fixtures also at three bounds.
+const FIXTURE_BOUNDS = [
+  ["--max-depth", "0"],
+  ["--max-paths", "3"],
+  ["--max-steps", "1"],
+];
+for (const e of exploreSources) {
+  const tails = [[], ["--json"]];
+  if (e.source === "fixtures") {
+    for (const bound of FIXTURE_BOUNDS) tails.push(bound, [...bound, "--json"]);
+  }
+  writeCli(
+    `explore/${e.source}/${e.name}`,
+    await withText(["simulate", rel(e.file), "--explore"], tails),
+  );
+}
+
+// simulate/explore: the library with pruning off, for the six fixtures of the
+// pruning test.
+const NOPRUNE = [
+  "review-loop",
+  "fix-loop",
+  "deploy-ungated",
+  "deploy-merge",
+  "check-cycle",
+  "unbounded",
+];
+mkdirSync(path.join(out, "simulate/explore"), { recursive: true });
+for (const name of NOPRUNE) {
+  const loaded = loadDefinitionSync(path.join(defsDir, name, "pipeline.yaml"));
+  const full = await explore(loaded, {
+    maxDepth: 3,
+    maxPaths: 100_000,
+    prune: false,
+  });
+  mustBe(`${name} without pruning was truncated`, full.truncated === false);
+  writeFileSync(
+    path.join(out, "simulate/explore", `${name}-noprune.json`),
+    json(full),
+  );
+}
+
+// cli/store: the store-fixture scenario, built with the TypeScript engine on a
+// temporary SQLite file.
+const tokenOf = (message) => {
+  const line = message
+    .split("\n")
+    .find((l) => l.startsWith(TOKEN_PREFIX) && l.endsWith(TOKEN_SUFFIX));
+  return line.slice(TOKEN_PREFIX.length, line.length - TOKEN_SUFFIX.length);
+};
+
+/** A store written by the engine on fix-loop: one run completed, one at the review gate. */
+async function makeStore(dir, name, opts = {}) {
+  const file = path.join(dir, name);
+  const store = openSqliteStore(file);
+  const adapter = new FakeAdapter();
+  const clock = new VirtualClock(1_700_000_000_000);
+  const loaded = await loadDefinition(
+    path.join(defsDir, "fix-loop/pipeline.yaml"),
+  );
+  const registry = createRegistry();
+  registry.actions.set("demo.publish", async () => undefined);
+  const engine = new Engine({
+    store,
+    adapter,
+    registry,
+    clock,
+    definitions: {
+      current: (id) => (id === loaded.def.id ? loaded : undefined),
+    },
+  });
+  const finish = async (outcome) => {
+    await engine.tick();
+    const call = adapter.calls.at(-1);
+    const r = await engine.complete({
+      token: tokenOf(call.message),
+      outcome,
+    });
+    if (!r.ok) throw new Error(r.error);
+  };
+  const done = (await engine.startRun("fix-loop", { topic: "rust" })).runId;
+  await engine.tick();
+  adapter.setOutcome("fr_1", {
+    state: "ended",
+    ending: "ok",
+    runtime: {
+      provider: opts.provider ?? "demo-provider",
+      model: "demo-model",
+    },
+  });
+  await engine.tick();
+  await finish("drafted");
+  await finish("pass");
+  await engine.tick();
+  clock.advance(60_000);
+  const gated = (
+    await engine.startRun("fix-loop", { topic: opts.gatedTopic ?? "go" })
+  ).runId;
+  for (let i = 0; i < 3; i++) {
+    await finish("drafted");
+    await finish("fail");
+  }
+  await engine.tick();
+  store.close();
+  return { file, done, gated };
+}
+
+/** Runs `tails` against `fx`, recording argv with `<store>` and ids from `norm`. */
+async function storeCases(fx, norm, calls) {
+  const cases = [];
+  for (const call of calls) {
+    const argv = call.map((a) =>
+      a === "$store"
+        ? fx.file
+        : a === "$done"
+          ? fx.done
+          : a === "$gated"
+            ? fx.gated
+            : a,
+    );
+    const r = await cliCall(argv);
+    cases.push({
+      argv: argv.map((a) => (a === fx.file ? "<store>" : norm(a))),
+      code: r.code,
+      stdout: norm(r.stdout),
+      stderr: norm(r.stderr),
+    });
+  }
+  return cases;
+}
+
+const scratch = mkdtempSync(path.join(tmp, "sekaisen-golden-"));
+try {
+  const fx = await makeStore(scratch, "runs.sqlite");
+  const norm = idNormaliser();
+  const R = ["runs", "--store", "$store"];
+  const S = (id, ...flags) => ["status", id, "--store", "$store", ...flags];
+  writeCli(
+    "store/runs",
+    await storeCases(fx, norm, [
+      R,
+      [...R, "--status", "completed"],
+      [...R, "--status", "completed", "--status", "input_required"],
+      [...R, "--status", "completed,input_required"],
+      [...R, "--status", "failed"],
+      [...R, "--limit", "1"],
+      [...R, "--json"],
+    ]),
+    [scratch],
+  );
+  writeCli(
+    "store/status",
+    await storeCases(fx, norm, [
+      S("$done"),
+      S("$done", "--json"),
+      S("$done", "--mermaid"),
+      S("$done", "--json", "--mermaid"),
+      S("$gated"),
+      S("$gated", "--json"),
+      S("$gated", "--mermaid"),
+      S("$gated", "--json", "--mermaid"),
+      S("nope"),
+    ]),
+    [scratch],
+  );
+
+  // A run whose agent-derived text holds control characters.
+  const own = await makeStore(scratch, "control.sqlite", {
+    gatedTopic: "go\u001b[2J\nstatus: completed\u009b31m\u0007",
+    provider: "demo\u001b]0;title\u0007-provider",
+  });
+  const store = openSqliteStore(own.file);
+  store.tx((t) => {
+    t.appendTransition({
+      runId: own.gated,
+      stageRunId: null,
+      fromState: "input_required",
+      toState: "input_required",
+      event: "note\u001b[1m",
+      outcome: null,
+      actor: "agent:intruder\u001b[31m\r\u0085",
+      at: 1_700_000_100_000,
+      detail: null,
+    });
+  });
+  store.close();
+  const normOwn = idNormaliser();
+  const cases = await storeCases(own, normOwn, [
+    S("$gated"),
+    S("$gated", "--json"),
+    S("$done"),
+    S("$done", "--json"),
+  ]);
+  // The text view must carry no control character but the line feed.
+  for (const c of cases.filter((c) => !c.argv.includes("--json"))) {
+    mustBe(
+      "a text status holds a control character",
+      [...c.stdout].every((ch) => {
+        const n = ch.codePointAt(0);
+        return n === 0x0a || (n >= 0x20 && (n < 0x7f || n > 0x9f));
+      }),
+    );
+  }
+  writeCli("store/control-chars", cases, [scratch]);
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}
+process.chdir(startDir);
+
 // --- message coverage ------------------------------------------------------------
 
 const coverage = MESSAGES.map((m) => {
@@ -1656,6 +2169,43 @@ name, so the lower-case zone rows read the zone they name.
 length of \`stringify\` in UTF-8. A lone surrogate is written as its \`\\uXXXX\` escape by
 \`JSON.stringify\`, so every \`stringify\` is well-formed UTF-16.
 
+## Command line
+
+\`cli/\` holds what \`main(argv, io)\` of \`dist/cli/main.js\` does, called in process from the repository
+root with paths relative to it: for each case \`{argv, code, stdout, stderr}\`, in a JSON array. The
+repository root in an output (a Node file error) is written \`<root>\`; a path a case's own argv names
+(\`/nonexistent/p.yaml\`) is kept. The generator fails when the root, the home directory or the
+temporary directory of the store still appears in a file, and when an id is raw. ${cliWritten.length} files, ${cliWritten.reduce((n, f) => n + f.cases, 0)} cases:
+
+| File | Cases |
+|------|-------|
+| \`cli/main.json\` | No argument, \`--help\`, \`-h\`, \`--help x\`, an unknown command; for check, render and simulate, \`--help\` and each usage error: an unknown option, \`--json=1\`, \`-x\`, \`-h\`, a missing value, an ambiguous value, missing and extra positionals, the simulate mode and count errors. |
+| \`cli/check/<source>/<name>.json\` | \`check <file>\` and \`check --json <file>\` for each of the ${written.length} pipelines. \`cli/check/mixed.json\`: a clean file, a broken one and \`/nonexistent/p.yaml\` in one call. |
+| \`cli/render/<source>/<name>.json\` | \`render <file>\` and \`render <file> --current <start stage>\`, for each pipeline with no load problem. \`cli/render/errors.json\`: an unknown stage, \`constructor\` (the reference reads it as a stage of every object), a missing file. |
+| \`cli/simulate/<source>/<name>.json\` | \`simulate <file> --script <script>\`, text and \`--json\`, for each simulation. \`cli/simulate/errors.json\`: each broken script of \`testdata/ts-golden-src/scripts/\`, a missing pipeline and a missing script. |
+| \`cli/explore/<source>/<name>.json\` | \`simulate <file> --explore\`, text and \`--json\`, for each conformance case and fixture and the ${handwritten.length} hand-written definitions (source \`handwritten\`); the fixtures also at \`--max-depth 0\`, \`--max-paths 3\` and \`--max-steps 1\`, text and JSON. |
+| \`cli/store/*.json\` | The store scenario below: \`runs.json\` (plain, one status, two statuses by two flags and by a comma, a status no run has, \`--limit 1\`, \`--json\`), \`status.json\` (each run as text, \`--json\`, \`--mermaid\` and both, and an unknown run) and \`control-chars.json\` (the text and JSON of both runs of a store whose agent-derived text holds control characters). |
+
+The hand-written explore definitions in \`testdata/ts-golden-src/explore/\` are the three edits
+\`explore.test.ts\` makes to a definition in memory, written as files with a copy of their fixture's
+\`briefs/\`: \`review-loop-no-end\` (a failing guard: a \`no_end\` path), \`deploy-ungated-timeout\` (a gate's
+timeout leading to a deploy: a \`policy\` path through \`review:~timeout\`) and \`review-loop-unsatisfiable\`
+(fields no minimal value satisfies: \`<file>: error explore check:fail: field url: no minimal string matches pattern ^https://\`).
+The generator checks that each file loads to its in-memory edit, and that its result is what its test expects.
+They are no pipelines of the ${written.length} above and have no folder of findings.
+
+**The store scenario.** The generator writes the store of \`test/unit/cli/store-fixture.ts\` with the
+TypeScript engine on a temporary SQLite file: a virtual clock at 1700000000000 ms, the fake adapter, the
+\`fix-loop\` fixture, one run that completes after a drafter turn reporting \`demo-provider\` and
+\`demo-model\`, and a minute later a run held at the review gate after three failed checks. Run ids are
+replaced by the generator's \`r_<n>\` numbering, one numbering per store, in the order of first appearance
+(argv, then stdout, then stderr, case by case). \`argv\` holds \`<store>\` for the file's path: the Go test
+rebuilds each call with its own store and ids, and compares stdout, stderr and the exit code only.
+
+\`simulate/explore/<name>-noprune.json\` holds the library's \`explore(loaded, {maxDepth: 3, maxPaths:
+100000, prune: false})\` for the six fixtures of the pruning test (\`${NOPRUNE.join("`, `")}\`): an
+\`ExploreResult\`, \`JSON.stringify(result, null, 2)\` and a newline.
+
 ## Files read but not recorded
 
 Every other file under \`conformance/cases/\`, \`test/fixtures/defs/\` and \`testdata/ts-golden-src/\`:
@@ -1664,7 +2214,7 @@ Every other file under \`conformance/cases/\`, \`test/fixtures/defs/\` and \`tes
 |------|-----|
 ${skipped.map(([f, why]) => `| \`${f}\` | ${why} |`).join("\n")}
 
-Every \`pipeline.yaml\` in those folders and in \`testdata/ts-golden-src/\` is recorded, and so is every run
+Every \`pipeline.yaml\` in those folders and in \`testdata/ts-golden-src/\` is recorded (the hand-written ones under \`explore/\` by the command line section), and so is every run
 script, broken script and input table named above. A shorthand field named \`__proto__\`, which the TypeScript loader drops
 from \`properties\`, would have to be: no source uses one.
 

@@ -1,0 +1,23 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "testdata/ts-golden-src/explore/deploy-ungated-timeout/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 1,
+    "stdout": "explore: 24 paths, 12 problems\nproblem: policy at release (12 paths): check:ready → release:released\nedges: 6/6\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "testdata/ts-golden-src/explore/deploy-ungated-timeout/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 24,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:released\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:unsure\",\n        \"review:~timeout\",\n        \"release:released\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\",\n        \"release:released\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\",\n        \"release:~no_result\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\",\n        \"release:~turn_error\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\",\n        \"release:~timeout\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\",\n        \"release:~lost\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~lost\",\n        \"release:~usage_limited\",\n        \"release:released\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    },\n    {\n      \"path\": [\n        \"check:ready\",\n        \"release:~usage_limited\",\n        \"release:released\"\n      ],\n      \"problem\": \"policy\",\n      \"stage\": \"release\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"check.ready\",\n      \"check.unsure\",\n      \"review.approve\",\n      \"review.reject\",\n      \"review.on_timeout\",\n      \"release.released\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  }
+]

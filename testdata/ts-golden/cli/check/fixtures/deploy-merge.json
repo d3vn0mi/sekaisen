@@ -1,0 +1,21 @@
+[
+  {
+    "argv": [
+      "check",
+      "test/fixtures/defs/deploy-merge/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "test/fixtures/defs/deploy-merge/pipeline.yaml: warning references [c] check demo.ready is not registered by the host\ntest/fixtures/defs/deploy-merge/pipeline.yaml: info policy providers: fleet\ntest/fixtures/defs/deploy-merge/pipeline.yaml: error policy [rel] stage rel deploys but can be reached without an operator gate: c → rel\ntest/fixtures/defs/deploy-merge/pipeline.yaml: error policy [rel2] stage rel2 deploys but can be reached without an operator gate: c → rel → m → rel2\ncheck: 2 errors, 1 warnings\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "check",
+      "--json",
+      "test/fixtures/defs/deploy-merge/pipeline.yaml"
+    ],
+    "code": 1,
+    "stdout": "[\n  {\n    \"file\": \"test/fixtures/defs/deploy-merge/pipeline.yaml\",\n    \"check\": \"references\",\n    \"severity\": \"warning\",\n    \"stage\": \"c\",\n    \"message\": \"check demo.ready is not registered by the host\"\n  },\n  {\n    \"file\": \"test/fixtures/defs/deploy-merge/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"info\",\n    \"message\": \"providers: fleet\"\n  },\n  {\n    \"file\": \"test/fixtures/defs/deploy-merge/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"error\",\n    \"stage\": \"rel\",\n    \"message\": \"stage rel deploys but can be reached without an operator gate: c → rel\"\n  },\n  {\n    \"file\": \"test/fixtures/defs/deploy-merge/pipeline.yaml\",\n    \"check\": \"policy\",\n    \"severity\": \"error\",\n    \"stage\": \"rel2\",\n    \"message\": \"stage rel2 deploys but can be reached without an operator gate: c → rel → m → rel2\"\n  }\n]\n",
+    "stderr": ""
+  }
+]

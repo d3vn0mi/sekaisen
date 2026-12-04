@@ -1,0 +1,23 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "testdata/ts-golden-src/explore/review-loop-no-end/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 1,
+    "stdout": "explore: 26 paths, 2 problems\nproblem: no_end at check (2 paths): draft:drafted → check:fail\nedges: 5/7\nuntaken: check.fail[0], check.fail[1]\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "testdata/ts-golden-src/explore/review-loop-no-end/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 26,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"draft:drafted\",\n        \"check:fail\"\n      ],\n      \"problem\": \"no_end\",\n      \"stage\": \"check\"\n    },\n    {\n      \"path\": [\n        \"draft:drafted\",\n        \"check:~no_result\",\n        \"check:fail\"\n      ],\n      \"problem\": \"no_end\",\n      \"stage\": \"check\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"draft.drafted\",\n      \"draft.blocked\",\n      \"check.pass\",\n      \"publish.approve\",\n      \"publish.reject\"\n    ],\n    \"untaken\": [\n      \"check.fail[0]\",\n      \"check.fail[1]\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  }
+]
