@@ -34,6 +34,10 @@ Pre-0.1. Nothing is installable yet.
   gateway plugin is needed: a turn cut by a gateway restart ends `lost` and is retried, and `Engine.Resettle`
   settles turns the gateway forgot. Pipelines that pin providers (`subscription`, `allow`) are refused on it until
   the gateway is shown to report a provider fallback.
+- The `sekaisen` command in Go (`cli`, `cmd/sekaisen`): `check`, `render`, `simulate --script` and
+  `simulate --explore`, `runs` and `status`, with the TypeScript command's output. `runs` and `status` read a
+  PostgreSQL schema read-only, in one snapshot (`pgstore.Inspect`), and refuse a password on the command line.
+  `simulate.Explore` searches every path of a pipeline up to a bound, through a decision hook in the simulator.
 - The first turn of a retried attempt opens with a note that an earlier attempt was interrupted, and
   why when the engine knows (the system restarted, a deadline, a turn that ended without a result), so
   an agent that sees its cut-off predecessor in a kept session does the task again instead of giving up.
