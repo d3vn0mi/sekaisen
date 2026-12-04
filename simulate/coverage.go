@@ -176,9 +176,11 @@ func edgeIDs(def *format.Definition) []string {
 	return ids
 }
 
-// coverage splits def's edges into those the transitions followed and the
-// rest; stageOf names each transition's stage, empty for the run's own.
-func coverage(def *format.Definition, ts []store.Transition, stageOf func(store.Transition) string) Coverage {
+// CoverageOf splits def's edges into those the transitions followed and the
+// rest, each list in definition order and never nil; stageOf names each
+// transition's stage, empty for the run's own. It is the coverage Simulate
+// reports, for a log read from any store: a run's status shows it too.
+func CoverageOf(def *format.Definition, ts []store.Transition, stageOf func(store.Transition) string) Coverage {
 	seen := map[string]bool{}
 	for _, t := range ts {
 		if stage := stageOf(t); stage != "" {

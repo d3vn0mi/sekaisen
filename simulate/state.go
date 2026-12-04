@@ -150,7 +150,7 @@ func (s *simulation) result(ctx context.Context) (*Result, error) {
 			r.Log = append(r.Log, logLine(i+1, t, stageOf(t)))
 			r.ReachedEnd = r.ReachedEnd || t.Event == "run_ended"
 		}
-		r.Coverage = coverage(s.def, ts, stageOf)
+		r.Coverage = CoverageOf(s.def, ts, stageOf)
 		return nil
 	})
 	if err != nil {
