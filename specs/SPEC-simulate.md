@@ -339,7 +339,7 @@ Flags: `--max-depth N` (default 40, `0` allowed), `--max-paths N` (default 2000)
 
 `scripts/ts-golden.mjs` records, under `testdata/ts-golden/cli/explore/<source>/<name>.json`, the
 command's `{argv, code, stdout, stderr}` for `--explore` and `--explore --json` at the defaults, for
-every conformance case and fixture pipeline and the three hand-written definitions; and for the seven
+every conformance case and fixture pipeline and the hand-written definitions (three for the reference's own cases, two that pin the search's pruning); and for the seven
 fixtures also with `--max-depth 0`, `--max-paths 3` and `--max-steps 1`, text and JSON. Under
 `testdata/ts-golden/simulate/explore/<name>-noprune.json` it records the library's result with
 pruning off (`maxDepth` 3, `maxPaths` 100000) for the six fixtures of the pruning test, which the Go
