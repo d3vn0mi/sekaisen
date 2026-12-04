@@ -5,13 +5,6 @@ import (
 	"testing"
 )
 
-// runsOptions has the shape of the runs command's options; the simulate
-// tests use the command's own simulateOptions.
-var runsOptions = optionSet{
-	"store": stringOption, "schema": stringOption, "owner": stringOption,
-	"status": listOption, "limit": stringOption, "json": boolOption, "help": boolOption,
-}
-
 func mustParse(t *testing.T, opts optionSet, args ...string) parsedArgs {
 	t.Helper()
 	p, err := parseArgs(args, opts)

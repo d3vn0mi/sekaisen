@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -331,5 +332,31 @@ func TestSimulateFailures(t *testing.T) {
 		if code := Main(context.Background(), argv, IO{Out: failingWriter{}, Err: failingWriter{}}, Options{}); code != 1 {
 			t.Errorf("%q: exit %d", argv, code)
 		}
+	}
+}
+
+// An answer the explorer generates and the engine refuses is the library's
+// error, "explore: …", after the command's own "error explore": the prefix
+// is doubled as in the reference implementation.
+func TestSimulateExploreRefusedAnswer(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(filepath.Dir(fixture(t, "review-loop")))); err != nil {
+		t.Fatal(err)
+	}
+	yaml, err := fs.ReadFile(os.DirFS(dir), "pipeline.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Minimal fields larger than a completion may carry.
+	old := `fields: { pr_url: string, summary: "string?" }`
+	if !bytes.Contains(yaml, []byte(old)) {
+		t.Fatalf("review-loop has no %q", old)
+	}
+	file := writeTemp(t, dir, "pipeline.yaml", strings.Replace(string(yaml), old,
+		`fields: { type: object, properties: { pr_url: { type: string, minLength: 70000 } }, required: [pr_url] }`, 1))
+	r := cli(t, "simulate", file, "--explore")
+	want := file + ": error explore explore: a generated answer was refused: completion_refused: draft: fields"
+	if r.code != 1 || r.out != "" || !strings.HasPrefix(r.err, want) || strings.Count(r.err, "\n") != 1 {
+		t.Errorf("got %+v", r)
 	}
 }
