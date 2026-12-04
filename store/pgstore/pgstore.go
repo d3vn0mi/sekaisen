@@ -182,6 +182,9 @@ func Attach(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) 
 	if pool == nil {
 		return nil, errors.New("pgstore: Attach needs a pool")
 	}
+	if err := checkSchemaName(&o); err != nil {
+		return nil, err
+	}
 	if !harnessPattern.MatchString(o.Harness) {
 		return nil, fmt.Errorf("pgstore: harness %q must match %s", o.Harness, harnessPattern)
 	}
@@ -189,6 +192,17 @@ func Attach(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) 
 		return nil, errors.New("pgstore: Attach needs Options.Owner, the role that owns the schema")
 	}
 	return attachTo(ctx, pool, o, false)
+}
+
+// checkSchemaName defaults an empty schema name and refuses an invalid one.
+func checkSchemaName(o *Options) error {
+	if o.Schema == "" {
+		o.Schema = defaultSchema
+	}
+	if !schemaPattern.MatchString(o.Schema) || strings.HasPrefix(o.Schema, "pg_") {
+		return fmt.Errorf("pgstore: schema %q must match %s and not start with pg_, which PostgreSQL reserves", o.Schema, schemaPattern)
+	}
+	return nil
 }
 
 // Inspect opens a schema that already exists for an operator's tool that only
@@ -204,6 +218,9 @@ func Inspect(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error)
 	if pool == nil {
 		return nil, errors.New("pgstore: Inspect needs a pool")
 	}
+	if err := checkSchemaName(&o); err != nil {
+		return nil, err
+	}
 	return attachTo(ctx, pool, o, true)
 }
 
@@ -215,12 +232,6 @@ func attachTo(ctx context.Context, pool *pgxpool.Pool, o Options, inspect bool) 
 	verb := "attach"
 	if inspect {
 		verb = "inspect"
-	}
-	if o.Schema == "" {
-		o.Schema = defaultSchema
-	}
-	if !schemaPattern.MatchString(o.Schema) || strings.HasPrefix(o.Schema, "pg_") {
-		return nil, fmt.Errorf("pgstore: schema %q must match %s and not start with pg_, which PostgreSQL reserves", o.Schema, schemaPattern)
 	}
 	migrations, err := loadMigrations()
 	if err != nil {

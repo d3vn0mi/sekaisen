@@ -124,43 +124,69 @@ func TestInspectReadsWithSelectOnly(t *testing.T) {
 // Every transaction of an inspected store is read-only, even for a role that
 // could write: the refusal is the transaction's, not the grants'.
 func TestInspectWriteFails(t *testing.T) {
-	ctx := testCtx(t)
-	schema := newSchema(t)
-	open(t, schema, harnessA)
-	for name, pool := range map[string]*pgxpool.Pool{
-		"a role that can write": pgPool(t),
-		"a reader":              readerRole(t, schema, 0),
-	} {
-		st, err := inspect(pool, schema, adminRole())
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		err = st.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-			_, err := tx.AppendTransition(ctx, store.Transition{RunID: "r1", To: "working", Event: "x", Actor: "a", At: ms(5)})
-			return err
+	for _, m := range execModes {
+		t.Run(m.name, func(t *testing.T) {
+			ctx := testCtx(t)
+			schema := newSchema(t)
+			open(t, schema, harnessA)
+			for name, pool := range map[string]*pgxpool.Pool{
+				"a role that can write": poolInMode(t, m.mode),
+				"a reader":              inMode(t, readerRole(t, schema, 0), m.mode),
+			} {
+				st, err := inspect(pool, schema, adminRole())
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				err = st.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+					_, err := tx.AppendTransition(ctx, store.Transition{RunID: "r1", To: "working", Event: "x", Actor: "a", At: ms(5)})
+					return err
+				})
+				if name == "a role that can write" && !writeFailsReadOnly(err) {
+					t.Errorf("%s: write = %v, want SQLSTATE 25006", name, err)
+				}
+				if err == nil {
+					t.Errorf("%s: the write succeeded", name)
+				}
+				_ = st.Close()
+			}
+			var n int
+			if err := pgPool(t).QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{schema, "transitions"}.Sanitize()).Scan(&n); err != nil || n != 0 {
+				t.Fatalf("transitions: %d, %v", n, err)
+			}
 		})
-		if name == "a role that can write" && !writeFailsReadOnly(err) {
-			t.Errorf("%s: write = %v, want SQLSTATE 25006", name, err)
-		}
-		if err == nil {
-			t.Errorf("%s: the write succeeded", name)
-		}
-		_ = st.Close()
 	}
-	var n int
-	if err := pgPool(t).QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{schema, "transitions"}.Sanitize()).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("transitions: %d, %v", n, err)
+}
+
+// inMode returns a pool with the same login as pool whose statements run in
+// the mode, closed when the test ends.
+func inMode(t *testing.T, pool *pgxpool.Pool, mode pgx.QueryExecMode) *pgxpool.Pool {
+	t.Helper()
+	cfg := pool.Config()
+	cfg.ConnConfig.DefaultQueryExecMode = mode
+	mp, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(mp.Close)
+	return mp
 }
 
 // One InTx reads one snapshot: a transition another connection commits
 // between two reads is not seen by the second.
 func TestInspectOneSnapshot(t *testing.T) {
+	for _, m := range execModes {
+		t.Run(m.name, func(t *testing.T) {
+			inspectOneSnapshot(t, m.mode)
+		})
+	}
+}
+
+func inspectOneSnapshot(t *testing.T, mode pgx.QueryExecMode) {
 	ctx := testCtx(t)
 	schema := newSchema(t)
 	owned := open(t, schema, harnessA)
 	seedStageRuns(t, owned, "s1")
-	st, err := inspect(pgPool(t), schema, adminRole())
+	st, err := inspect(poolInMode(t, mode), schema, adminRole())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,5 +448,14 @@ func TestInspectDefaultSchema(t *testing.T) {
 	defer func() { _ = st.Close() }()
 	if st.Channel() != "sekaisen_transitions" {
 		t.Fatalf("Channel = %q", st.Channel())
+	}
+}
+
+// Attach checks the schema name before the harness and the owner, so a
+// reserved name is named as such whatever else is missing.
+func TestAttachChecksTheSchemaNameFirst(t *testing.T) {
+	_, err := pgstore.Attach(context.Background(), pgPool(t), pgstore.Options{Schema: "pg_x"})
+	if err == nil || !strings.Contains(err.Error(), "reserves") {
+		t.Fatalf("Attach = %v, want the reserved-name error", err)
 	}
 }
