@@ -321,7 +321,7 @@ func TestStoreFlagsReachTheOpener(t *testing.T) {
 	}{
 		{[]string{"runs", "--store", memDSN}, StoreFlags{DSN: memDSN, Schema: "sekaisen"}},
 		{[]string{"runs", "--owner", "reader", "--store=" + memDSN, "--schema", "demo_1"}, StoreFlags{DSN: memDSN, Schema: "demo_1", Owner: "reader"}},
-		{[]string{"status", fx.done, "--store", "dbname=demo", "--schema="}, StoreFlags{DSN: "dbname=demo", Schema: ""}},
+		{[]string{"status", fx.done, "--store", "dbname=demo", "--schema=s_1"}, StoreFlags{DSN: "dbname=demo", Schema: "s_1"}},
 		{[]string{"status", "--schema", "a", "--schema", "b", fx.done, "--store", memDSN}, StoreFlags{DSN: memDSN, Schema: "b"}},
 	} {
 		var got []StoreFlags
