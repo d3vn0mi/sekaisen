@@ -1939,6 +1939,8 @@ async function storeCases(fx, norm, calls) {
 }
 
 const scratch = mkdtempSync(path.join(tmp, "sekaisen-golden-"));
+// process.exit (a failed check) skips finally; an exit handler runs either way.
+process.on("exit", () => rmSync(scratch, { recursive: true, force: true }));
 try {
   const fx = await makeStore(scratch, "runs.sqlite");
   const norm = idNormaliser();
