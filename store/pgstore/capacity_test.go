@@ -281,18 +281,35 @@ func (e *engineHarness) StartTurn(ctx context.Context, p adapter.StartTurn) (str
 	return e.start(ctx, e.engine, p)
 }
 
-// stallStore is one engine's store. Once armed, the first transaction that
-// renews a reservation's lease without the dispatch lock, which is the
-// recheck just before a harness call, holds its engine after the commit
-// and before the call until another engine sends the same turn key: by
-// then the lease has lapsed and that engine took the reservation over.
-type stallStore struct {
-	store.Store
+// stallFault is the fault of a holder stalled past its lease, which every
+// engine's stallStore may inject. Once armed, the first transaction of any
+// engine that renews a reservation's lease without the dispatch lock, which
+// is the recheck just before a harness call, holds that engine after the
+// commit and before the call until another engine sends the same turn key:
+// by then the lease has lapsed and that engine took the reservation over.
+// Which engine reserves a turn is a tick race, so the fault is armed on all
+// of them: armed on one engine only, it would wait for that engine to win a
+// reservation after the arming, which it may never do.
+type stallFault struct {
 	turns *liveTurns
 	armed atomic.Bool
-	// entered is set when it held its engine, taken when another engine
-	// sent the key meanwhile.
-	entered, taken atomic.Bool
+	// engine is the engine held, -1 until one is; taken is set when another
+	// engine sent the key meanwhile.
+	engine atomic.Int64
+	taken  atomic.Bool
+}
+
+func newStallFault(turns *liveTurns) *stallFault {
+	s := &stallFault{turns: turns}
+	s.engine.Store(-1)
+	return s
+}
+
+// stallStore is one engine's store, through which the stall holds it.
+type stallStore struct {
+	store.Store
+	stall  *stallFault
+	engine int
 }
 
 func (s *stallStore) InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error) error {
@@ -303,15 +320,15 @@ func (s *stallStore) InTx(ctx context.Context, fn func(ctx context.Context, tx s
 		renewed = st.renewed
 		return err
 	})
-	if err != nil || renewed == "" || !s.armed.CompareAndSwap(true, false) {
+	if err != nil || renewed == "" || !s.stall.armed.CompareAndSwap(true, false) {
 		return err
 	}
-	s.entered.Store(true)
+	s.stall.engine.Store(int64(s.engine))
 	select {
-	case <-s.turns.stall(renewed):
-		s.taken.Store(true)
+	case <-s.stall.turns.stall(renewed):
+		s.stall.taken.Store(true)
 	case <-ctx.Done():
-	case <-s.turns.done:
+	case <-s.stall.turns.done:
 	}
 	return err
 }
@@ -374,8 +391,8 @@ func (t *passTx) LockDispatch(ctx context.Context) error {
 
 // capacityRig is engines on one schema, each on a pool of its own, sharing
 // one harness and one token secret, with the scheduler's default rules and
-// two lanes. Each engine's store is a passStore; the last engine's is also
-// a stallStore.
+// two lanes. Each engine's store is a passStore and a stallStore, the
+// stallStores sharing one stall.
 type capacityRig struct {
 	def     *format.Loaded
 	secret  []byte
@@ -384,7 +401,7 @@ type capacityRig struct {
 	stores  []store.Store
 	engines []*engine.Engine
 	passes  []*atomic.Int64
-	stall   *stallStore
+	stall   *stallFault
 	errs    *reports
 	wake    chan struct{}
 	runs    []string
@@ -415,6 +432,7 @@ func newCapacityRig(t *testing.T, engines int) *capacityRig {
 	r.h.SetCapabilities(adapter.Capabilities{TurnCap: 10 * time.Minute, MaxConcurrent: 2, CanAbort: true})
 	r.turns = newLiveTurns(r.h, engines)
 	t.Cleanup(r.turns.finish)
+	r.stall = newStallFault(r.turns)
 	for i := range engines {
 		pool, err := pgxpool.NewWithConfig(context.Background(), pgPool(t).Config())
 		if err != nil {
@@ -423,11 +441,7 @@ func newCapacityRig(t *testing.T, engines int) *capacityRig {
 		t.Cleanup(pool.Close)
 		passes := new(atomic.Int64)
 		r.passes = append(r.passes, passes)
-		var st store.Store = &passStore{Store: openOn(t, pool, schema, harnessA), passes: passes}
-		if i == engines-1 {
-			r.stall = &stallStore{Store: st, turns: r.turns}
-			st = r.stall
-		}
+		st := &stallStore{Store: &passStore{Store: openOn(t, pool, schema, harnessA), passes: passes}, stall: r.stall, engine: i}
 		e, err := engine.New(engine.Options{
 			Store: st, Harness: &engineHarness{liveTurns: r.turns, engine: i}, Definitions: oneDefinition{def},
 			TickInterval: 20 * time.Millisecond, CallTimeout: capacityCallTimeout, Scheduler: sched,
@@ -483,7 +497,7 @@ func (r *capacityRig) drive(ctx context.Context, n int) error {
 	// the harness at the start of this one, as an agent's turn ends after
 	// its completion.
 	var ending []string
-	var byClock, cleared bool
+	var stalling, byClock, cleared bool
 	var held time.Time
 	for {
 		for _, id := range ending {
@@ -491,8 +505,9 @@ func (r *capacityRig) drive(ctx context.Context, n int) error {
 			r.turns.end(id)
 		}
 		ending = nil
-		if completions >= 8 && !r.stall.entered.Load() {
+		if completions >= 8 && !stalling {
 			r.stall.armed.Store(true)
+			stalling = true
 		}
 		if completions >= 14 && !byClock {
 			if err := r.limit(ctx, time.Now().Add(600*time.Millisecond)); err != nil {
@@ -636,8 +651,9 @@ func TestCapacityAcrossEngines(t *testing.T) {
 	defer l.mu.Unlock()
 	t.Logf("high-water marks: %d live turns in one session, %d in all; calls %d, keys %d, turns started per engine %v, calls per engine %v",
 		l.maxSession, l.maxAll, l.calls, len(l.byKey), l.perEngine, l.callsBy)
-	t.Logf("faults: %d failed starts, abandoned %q (returned %v), stalled %q (taken over %v), paused by the clock %v, paused then cleared %v",
-		l.failed, l.abandoned, l.abandonedBack, l.stalled, r.stall.taken.Load(), r.pausedByClock, r.pausedCleared)
+	stalled := r.stall.engine.Load()
+	t.Logf("faults: %d failed starts, abandoned %q (returned %v), stalled %q on engine %d (taken over %v), paused by the clock %v, paused then cleared %v",
+		l.failed, l.abandoned, l.abandonedBack, l.stalled, stalled, r.stall.taken.Load(), r.pausedByClock, r.pausedCleared)
 	if l.maxSession > 1 || l.maxAll > 2 {
 		t.Errorf("high-water marks %d in one session, %d in all; want at most 1 and 2", l.maxSession, l.maxAll)
 	}
@@ -727,8 +743,8 @@ func TestCapacityAcrossEngines(t *testing.T) {
 			t.Errorf("engine %d ran no agent pass", i)
 		}
 	}
-	if n := l.callsBy[len(l.callsBy)-1]; n == 0 {
-		t.Errorf("the stalled engine made no StartTurn call")
+	if stalled >= 0 && l.callsBy[stalled] == 0 {
+		t.Errorf("the stalled engine %d made no StartTurn call", stalled)
 	}
 	if got := r.h.Aborted(); len(got) > 0 {
 		t.Errorf("harness aborted %v", got)
