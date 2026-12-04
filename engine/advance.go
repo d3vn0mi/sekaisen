@@ -143,7 +143,7 @@ func (rc *runc) choose(stage, outcome string, next format.Next) (choice, error) 
 	if len(next.Branches) == 0 {
 		return choice{to: next.Stage, branch: -1}, nil
 	}
-	gc := &guardCtx{rc: rc}
+	gc := rc.guards()
 	for i, b := range next.Branches {
 		if b.If == nil {
 			return choice{to: b.To, branch: i}, nil
