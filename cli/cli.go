@@ -1,0 +1,124 @@
+// Package cli is the sekaisen command: check, render, simulate, runs and
+// status, each a function a host can call or wrap in its own binary.
+// cmd/sekaisen is the plain binary on top.
+//
+// Each command prints what the reference implementation's command prints,
+// with the same exit codes: 0 for success, 1 for a finding, a failed run, a
+// problem or a failure, 2 for a usage error. A command builds its output
+// first and writes it once, so a failure never leaves half a report.
+package cli
+
+import (
+	"context"
+	"io"
+	"strings"
+
+	"github.com/d3vn0mi/sekaisen/store"
+)
+
+// IO is where a command writes: Out for its result and --help, Err for usage
+// errors and failures.
+type IO struct{ Out, Err io.Writer }
+
+// Options carry what the binary and the tests choose; the zero value is the
+// binary's.
+type Options struct {
+	// OpenStore opens the store runs and status read. Nil opens PostgreSQL
+	// read-only. Tests pass one that returns a memstore.
+	OpenStore func(ctx context.Context, s StoreFlags) (store.Store, func(), error)
+}
+
+// StoreFlags are the store flags of runs and status, as given.
+type StoreFlags struct {
+	DSN    string // --store
+	Schema string // --schema; "sekaisen" when absent
+	Owner  string // --owner; "" when absent
+}
+
+// usage is the text of sekaisen --help.
+const usage = `usage: sekaisen <command> [options]
+
+commands:
+  check <file...> [--json]   verify pipeline definitions
+  render <file> [--current <stage>]   print a Mermaid diagram
+  simulate <file> --script <yaml> [--json]   run a scripted simulation
+  simulate <file> --explore [--max-depth N] [--max-paths N] [--max-steps N] [--json]
+                             explore every path up to a bound
+                             (each path at most --max-steps ticks, 200 by default)
+  runs --store <dsn> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
+                             list runs, most recently updated first
+  status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid]
+                             show one run (read in a read-only transaction)
+
+  --help                     show this text
+`
+
+// commands are the commands Main knows, by name.
+var commands = map[string]func(ctx context.Context, args []string, std IO, o Options) int{
+	"check": func(ctx context.Context, args []string, std IO, _ Options) int {
+		return Check(ctx, args, std)
+	},
+	"render": func(ctx context.Context, args []string, std IO, _ Options) int {
+		return Render(ctx, args, std)
+	},
+}
+
+// Main runs the command argv names (argv without the program name) and
+// returns the exit code. --help or -h as the first argument prints the usage
+// whatever follows; no command or an unknown one is a usage error.
+func Main(ctx context.Context, argv []string, std IO, o Options) int {
+	if len(argv) == 0 {
+		return emit(std.Err, usage, 2)
+	}
+	name := argv[0]
+	if name == "--help" || name == "-h" {
+		return emit(std.Out, usage, 0)
+	}
+	run, ok := commands[name]
+	if !ok {
+		return emit(std.Err, "unknown command: "+name+"\n"+usage, 2)
+	}
+	return run(ctx, argv[1:], std, o)
+}
+
+// emit writes text to w in one write and returns code, or 1 when the write
+// fails: output that did not arrive is a failure, whatever the command found.
+func emit(w io.Writer, text string, code int) int {
+	if _, err := io.WriteString(w, text); err != nil {
+		return 1
+	}
+	return code
+}
+
+// command is what every command shares: its usage line and how it reports
+// a usage error.
+type command struct {
+	usage string // without the leading "usage: "
+	std   IO
+}
+
+// parse reads args with opts. On a parse error it writes the error and the
+// usage to Err and returns exit code 2; on --help, whatever else was given,
+// it writes the usage to Out and returns 0. Otherwise done is false and
+// the command goes on.
+func (c command) parse(args []string, opts optionSet) (p parsedArgs, code int, done bool) {
+	p, err := parseArgs(args, opts)
+	if err != nil {
+		return p, c.usageError(err.Error()), true
+	}
+	if p.flag("help") {
+		return p, emit(c.std.Out, "usage: "+c.usage+"\n", 0), true
+	}
+	return p, 0, false
+}
+
+// usageError writes what is wrong, when there is a line to say it, and the
+// usage to Err, and returns exit code 2.
+func (c command) usageError(what string) int {
+	var b strings.Builder
+	if what != "" {
+		b.WriteString(what + "\n")
+	}
+	b.WriteString("usage: " + c.usage + "\n")
+	return emit(c.std.Err, b.String(), 2)
+}
