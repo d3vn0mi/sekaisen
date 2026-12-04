@@ -11,14 +11,14 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// HasPassword reports whether a connection string names a password,
-// however empty, as pgx reads it: in a URL's user information or query, or
+// HasPassword reports whether a connection string names a password or the
+// passphrase of a client key (sslpassword), however empty, as pgx reads it: in a URL's user information or query, or
 // as a key=value pair. A passfile or service file the string points to may
 // hold one; that is the host's, not the string's, and is allowed.
 //
 // pgx is asked to parse the string with every key it names allowed but
 // password: each key it refuses is allowed in turn, until it refuses
-// password, parses the string, or fails for another reason (a string pgx
+// password or sslpassword, parses the string, or fails for another reason (a string pgx
 // cannot read is an error, whose text is never the string's).
 func HasPassword(dsn string) (bool, error) {
 	allowed := []string{}
@@ -31,7 +31,7 @@ func HasPassword(dsn string) (bool, error) {
 		if !refused {
 			return false, ErrUnreadable
 		}
-		if key == "password" || slices.Contains(allowed, key) {
+		if key == "password" || key == "sslpassword" || slices.Contains(allowed, key) {
 			return true, nil
 		}
 		allowed = append(allowed, key)

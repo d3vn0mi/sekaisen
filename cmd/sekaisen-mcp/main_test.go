@@ -168,6 +168,8 @@ func TestPasswordRefused(t *testing.T) {
 		"host=db.example.test\fpassword=" + secret + " dbname=app",
 		"\vpassword=" + secret + " host=db.example.test",
 		"user=agent password=",
+		"host=db.example.test sslkey=/k sslcert=/c sslpassword=" + secret,
+		"postgres://agent@db.example.test/app?sslkey=/k&sslpassword=" + secret,
 	} {
 		code, errs := runCmd(t, "--store", dsn, "--schema", "s", "--harness", "h", "--owner", "o")
 		if code != 2 || !strings.Contains(errs, "--store carries a password") {

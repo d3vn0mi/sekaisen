@@ -331,6 +331,7 @@ func TestPostgresRefusals(t *testing.T) {
 	closedPort := fmt.Sprintf("host=127.0.0.1 port=%d dbname=%s user=%s sslmode=disable connect_timeout=5", closedPortNumber(t), r.databaseName, r.role)
 	withPassword := dsn + " password=" + r.password
 	poolKey := dsn + " pool_max_conns=abc"
+	withSSLPassword := dsn + " sslkey=/k sslcert=/c sslpassword=" + r.password
 	missing := randomName(t, "t_")
 	for _, c := range []struct {
 		name   string
@@ -352,6 +353,10 @@ func TestPostgresRefusals(t *testing.T) {
 			refusedStoreLine + "\nusage: " + runsUsage + "\n"},
 		{"a password in a URL", []string{"status", r.fx.done, "--store", "postgres://" + r.role + ":" + r.password + "@" + r.host + ":" + r.port + "/" + r.databaseName, "--schema", r.main}, 2,
 			refusedStoreLine + "\nusage: " + statusUsage + "\n"},
+		{"a client key's passphrase in --store", []string{"runs", "--store", withSSLPassword, "--schema", r.main, "--owner", r.owner}, 2,
+			refusedStoreLine + "\nusage: " + runsUsage + "\n"},
+		{"a client key's passphrase in a URL", []string{"status", r.fx.done, "--store", "postgres://" + r.role + "@" + r.host + ":" + r.port + "/" + r.databaseName + "?sslpassword=" + r.password, "--schema", r.main}, 2,
+			refusedStoreLine + "\nusage: " + statusUsage + "\n"},
 		{"a key the pool cannot read", []string{"runs", "--store", poolKey, "--schema", r.main, "--owner", r.owner}, 1,
 			r.main + ": error store the connection string cannot be read\n"},
 		{"an unterminated quote", []string{"status", r.fx.done, "--store", dsn + " options='", "--schema", r.main}, 1,
@@ -368,6 +373,9 @@ func TestPostgresRefusals(t *testing.T) {
 			if c.code == 2 {
 				// No part of the string: none of its words.
 				for _, word := range strings.Fields(withPassword) {
+					noSecret(t, got, word)
+				}
+				for _, word := range strings.Fields(withSSLPassword) {
 					noSecret(t, got, word)
 				}
 			}

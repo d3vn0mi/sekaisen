@@ -18,6 +18,11 @@ func TestHasPasswordReadsConnectionStrings(t *testing.T) {
 		"host=db.example.test password = 's3cr3t x'",
 		"host='a b' dbname=app\tpassword=s3cr3t",
 		"user=agent password=",
+		"host=db.example.test sslkey=/k sslcert=/c sslpassword=s3cr3t",
+		"host=db.example.test sslpassword = 's3cr3t x'",
+		"user=agent sslpassword=",
+		"postgres://agent@db.example.test/app?sslkey=/k&sslcert=/c&sslpassword=s3cr3t",
+		"postgres://agent@db.example.test/app?ssl%70assword=s3cr3t",
 	} {
 		if has, err := HasPassword(dsn); !has || err != nil {
 			t.Errorf("%q: HasPassword = %v, %v, want true", dsn, has, err)
