@@ -5,18 +5,12 @@ import (
 	"testing"
 )
 
-// simulateOptions and runsOptions have the shapes of the simulate and runs
-// commands' options.
-var (
-	simulateOptions = optionSet{
-		"script": stringOption, "explore": boolOption, "json": boolOption, "help": boolOption,
-		"max-depth": stringOption, "max-paths": stringOption, "max-steps": stringOption,
-	}
-	runsOptions = optionSet{
-		"store": stringOption, "schema": stringOption, "owner": stringOption,
-		"status": listOption, "limit": stringOption, "json": boolOption, "help": boolOption,
-	}
-)
+// runsOptions has the shape of the runs command's options; the simulate
+// tests use the command's own simulateOptions.
+var runsOptions = optionSet{
+	"store": stringOption, "schema": stringOption, "owner": stringOption,
+	"status": listOption, "limit": stringOption, "json": boolOption, "help": boolOption,
+}
 
 func mustParse(t *testing.T, opts optionSet, args ...string) parsedArgs {
 	t.Helper()

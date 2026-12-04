@@ -61,6 +61,9 @@ var commands = map[string]func(ctx context.Context, args []string, std IO, o Opt
 	"render": func(ctx context.Context, args []string, std IO, _ Options) int {
 		return Render(ctx, args, std)
 	},
+	"simulate": func(ctx context.Context, args []string, std IO, _ Options) int {
+		return Simulate(ctx, args, std)
+	},
 }
 
 // Main runs the command argv names (argv without the program name) and
