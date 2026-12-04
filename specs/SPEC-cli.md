@@ -331,6 +331,13 @@ Every byte is compared except:
 - the key order of a `check --json` row (decision 7): those files are compared row by row as ordered JSON
   after the reference's row is rewritten to `diag.Finding`'s order, and their bytes otherwise;
 - the `runs` and `status` lines of the main usage.
+- the text after `invalid pattern: `, which comes from the regex engine (V8 in the reference,
+  regexp2 in Go), as in the step-1 goldens;
+- the `duration-overflow` pipeline: the reference loads a 400-digit duration as `Infinity` (a bug the
+  port does not copy, ruled in step 1); Go reports it as a load problem, so its `check`, `check --json`
+  and `render` calls exit 1, and the test pins Go's output for them instead;
+- `render --current constructor`, which the reference accepts through `Object.prototype` (decision 8),
+  and `render` of a file that loads with problems (decision 5): the test pins Go's output.
 
 ### Other tests
 
