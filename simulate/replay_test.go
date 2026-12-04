@@ -211,3 +211,33 @@ func TestReplayWaitingAtGate(t *testing.T) {
 		t.Errorf("last stage run: %+v", last)
 	}
 }
+
+func TestReplayExploredPaths(t *testing.T) {
+	l := load(t, filepath.Join(reviewLoopDir, "pipeline.yaml"))
+	statuses := map[store.RunStatus]bool{}
+	n := 0
+	_, err := Explore(context.Background(), l, ExploreOptions{MaxDepth: 40, MaxPaths: 50, inspect: func(sim *simulation) {
+		n++
+		var run store.Run
+		if err := sim.store.InTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+			var err error
+			run, _, err = tx.Run(ctx, sim.runID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		statuses[run.Status] = true
+		replays(t, sim)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "paths", n, 50)
+	// The paths between them reach every final run status but canceled,
+	// and runs still going (stopped at a gate, or looping).
+	for _, s := range []store.RunStatus{store.RunCompleted, store.RunFailed} {
+		if !statuses[s] {
+			t.Errorf("no path ended %s: %v", s, statuses)
+		}
+	}
+}
