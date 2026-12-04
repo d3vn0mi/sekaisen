@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/format"
 	"github.com/d3vn0mi/sekaisen/store"
 )
@@ -191,23 +192,73 @@ func TestDecideEachKind(t *testing.T) {
 		}
 	})
 	t.Run("a stage that is not the live stage run's keeps the default unasked", func(t *testing.T) {
-		l := hosted(t)
-		s, err := newSimulation(l, parse(t, l, ""), Options{Decide: func(d Decision) (Answer, bool, error) {
-			t.Errorf("asked %+v", d)
+		var asked []string
+		s := startedSimulation(t, fixLoop(t), "inputs: { topic: rust }", func(d Decision) (Answer, bool, error) {
+			asked = append(asked, d.Kind+":"+d.Stage+":"+d.StageRunID)
 			return Answer{}, false, nil
-		}})
-		if err != nil {
+		})
+		// The run's one live stage run is draft's.
+		draft, ok, err := s.liveRow("draft")
+		if err != nil || !ok {
+			t.Fatalf("draft: %v %v", ok, err)
+		}
+		for _, stage := range []string{"check", "publish", "nope"} {
+			if a, ok, err := s.hostDecision(DecisionCheck, stage); ok || err != nil || a != (Answer{}) {
+				t.Errorf("check at %s: %+v %v %v", stage, a, ok, err)
+			}
+			if holds, err := s.pollDecision(stage); !holds || err != nil {
+				t.Errorf("poll at %s: %v %v", stage, holds, err)
+			}
+		}
+		equal(t, "asked", asked, []string(nil))
+		// Its own stage is asked, with its stage run.
+		if _, _, err := s.hostDecision(DecisionAction, "draft"); err != nil {
 			t.Fatal(err)
 		}
-		s.ctx, s.cancel = context.Background(), func(error) {}
+		equal(t, "asked", asked, []string{"action:draft:" + draft.ID})
+
+		// A run with no live stage run at all.
 		s.runID = "r_none"
-		if a, ok, err := s.hostDecision(DecisionCheck, "c"); ok || err != nil || a != (Answer{}) {
-			t.Errorf("check: %+v %v %v", a, ok, err)
+		if _, ok, err := s.hostDecision(DecisionCheck, "draft"); ok || err != nil {
+			t.Errorf("no run: %v %v", ok, err)
 		}
-		if holds, err := s.pollDecision("c"); !holds || err != nil {
-			t.Errorf("poll: %v %v", holds, err)
-		}
+		equal(t, "asked", len(asked), 1)
 	})
+}
+
+// startedSimulation is a simulation of l whose run has started, before its
+// first tick: its one live stage run is the start stage's.
+func startedSimulation(t *testing.T, l *format.Loaded, script string, decide func(Decision) (Answer, bool, error)) *simulation {
+	t.Helper()
+	s, err := newSimulation(l, parse(t, l, script), Options{Decide: decide})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ctx, s.cancel = context.Background(), func(error) {}
+	if s.runID, err = s.engine.StartRun(s.ctx, s.def.ID, s.script.Inputs, engine.StartOptions{Actor: Actor}); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// A poll whose decision keeps the default is asked once per opening too:
+// the default is what the later polls of that opening answer.
+func TestDecidePollCachesTheDefault(t *testing.T) {
+	var asked []string
+	s := startedSimulation(t, polled(t), "", func(d Decision) (Answer, bool, error) {
+		asked = append(asked, d.Kind+":"+d.StageRunID)
+		return Answer{Kind: AnswerPoll, Holds: false}, false, nil
+	})
+	g, ok, err := s.liveRow("g")
+	if err != nil || !ok {
+		t.Fatalf("g: %v %v", ok, err)
+	}
+	for range 3 {
+		if holds, err := s.pollDecision("g"); !holds || err != nil {
+			t.Fatalf("poll: %v %v", holds, err)
+		}
+	}
+	equal(t, "asked", asked, []string{"poll:" + g.ID})
 }
 
 func TestDecidePollHoldsForOpening(t *testing.T) {

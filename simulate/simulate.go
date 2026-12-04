@@ -39,7 +39,9 @@ type Options struct {
 	// false from it, keeps the default (the first outcome with minimal
 	// fields, success, a fact that holds). An error ends the simulation:
 	// Simulate returns it unchanged. It may be called from a goroutine
-	// other than Simulate's caller, but never from two at once.
+	// other than Simulate's caller, but never from two at once. It must not
+	// block: inside a check, an action or a fact it runs under the engine's
+	// call timeout, on real time, and a call that outlives it times out.
 	Decide func(d Decision) (Answer, bool, error)
 
 	// wrapStore, when set, wraps the simulation's store, so a test sees
