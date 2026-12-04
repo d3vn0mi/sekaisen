@@ -449,6 +449,34 @@ func TestDecideNotConcurrent(t *testing.T) {
 	}
 	equal(t, "kinds", kinds, []string{"gate", "action"})
 	equal(t, "most at once", most.Load(), int32(1))
+
+	// Two goroutines asking at once: the second waits for the first.
+	inFlight.Store(0)
+	most.Store(0)
+	sim, err := newSimulation(l, parse(t, l, "inputs: { topic: rust }"), Options{Decide: func(Decision) (Answer, bool, error) {
+		n := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		if n > most.Load() {
+			most.Store(n)
+		}
+		for deadline := time.Now().Add(100 * time.Millisecond); inFlight.Load() < 2 && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+		return Answer{}, false, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			if _, _, err := sim.callDecide(Decision{}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	equal(t, "most at once, two goroutines", most.Load(), int32(1))
 }
 
 // tapStore wraps a simulation's store: it counts the transactions open,
