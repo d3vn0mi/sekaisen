@@ -1,0 +1,519 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/d3vn0mi/sekaisen/format"
+)
+
+// goldenCall is one call of the reference implementation's command, as
+// testdata/ts-golden/cli records it: the arguments, run from the repository
+// root, and what came back.
+type goldenCall struct {
+	Argv   []string `json:"argv"`
+	Code   int      `json:"code"`
+	Stdout string   `json:"stdout"`
+	Stderr string   `json:"stderr"`
+}
+
+// goldenRoot is where the CLI goldens sit, from the repository root.
+const goldenRoot = "testdata/ts-golden/cli"
+
+// toRoot makes the repository root the working directory for the rest of
+// the test, as the goldens were recorded there. Tests that call it cannot
+// run in parallel.
+func toRoot(t *testing.T) {
+	t.Helper()
+	t.Chdir("..")
+}
+
+// readGolden reads the recorded calls of one golden file, rel being its
+// path under goldenRoot.
+func readGolden(t *testing.T, rel string) []goldenCall {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(goldenRoot, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []goldenCall
+	if err := json.Unmarshal(raw, &calls); err != nil {
+		t.Fatalf("%s: %v", rel, err)
+	}
+	if len(calls) == 0 {
+		t.Fatalf("%s records no call", rel)
+	}
+	return calls
+}
+
+// goldenFiles lists the golden files of one folder under goldenRoot, by
+// name, and fails unless there are exactly want of them.
+func goldenFiles(t *testing.T, dir string, want int) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(goldenRoot, filepath.FromSlash(dir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			files = append(files, dir+"/"+e.Name())
+		}
+	}
+	sort.Strings(files)
+	if len(files) != want {
+		t.Fatalf("%s holds %d golden files, want %d", dir, len(files), want)
+	}
+	return files
+}
+
+// runCLI runs Main as the binary would and records what it printed.
+func runCLI(t *testing.T, argv []string, o Options) goldenCall {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code := Main(context.Background(), argv, IO{Out: &out, Err: &errOut}, o)
+	return goldenCall{Argv: argv, Code: code, Stdout: out.String(), Stderr: errOut.String()}
+}
+
+// difference is a call whose Go output differs from the recorded one on
+// purpose. The Go output is pinned in full instead.
+type difference struct {
+	file string // the golden file, under goldenRoot
+	argv []string
+	want goldenCall // Go's output; its Argv is unused
+	why  string
+}
+
+const (
+	reviewLoop       = "test/fixtures/defs/review-loop/pipeline.yaml"
+	durationOverflow = "testdata/ts-golden-src/duration-overflow/pipeline.yaml"
+)
+
+// durationProblem is how Go loads the 400-digit turn cap the reference reads
+// as Infinity: a duration it cannot hold is a load problem.
+var durationProblem = `invalid duration: "` + strings.Repeat("9", 400) + `s"`
+
+// differences are every call whose output is not compared with the
+// reference's. Each one is still run, and must still differ.
+var differences = []difference{
+	{
+		file: "render/errors.json",
+		argv: []string{"render", reviewLoop, "--current", "constructor"},
+		want: goldenCall{Code: 1, Stderr: reviewLoop + ": error no stage named constructor\n"},
+		why:  "JavaScript's `in` finds Object.prototype names among the stages; Go looks at the stage ids only",
+	},
+	{
+		file: "check/negative/duration-overflow.json",
+		argv: []string{"check", durationOverflow},
+		want: goldenCall{Code: 1, Stdout: durationOverflow + ": error schema " + durationProblem + "\n" +
+			durationOverflow + ": info policy providers: fleet\ncheck: 1 errors, 0 warnings\n"},
+		why: "Go cannot hold the 400-digit turn cap and reports a load problem where the reference loads Infinity",
+	},
+	{
+		file: "check/negative/duration-overflow.json",
+		argv: []string{"check", "--json", durationOverflow},
+		want: goldenCall{Code: 1, Stdout: `[
+  {
+    "file": "` + durationOverflow + `",
+    "check": "schema",
+    "severity": "error",
+    "message": "invalid duration: \"` + strings.Repeat("9", 400) + `s\""
+  },
+  {
+    "file": "` + durationOverflow + `",
+    "check": "policy",
+    "severity": "info",
+    "message": "providers: fleet"
+  }
+]
+`},
+		why: "as the text form",
+	},
+	{
+		file: "render/negative/duration-overflow.json",
+		argv: []string{"render", durationOverflow},
+		want: goldenCall{Code: 1, Stderr: durationOverflow + ": error load " + durationProblem + "\n"},
+		why:  "the load problem Go reports; a file that loads with problems is not drawn",
+	},
+	{
+		file: "render/negative/duration-overflow.json",
+		argv: []string{"render", durationOverflow, "--current", "long"},
+		want: goldenCall{Code: 1, Stderr: durationOverflow + ": error load " + durationProblem + "\n"},
+		why:  "as without --current",
+	},
+}
+
+// differenceFor returns the difference entry for a call, if there is one.
+func differenceFor(file string, argv []string) (difference, bool) {
+	for _, d := range differences {
+		if d.file == file && slices.Equal(d.argv, argv) {
+			return d, true
+		}
+	}
+	return difference{}, false
+}
+
+// The main usage's runs and status lines: the reference reads a SQLite file,
+// Go a PostgreSQL schema.
+const (
+	referenceStoreUsage = `  runs --store <path> [--status <s>[,<s>…]]… [--limit N] [--json]
+                             list runs, most recently updated first
+  status <run_id> --store <path> [--json] [--mermaid]
+                             show one run (the store is opened read-only)
+`
+	goStoreUsage = `  runs --store <dsn> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
+                             list runs, most recently updated first
+  status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid]
+                             show one run (read in a read-only transaction)
+`
+)
+
+// The parts of a recorded output that Go writes in its own words. Each is
+// found in the recorded text and matched by a pattern in Go's; every other
+// byte is compared exactly.
+var (
+	// The text of an error from reading a file: Node.js's, such as
+	// "ENOENT: no such file or directory, open '…'", where Go writes the
+	// OS error's.
+	readErrorTail = regexp.MustCompile(`(?m): error load (E[A-Z]+: [^\n]*)$`)
+	// The YAML parser's message after "yaml: ". The reference's parser
+	// writes the line and column, then the lines around the error and a
+	// line of carets, each ended by a newline.
+	yamlTail = regexp.MustCompile(`: error (?:schema|load|script) yaml: ([^\n]*:\n\n(?:[^\n]*\n)*?[ ]*\^+\n|[^\n]*)`)
+	// The regular expression engine's message after "invalid pattern: ":
+	// V8's in the reference, Go's own here.
+	patternTail = regexp.MustCompile(`(?m): error schema [^\n]*?: invalid pattern: ([^\n]*)$`)
+	// A parse error: Node.js's util.parseArgs text, one to three lines,
+	// before the usage line.
+	parseErrorHead = regexp.MustCompile(`^(?:Unknown option '|Option ')[^\n]*\n(?:[^\n]*\n)*?(?:usage: )`)
+)
+
+// patternQuote starts the regular expression engine's own message.
+const patternQuote = ": invalid pattern: "
+
+// span is a part of a recorded text that Go's text matches by pattern.
+type span struct {
+	start, end int
+	pattern    string
+}
+
+// textPattern is the pattern Go's text must match in full for the recorded
+// text want: want's bytes, but each part Go writes in its own words
+// replaced by the pattern of what Go writes there.
+func textPattern(want string) *regexp.Regexp {
+	want = strings.ReplaceAll(want, referenceStoreUsage, goStoreUsage)
+	var spans []span
+	for _, m := range readErrorTail.FindAllStringSubmatchIndex(want, -1) {
+		spans = append(spans, span{m[2], m[3], `[^\n]+`})
+	}
+	for _, m := range patternTail.FindAllStringSubmatchIndex(want, -1) {
+		spans = append(spans, span{m[2], m[3], `[^\n]+`})
+	}
+	for _, m := range yamlTail.FindAllStringSubmatchIndex(want, -1) {
+		spans = append(spans, span{m[2], m[3], `[^\n]+`})
+	}
+	if m := parseErrorHead.FindStringIndex(want); m != nil {
+		// Go's own line, in one of its forms; the usage line after it is
+		// compared.
+		spans = append(spans, span{0, m[1] - len("usage: "), `(?:unknown option -|option --)[^\n]+\n`})
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
+	var b strings.Builder
+	b.WriteString(`^`)
+	at := 0
+	for _, s := range spans {
+		b.WriteString(regexp.QuoteMeta(want[at:s.start]))
+		b.WriteString(s.pattern)
+		at = s.end
+	}
+	b.WriteString(regexp.QuoteMeta(want[at:]))
+	b.WriteString(`$`)
+	return regexp.MustCompile(b.String())
+}
+
+// sameText reports whether Go's text got matches the recorded text want.
+func sameText(want, got string) bool {
+	return textPattern(want).MatchString(got)
+}
+
+// sameCheckJSON reports whether Go's `check --json` output got matches the
+// recorded want. Each recorded row is rewritten in diag.Finding's key order
+// (the reference writes some references rows with the message before the
+// stage), its message replaced by Go's where Go writes it in its own words
+// (a file that cannot be read, the YAML parser's text), and the whole is
+// then compared byte for byte.
+func sameCheckJSON(t *testing.T, want, got string) bool {
+	t.Helper()
+	wantRows := decodeRows(t, want)
+	gotRows := decodeRows(t, got)
+	if gotRows == nil || len(gotRows) != len(wantRows) {
+		return false
+	}
+	rows := make([]any, 0, len(wantRows))
+	for i, w := range wantRows {
+		o := format.NewObject()
+		for _, k := range []string{"file", "check", "severity", "stage", "message"} {
+			if v, ok := w.Get(k); ok {
+				o.Set(k, v)
+			}
+		}
+		msg, _ := w.Get("message")
+		gotMsg, _ := gotRows[i].Get("message")
+		m, _ := msg.(string)
+		g, _ := gotMsg.(string)
+		check, _ := w.Get("check")
+		switch {
+		case check == "load" && regexp.MustCompile(`^E[A-Z]+: `).MatchString(m) && g != "":
+			o.Set("message", g)
+		case check == "schema" && strings.HasPrefix(m, "yaml: ") && strings.HasPrefix(g, "yaml: "):
+			o.Set("message", g)
+		case check == "schema" && strings.Contains(m, patternQuote) &&
+			strings.HasPrefix(g, m[:strings.Index(m, patternQuote)+len(patternQuote)]):
+			o.Set("message", g)
+		}
+		rows = append(rows, o)
+	}
+	text, err := indentJSON(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text == got
+}
+
+// decodeRows decodes check's JSON rows in their key order; nil when text is
+// not such an array.
+func decodeRows(t *testing.T, text string) []*format.Object {
+	t.Helper()
+	v, err := format.DecodeJSON([]byte(text))
+	if err != nil {
+		return nil
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	rows := make([]*format.Object, 0, len(list))
+	for _, item := range list {
+		o, ok := item.(*format.Object)
+		if !ok {
+			return nil
+		}
+		rows = append(rows, o)
+	}
+	return rows
+}
+
+// isCheckJSON reports whether a call is `check --json` that got as far as
+// printing its rows.
+func isCheckJSON(c goldenCall) bool {
+	return len(c.Argv) > 0 && c.Argv[0] == "check" && slices.Contains(c.Argv[1:], "--json") && c.Code != 2
+}
+
+// compareCall compares Go's call got with the recorded want under the rules
+// above, or with Go's pinned output for an expected difference.
+func compareCall(t *testing.T, file string, want, got goldenCall) {
+	t.Helper()
+	if d, ok := differenceFor(file, want.Argv); ok {
+		if got.Code != d.want.Code || got.Stdout != d.want.Stdout || got.Stderr != d.want.Stderr {
+			t.Errorf("%s %q (an expected difference: %s):\ngot  %d\n%s\n%s\nwant %d\n%s\n%s", file, want.Argv, d.why,
+				got.Code, got.Stdout, got.Stderr, d.want.Code, d.want.Stdout, d.want.Stderr)
+		}
+		if want.Code == d.want.Code && want.Stdout == d.want.Stdout && want.Stderr == d.want.Stderr {
+			t.Errorf("%s %q: listed as a difference but the reference agrees", file, want.Argv)
+		}
+		return
+	}
+	sameOut := false
+	if isCheckJSON(want) {
+		sameOut = sameCheckJSON(t, want.Stdout, got.Stdout)
+	} else {
+		sameOut = sameText(want.Stdout, got.Stdout)
+	}
+	if got.Code != want.Code || !sameOut || !sameText(want.Stderr, got.Stderr) {
+		t.Errorf("%s %q:\ngot  %d\nstdout %q\nstderr %q\nwant %d\nstdout %q\nstderr %q", file, want.Argv,
+			got.Code, got.Stdout, got.Stderr, want.Code, want.Stdout, want.Stderr)
+	}
+}
+
+// replayGolden runs every call of one golden file that keep accepts (nil
+// keeps all) and compares it; it returns how many it compared and records
+// each expected difference it met in seen.
+func replayGolden(t *testing.T, file string, keep func(argv []string) bool, seen map[string]bool) int {
+	t.Helper()
+	n := 0
+	for _, want := range readGolden(t, file) {
+		if keep != nil && !keep(want.Argv) {
+			continue
+		}
+		if _, ok := differenceFor(file, want.Argv); ok {
+			seen[file+"\x00"+strings.Join(want.Argv, "\x00")] = true
+		}
+		compareCall(t, file, want, runCLI(t, want.Argv, Options{}))
+		n++
+	}
+	return n
+}
+
+// checkDifferencesSeen fails unless every expected difference of the files
+// under prefix was met.
+func checkDifferencesSeen(t *testing.T, prefix string, seen map[string]bool) {
+	t.Helper()
+	for _, d := range differences {
+		if strings.HasPrefix(d.file, prefix) && !seen[d.file+"\x00"+strings.Join(d.argv, "\x00")] {
+			t.Errorf("the expected difference %s %q was not met", d.file, d.argv)
+		}
+	}
+}
+
+// TestCheckGoldens: `check` and `check --json` on each of the 33 golden
+// pipelines, and on a clean, a broken and a missing file together.
+func TestCheckGoldens(t *testing.T) {
+	toRoot(t)
+	seen := map[string]bool{}
+	calls := 0
+	for _, dir := range []struct {
+		name  string
+		files int
+	}{{"check/conformance", 9}, {"check/fixtures", 7}, {"check/negative", 17}} {
+		for _, file := range goldenFiles(t, dir.name, dir.files) {
+			calls += replayGolden(t, file, nil, seen)
+		}
+	}
+	calls += replayGolden(t, "check/mixed.json", nil, seen)
+	if calls != 2*33+2 {
+		t.Errorf("compared %d calls, want %d", calls, 2*33+2)
+	}
+	checkDifferencesSeen(t, "check/", seen)
+}
+
+// TestRenderGoldens: `render` and `render --current <start>` on each golden
+// pipeline that loads without a problem, and the error cases.
+func TestRenderGoldens(t *testing.T) {
+	toRoot(t)
+	seen := map[string]bool{}
+	calls := 0
+	for _, dir := range []struct {
+		name  string
+		files int
+	}{{"render/conformance", 9}, {"render/fixtures", 7}, {"render/negative", 10}} {
+		for _, file := range goldenFiles(t, dir.name, dir.files) {
+			calls += replayGolden(t, file, nil, seen)
+		}
+	}
+	calls += replayGolden(t, "render/errors.json", nil, seen)
+	if calls != 2*26+3 {
+		t.Errorf("compared %d calls, want %d", calls, 2*26+3)
+	}
+	checkDifferencesSeen(t, "render/", seen)
+}
+
+// mainSkipped are the commands whose main.json cases are not compared here.
+var mainSkipped = []string{"simulate"}
+
+// TestMainGoldens: the program's own usage cases, and each command's
+// --help and usage errors.
+func TestMainGoldens(t *testing.T) {
+	toRoot(t)
+	seen := map[string]bool{}
+	calls := replayGolden(t, "main.json", func(argv []string) bool {
+		return len(argv) == 0 || !slices.Contains(mainSkipped, argv[0])
+	}, seen)
+	if calls != 21 {
+		t.Errorf("compared %d calls, want 21", calls)
+	}
+}
+
+// The rules above, each shown to let Go's own words through and to keep
+// every other byte.
+func TestGoldenRules(t *testing.T) {
+	for _, c := range []struct {
+		name, want, got string
+		same            bool
+	}{
+		{"exact", "a\nb\n", "a\nb\n", true},
+		{"one byte", "a\nb\n", "a\nc\n", false},
+		{"read error", "x: error load ENOENT: no such file or directory, open 'x'\n", "x: error load open x: no such file or directory\n", true},
+		{"read error, other file", "x: error load ENOENT: no such file, open 'x'\n", "y: error load open y: no such file\n", false},
+		{"read error, empty", "x: error load ENOENT: no such file, open 'x'\n", "x: error load \n", false},
+		{"load problem", "x: error load stage a: unknown type\n", "x: error load stage a: unknown\n", false},
+		{"yaml", "f: error schema yaml: Map keys must be unique at line 5, column 1:\n\nstart: a\nstart: b\n^\n\ncheck: 1 errors, 0 warnings\n",
+			"f: error schema yaml: map keys must be unique\ncheck: 1 errors, 0 warnings\n", true},
+		{"yaml, the summary still compared", "f: error schema yaml: Map keys at line 5, column 1:\n\nstart: a\n^\n\ncheck: 1 errors, 0 warnings\n",
+			"f: error schema yaml: map keys\ncheck: 2 errors, 0 warnings\n", false},
+		{"yaml, one line", "f: error schema yaml: bad\ng: info policy x\n", "f: error schema yaml: worse\ng: info policy x\n", true},
+		{"yaml, not a file name", "f.yaml: error graph [a] no end\n", "f.yaml: error graph [a] no exit\n", false},
+		{"pattern", "f: error schema /p: invalid pattern: Invalid regular expression: /(/: Unterminated group\n",
+			"f: error schema /p: invalid pattern: error parsing regexp: missing closing )\n", true},
+		{"pattern, the path still compared", "f: error schema /p: invalid pattern: V8\n", "f: error schema /q: invalid pattern: Go\n", false},
+		{"parse error", "Option '--current' argument is ambiguous.\nDid you forget?\nTo specify use '--current=-XYZ'.\nusage: sekaisen render <file>\n",
+			"option --current needs a value; to give one that starts with a dash, write --current=-x\nusage: sekaisen render <file>\n", true},
+		{"parse error, unknown option", "Unknown option '--nope'. To specify …\nusage: u\n", "unknown option --nope\nusage: u\n", true},
+		{"parse error, Node's text", "Unknown option '--nope'. To specify …\nusage: u\n", "Unknown option '--nope'\nusage: u\n", false},
+		{"parse error, two lines", "Unknown option '--nope'.\nusage: u\n", "unknown option --nope\nmore\nusage: u\n", false},
+		{"parse error, the usage still compared", "Unknown option '--nope'.\nusage: u\n", "unknown option --nope\nusage: v\n", false},
+		{"value error", "--max-depth takes a whole number\nusage: u\n", "unknown option --max-depth\nusage: u\n", false},
+		{"store usage", "x\n" + referenceStoreUsage + "y\n", "x\n" + goStoreUsage + "y\n", true},
+		{"store usage, the reference's", "x\n" + referenceStoreUsage + "y\n", "x\n" + referenceStoreUsage + "y\n", false},
+	} {
+		if got := sameText(c.want, c.got); got != c.same {
+			t.Errorf("%s: sameText = %v", c.name, got)
+		}
+	}
+}
+
+func TestGoldenCheckJSONRule(t *testing.T) {
+	row := func(keys ...string) string {
+		values := map[string]string{"file": "f", "check": "references", "severity": "error", "stage": "a", "message": "m"}
+		var b strings.Builder
+		b.WriteString("  {\n")
+		for i, k := range keys {
+			b.WriteString(`    "` + k + `": "` + values[k] + `"`)
+			if i < len(keys)-1 {
+				b.WriteByte(',')
+			}
+			b.WriteByte('\n')
+		}
+		b.WriteString("  }")
+		return b.String()
+	}
+	reference := "[\n" + row("file", "check", "severity", "message", "stage") + "\n]\n"
+	finding := "[\n" + row("file", "check", "severity", "stage", "message") + "\n]\n"
+	if !sameCheckJSON(t, reference, finding) {
+		t.Error("the reference's key order is not read as diag.Finding's")
+	}
+	if sameCheckJSON(t, reference, reference) {
+		t.Error("Go's rows in the reference's order pass")
+	}
+	if sameCheckJSON(t, finding, strings.Replace(finding, `"m"`, `"n"`, 1)) {
+		t.Error("a message is not compared")
+	}
+	if sameCheckJSON(t, finding, strings.Replace(finding, "\n  }", "}", 1)) {
+		t.Error("the bytes are not compared")
+	}
+	if sameCheckJSON(t, finding, "[]\n") || sameCheckJSON(t, finding, "{}") || sameCheckJSON(t, finding, "[1]") || sameCheckJSON(t, finding, "nope") {
+		t.Error("other JSON passes")
+	}
+	load := `[
+  {
+    "file": "x",
+    "check": "load",
+    "severity": "error",
+    "message": "ENOENT: no such file or directory, open 'x'"
+  }
+]
+`
+	if !sameCheckJSON(t, load, strings.Replace(load, "ENOENT: no such file or directory, open 'x'", "open x: no such file or directory", 1)) {
+		t.Error("Go's read error is refused")
+	}
+	if sameCheckJSON(t, load, strings.Replace(load, `"file": "x"`, `"file": "y"`, 1)) {
+		t.Error("the file of a read error is not compared")
+	}
+}
