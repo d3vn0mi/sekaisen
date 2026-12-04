@@ -62,6 +62,16 @@ const (
 	codeInFailedTransaction  = "25P02"
 )
 
+// txOptions are the options of the store's transactions: READ COMMITTED, or
+// REPEATABLE READ READ ONLY for a store opened with Inspect, so one InTx
+// reads one snapshot and cannot write.
+func (s *Store) txOptions() pgx.TxOptions {
+	if s.readOnly {
+		return pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	}
+	return pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
+}
+
 // inTx runs fn once in one READ COMMITTED transaction, named explicitly so a
 // server or session default of another level changes nothing. It commits
 // when fn returns nil and rolls back when fn returns an error, panics or
@@ -76,7 +86,7 @@ func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx *pgTx)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	ptx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	ptx, err := s.pool.BeginTx(ctx, s.txOptions())
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

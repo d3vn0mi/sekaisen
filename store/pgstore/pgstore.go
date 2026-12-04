@@ -73,6 +73,8 @@ type Store struct {
 	name    string // the schema name, for the advisory lock key
 	channel string
 	closed  atomic.Bool
+	// readOnly makes every transaction REPEATABLE READ READ ONLY (Inspect).
+	readOnly bool
 }
 
 // Open checks the server, creates or migrates the schema, and returns the
@@ -180,17 +182,45 @@ func Attach(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) 
 	if pool == nil {
 		return nil, errors.New("pgstore: Attach needs a pool")
 	}
-	if o.Schema == "" {
-		o.Schema = defaultSchema
-	}
-	if !schemaPattern.MatchString(o.Schema) || strings.HasPrefix(o.Schema, "pg_") {
-		return nil, fmt.Errorf("pgstore: schema %q must match %s and not start with pg_, which PostgreSQL reserves", o.Schema, schemaPattern)
-	}
 	if !harnessPattern.MatchString(o.Harness) {
 		return nil, fmt.Errorf("pgstore: harness %q must match %s", o.Harness, harnessPattern)
 	}
 	if o.Owner == "" {
 		return nil, errors.New("pgstore: Attach needs Options.Owner, the role that owns the schema")
+	}
+	return attachTo(ctx, pool, o, false)
+}
+
+// Inspect opens a schema that already exists for an operator's tool that only
+// reads it: it checks what Attach checks except the harness name, which it
+// neither needs nor compares, and every transaction of the returned store is
+// REPEATABLE READ READ ONLY, so one InTx reads one snapshot and any write
+// fails with SQLSTATE 25006. The owner is checked against o.Owner when it is
+// set and otherwise as Open does, a role the current user is a member of. The
+// role needs USAGE on the schema and SELECT on its tables, nothing more. It
+// never creates or migrates anything, waits while an Open holds the schema's
+// lock, and leaves the pool to the host, as Attach does.
+func Inspect(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) {
+	if pool == nil {
+		return nil, errors.New("pgstore: Inspect needs a pool")
+	}
+	return attachTo(ctx, pool, o, true)
+}
+
+// attachTo is what Attach and Inspect share: both check the server, wait for
+// Open's lock and require a schema at exactly the version this sekaisen
+// writes. Attach also checks the harness and the owner it is given; Inspect
+// returns a read-only store.
+func attachTo(ctx context.Context, pool *pgxpool.Pool, o Options, inspect bool) (*Store, error) {
+	verb := "attach"
+	if inspect {
+		verb = "inspect"
+	}
+	if o.Schema == "" {
+		o.Schema = defaultSchema
+	}
+	if !schemaPattern.MatchString(o.Schema) || strings.HasPrefix(o.Schema, "pg_") {
+		return nil, fmt.Errorf("pgstore: schema %q must match %s and not start with pg_, which PostgreSQL reserves", o.Schema, schemaPattern)
 	}
 	migrations, err := loadMigrations()
 	if err != nil {
@@ -199,7 +229,7 @@ func Attach(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) 
 	latest := migrations[len(migrations)-1].version
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return nil, fmt.Errorf("pgstore: attach: begin: %w", err)
+		return nil, fmt.Errorf("pgstore: %s: begin: %w", verb, err)
 	}
 	defer rollback(ctx, tx)
 	if err := checkServer(ctx, tx); err != nil {
@@ -208,16 +238,21 @@ func Attach(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) 
 	// Open's lock, shared: an Open that is migrating the schema is waited
 	// for, so the version read below is the one it committed.
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('sekaisen:' || $1::text, 0))`, o.Schema); err != nil {
-		return nil, fmt.Errorf("pgstore: attach: lock: %w", err)
+		return nil, fmt.Errorf("pgstore: %s: lock: %w", verb, err)
 	}
 	var exists bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)`, o.Schema).Scan(&exists); err != nil {
-		return nil, fmt.Errorf("pgstore: attach: look for schema: %w", err)
+		return nil, fmt.Errorf("pgstore: %s: look for schema: %w", verb, err)
 	}
 	if !exists {
 		return nil, fmt.Errorf("pgstore: schema %s does not exist; the program that owns it must Open it first", o.Schema)
 	}
-	if err := checkOwnedBy(ctx, tx, o.Schema, o.Owner); err != nil {
+	if inspect && o.Owner == "" {
+		err = checkOwners(ctx, tx, o.Schema)
+	} else {
+		err = checkOwnedBy(ctx, tx, o.Schema, o.Owner)
+	}
+	if err != nil {
 		return nil, err
 	}
 	quoted := pgx.Identifier{o.Schema}.Sanitize()
@@ -232,10 +267,10 @@ func Attach(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error) 
 		return nil, fmt.Errorf("pgstore: schema %s is at version %d, older than this sekaisen's version %d; the program that owns it must Open it to migrate", o.Schema, current, latest)
 	case current > latest:
 		return nil, fmt.Errorf("pgstore: schema %s is at version %d, written by a newer sekaisen than this one (version %d)", o.Schema, current, latest)
-	case recorded != o.Harness:
+	case !inspect && recorded != o.Harness:
 		return nil, fmt.Errorf("pgstore: schema %s is bound to harness %q, not %q", o.Schema, recorded, o.Harness)
 	}
-	return &Store{pool: pool, schema: quoted, name: o.Schema, channel: o.Schema + channelSuffix}, nil
+	return &Store{pool: pool, schema: quoted, name: o.Schema, channel: o.Schema + channelSuffix, readOnly: inspect}, nil
 }
 
 // Channel is the NOTIFY channel of the schema: "<schema>_transitions". Its
