@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -504,6 +505,102 @@ func TestExploreGoldens(t *testing.T) {
 		t.Errorf("compared %d calls, want %d", calls, want)
 	}
 	checkDifferencesSeen(t, "explore/", seen)
+}
+
+// rawID is an id the engine draws, as the golden generator finds one.
+var rawID = regexp.MustCompile(`\b[rs]_[0-9A-HJKMNP-TV-Z]{12}\b`)
+
+// idNumbers numbers ids as the golden generator does: r_<n> and s_<n>,
+// counted per prefix in the order each id first appears.
+type idNumbers struct {
+	n    map[string]string
+	next map[byte]int
+}
+
+func newIDNumbers() *idNumbers {
+	return &idNumbers{n: map[string]string{}, next: map[byte]int{}}
+}
+
+// normalise replaces each id in text by its number, numbering new ones.
+func (m *idNumbers) normalise(text string) string {
+	return rawID.ReplaceAllStringFunc(text, func(raw string) string {
+		if _, ok := m.n[raw]; !ok {
+			m.next[raw[0]]++
+			m.n[raw] = raw[:2] + strconv.Itoa(m.next[raw[0]])
+		}
+		return m.n[raw]
+	})
+}
+
+// replayStore replays the calls of files, in order, on fx's store through
+// Options.OpenStore, and compares stdout, stderr and the exit code; it
+// returns how many calls it compared. The recorded argv names the store
+// <store> and the runs by number: each call is rebuilt with a connection
+// string the checks before the open accept and the engine's own ids. Ids are
+// numbered in the generator's scan order, one numbering for all of files:
+// each call's argv, then its stdout, then its stderr. The gated run comes
+// first in both stores (in the first runs listing, or in the first status
+// call's argv), which the numbering must confirm.
+func replayStore(t *testing.T, fx storeFixture, files ...string) int {
+	t.Helper()
+	ids := newIDNumbers()
+	byNumber := map[string]string{"r_1": fx.gated, "r_2": fx.done}
+	op := &opener{st: fx.st}
+	seen := map[string]bool{}
+	n := 0
+	for _, file := range files {
+		for _, want := range readGolden(t, file) {
+			if _, ok := differenceFor(file, want.Argv); ok {
+				seen[file+"\x00"+strings.Join(want.Argv, "\x00")] = true
+			}
+			argv := make([]string, len(want.Argv))
+			for i, a := range want.Argv {
+				switch raw, isID := byNumber[a]; {
+				case a == "<store>":
+					argv[i] = memDSN
+				case isID:
+					argv[i] = raw
+				default:
+					argv[i] = a
+				}
+			}
+			got := runCLI(t, argv, op.options())
+			for _, a := range argv {
+				ids.normalise(a)
+			}
+			got.Stdout = ids.normalise(got.Stdout)
+			got.Stderr = ids.normalise(got.Stderr)
+			got.Argv = want.Argv
+			compareCall(t, file, want, got)
+			n++
+		}
+	}
+	for number, raw := range byNumber {
+		if ids.n[raw] != number {
+			t.Errorf("%q: run %s was numbered %q, want %s", files, raw, ids.n[raw], number)
+		}
+	}
+	checkDifferencesSeen(t, "store/", seen)
+	return n
+}
+
+// TestStoreGoldens: runs and status on the store scenario, played by the
+// engine on a memstore, and status on its control-character variant.
+func TestStoreGoldens(t *testing.T) {
+	fx := makeStore(t, fixtureOptions{})
+	control := makeControlStore(t)
+	toRoot(t)
+	files := goldenFiles(t, "store", 3)
+	if !slices.Equal(files, []string{"store/control-chars.json", "store/runs.json", "store/status.json"}) {
+		t.Fatalf("store goldens %q", files)
+	}
+	calls := replayStore(t, fx, "store/runs.json", "store/status.json")
+	if calls != 7+9 {
+		t.Errorf("compared %d calls on the scenario's store, want %d", calls, 7+9)
+	}
+	if calls := replayStore(t, control, "store/control-chars.json"); calls != 4 {
+		t.Errorf("compared %d calls on the control-character store, want 4", calls)
+	}
 }
 
 // The rules above, each shown to let Go's own words through and to keep
