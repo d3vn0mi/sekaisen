@@ -223,6 +223,27 @@ func TestExplorePruningKeepsFindings(t *testing.T) {
 	}
 }
 
+// TestExplorePruningAfterAnAnswer: a deploy entered after an operator's
+// answer is not ungated, so it does not split the state where the two ways
+// into m meet. The reference explores gated-merge in 36 paths.
+func TestExplorePruningAfterAnAnswer(t *testing.T) {
+	r := explored(t, handwritten(t, "gated-merge"), exploreLimits)
+	equal(t, "paths", r.Paths, 36)
+	equal(t, "problems", r.Problems, []ExploreProblem{})
+	equal(t, "untaken", r.Coverage.Untaken, []string{})
+}
+
+// TestExplorePruningBranchedOnce: a state branched once is not branched
+// again, even by a later path that reaches it with ticks to spare. The
+// slow way into m (a poll gate's two hours) is explored first; the fast
+// way reaches the same state later. The reference explores slow-merge in
+// 20 paths at these bounds.
+func TestExplorePruningBranchedOnce(t *testing.T) {
+	r := explored(t, handwritten(t, "slow-merge"), ExploreOptions{MaxDepth: 8, MaxPaths: 2000, MaxSteps: 15})
+	equal(t, "paths", r.Paths, 20)
+	equal(t, "truncated", r.Truncated, false)
+}
+
 func TestExploreErrors(t *testing.T) {
 	ctx := context.Background()
 	l := exploreFixture(t, "review-loop")

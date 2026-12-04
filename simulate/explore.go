@@ -186,14 +186,16 @@ func Explore(ctx context.Context, l *format.Loaded, o ExploreOptions) (*ExploreR
 				}
 				branched[step.state] = depth
 			}
-			way := make([]int, depth, depth+1)
-			for i, s := range steps[:depth] {
-				way[i] = s.chosen
-			}
 			for c := range step.choices {
-				if c != step.chosen {
-					children = append(children, append(slices.Clone(way), c))
+				if c == step.chosen {
+					continue
 				}
+				child := make([]int, depth+1)
+				for i, s := range steps[:depth] {
+					child[i] = s.chosen
+				}
+				child[depth] = c
+				children = append(children, child)
 			}
 		}
 		slices.Reverse(children)

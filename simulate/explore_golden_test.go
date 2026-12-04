@@ -90,7 +90,7 @@ func loadDefinition(t *testing.T, file string) *format.Loaded {
 // cli/explore: the indented result is the call's stdout, and a search that
 // failed fails with the text the command printed after "error explore ".
 func TestExploreGoldens(t *testing.T) {
-	want := map[string]int{"conformance": 9, "fixtures": 7, "handwritten": 3}
+	want := map[string]int{"conformance": 9, "fixtures": 7, "handwritten": 5}
 	for source, n := range want {
 		files, err := filepath.Glob(filepath.Join(goldenDir, "cli", "explore", source, "*.json"))
 		if err != nil {
