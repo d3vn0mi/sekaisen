@@ -48,6 +48,13 @@ type Options struct {
 // migration in progress (a shared lock on Open's key) (build step 5).
 func Attach(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error)
 
+// Inspect opens an existing schema read-only, for an operator's tool: it checks what Attach checks
+// except the harness name, checks the owner against o.Owner when it is set and otherwise as Open
+// does, and every transaction of the returned store is REPEATABLE READ READ ONLY, so one InTx reads
+// one snapshot and any write fails (SQLSTATE 25006). The role needs USAGE on the schema and SELECT on
+// its tables; nothing else (build step 6, `SPEC-cli.md`).
+func Inspect(ctx context.Context, pool *pgxpool.Pool, o Options) (*Store, error)
+
 func (s *Store) Channel() string
 
 func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error) error
@@ -236,7 +243,7 @@ transactions that sent a `NOTIFY` database-wide, which every program on the data
 at this scale); run owners and workspaces, which would let
 programs with different harnesses share one schema; a pipeline whose stages run on different
 harnesses (a routing adapter, not a store change); connection settings (timeouts, pool size), which stay the host's through the pool it
-passes; a read-only open.
+passes. (A read-only open, deferred here, is `Inspect`, added in build step 6.)
 
 ## Decisions
 
