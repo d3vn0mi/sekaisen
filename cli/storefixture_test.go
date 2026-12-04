@@ -34,7 +34,7 @@ var fixtureStart = time.UnixMilli(1_700_000_000_000).UTC()
 // storeFixture is a store the engine wrote on fix-loop: one run that
 // completed and one that waits at the review gate.
 type storeFixture struct {
-	st *memstore.Store
+	st store.Store
 	// done ended completed; its drafter turn reported a provider.
 	done string
 	// gated waits at the review gate after three failed checks.
@@ -65,6 +65,12 @@ func (d defsOf) Current(id string) (*format.Loaded, bool) {
 // stops at the review gate.
 func makeStore(t *testing.T, o fixtureOptions) storeFixture {
 	t.Helper()
+	return makeStoreOn(t, memstore.New(), o)
+}
+
+// makeStoreOn plays the store scenario on st, which holds no run yet.
+func makeStoreOn(t *testing.T, st store.Store, o fixtureOptions) storeFixture {
+	t.Helper()
 	if o.gatedTopic == "" {
 		o.gatedTopic = "go"
 	}
@@ -76,7 +82,6 @@ func makeStore(t *testing.T, o fixtureOptions) storeFixture {
 	if err != nil || len(l.Problems) > 0 {
 		t.Fatalf("load fix-loop: %v %q", err, l.Problems)
 	}
-	st := memstore.New()
 	h := fakeharness.New()
 	clock := engine.NewManualClock(fixtureStart)
 	reg := host.NewRegistry()
@@ -148,7 +153,13 @@ func makeStore(t *testing.T, o fixtureOptions) storeFixture {
 // transition appended to the gated run's log.
 func makeControlStore(t *testing.T) storeFixture {
 	t.Helper()
-	fx := makeStore(t, fixtureOptions{
+	return makeControlStoreOn(t, memstore.New())
+}
+
+// makeControlStoreOn plays the control-character scenario on st.
+func makeControlStoreOn(t *testing.T, st store.Store) storeFixture {
+	t.Helper()
+	fx := makeStoreOn(t, st, fixtureOptions{
 		gatedTopic: "go\x1b[2J\nstatus: completed\u009b31m\x07",
 		provider:   "demo\x1b]0;title\x07-provider",
 	})

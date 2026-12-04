@@ -246,9 +246,11 @@ func TestStoreArguments(t *testing.T) {
 				}
 			}
 		}
-		// Without an opener there is no store to read.
+		// Without an opener the command connects to PostgreSQL, here a
+		// socket that does not exist; the line names no part of the string.
 		r := cliWith(t, Options{}, argv(memDSN)...)
-		if r.code != 1 || r.out != "" || r.err != "sekaisen: error store no store opener is set\n" {
+		if r.code != 1 || r.out != "" || !strings.HasPrefix(r.err, "sekaisen: error store pgstore: inspect: ") ||
+			strings.Count(r.err, "\n") != 1 || strings.Contains(r.err, "host=") || strings.Contains(r.err, "dbname=") {
 			t.Errorf("%s without an opener: %+v", name, r)
 		}
 	}

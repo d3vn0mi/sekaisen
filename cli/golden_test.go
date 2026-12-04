@@ -532,39 +532,64 @@ func (m *idNumbers) normalise(text string) string {
 	})
 }
 
+// storeCaller runs a store golden's calls on one store: dsn replaces the
+// recorded <store>, extra is appended to each call's arguments (a schema
+// and an owner, which the recorded calls leave to their defaults), and run
+// runs the call.
+type storeCaller struct {
+	dsn   string
+	extra []string
+	run   func(t *testing.T, argv []string) goldenCall
+}
+
+// memCaller runs the calls on fx's memstore through Options.OpenStore.
+func memCaller(fx storeFixture) storeCaller {
+	op := &opener{st: fx.st}
+	return storeCaller{dsn: memDSN, run: func(t *testing.T, argv []string) goldenCall {
+		t.Helper()
+		return runCLI(t, argv, op.options())
+	}}
+}
+
 // replayStore replays the calls of files, in order, on fx's store through
 // Options.OpenStore, and compares stdout, stderr and the exit code; it
-// returns how many calls it compared. The recorded argv names the store
-// <store> and the runs by number: each call is rebuilt with a connection
-// string the checks before the open accept and the engine's own ids. Ids are
-// numbered in the generator's scan order, one numbering for all of files:
-// each call's argv, then its stdout, then its stderr. The gated run comes
-// first in both stores (in the first runs listing, or in the first status
-// call's argv), which the numbering must confirm. Each expected difference
-// it meets is recorded in seen.
+// returns how many calls it compared. Each expected difference it meets is
+// recorded in seen.
 func replayStore(t *testing.T, fx storeFixture, seen map[string]bool, files ...string) int {
+	t.Helper()
+	return replayStoreWith(t, fx, memCaller(fx), seen, files...)
+}
+
+// replayStoreWith is replayStore through c. The recorded argv names the
+// store <store> and the runs by number: each call is rebuilt with c's
+// connection string and the engine's own ids. Ids are numbered in the
+// generator's scan order, one numbering for all of files: each call's argv,
+// then its stdout, then its stderr. The gated run comes first in both stores
+// (in the first runs listing, or in the first status call's argv), which the
+// numbering must confirm.
+func replayStoreWith(t *testing.T, fx storeFixture, c storeCaller, seen map[string]bool, files ...string) int {
 	t.Helper()
 	ids := newIDNumbers()
 	byNumber := map[string]string{"r_1": fx.gated, "r_2": fx.done}
-	op := &opener{st: fx.st}
 	n := 0
 	for _, file := range files {
 		for _, want := range readGolden(t, file) {
 			if _, ok := differenceFor(file, want.Argv); ok {
 				seen[file+"\x00"+strings.Join(want.Argv, "\x00")] = true
 			}
-			argv := make([]string, len(want.Argv))
+			argv := make([]string, len(want.Argv), len(want.Argv)+len(c.extra))
 			for i, a := range want.Argv {
 				switch raw, isID := byNumber[a]; {
 				case a == "<store>":
-					argv[i] = memDSN
+					argv[i] = c.dsn
 				case isID:
 					argv[i] = raw
 				default:
 					argv[i] = a
 				}
 			}
-			got := runCLI(t, argv, op.options())
+			argv = append(argv, c.extra...)
+			got := c.run(t, argv)
 			for _, a := range argv {
 				ids.normalise(a)
 			}

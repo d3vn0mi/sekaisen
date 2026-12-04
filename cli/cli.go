@@ -24,7 +24,10 @@ type IO struct{ Out, Err io.Writer }
 // binary's.
 type Options struct {
 	// OpenStore opens the store runs and status read. Nil opens PostgreSQL
-	// read-only. Tests pass one that returns a memstore.
+	// read-only: a pool of one connection on the --store string and
+	// pgstore.Inspect on the schema, 30 s for connecting and the schema's
+	// checks, the pool closed once the command has read. Tests pass one that
+	// returns a memstore.
 	OpenStore func(ctx context.Context, s StoreFlags) (store.Store, func(), error)
 }
 

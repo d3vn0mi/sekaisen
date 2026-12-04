@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/d3vn0mi/sekaisen/internal/pgdsn"
 	"github.com/d3vn0mi/sekaisen/store"
+	"github.com/d3vn0mi/sekaisen/store/pgstore"
 )
 
 // defaultSchema is the schema runs and status read when --schema is absent,
@@ -21,8 +23,9 @@ const defaultSchema = "sekaisen"
 // the environment is not.
 const refusedStoreLine = "sekaisen: --store carries a password; give it through PGPASSWORD, a passfile (PGPASSFILE) or peer authentication instead"
 
-// errNoOpener is what a store open without an opener answers.
-var errNoOpener = errors.New("no store opener is set")
+// openTimeout bounds connecting to PostgreSQL and checking the schema.
+// The reads that follow are bounded by the caller's context only.
+var openTimeout = 30 * time.Second
 
 // withStoreOptions is opts with the store flags runs and status share.
 func withStoreOptions(opts optionSet) optionSet {
@@ -71,14 +74,55 @@ func (c command) openStore(ctx context.Context, f StoreFlags, o Options) (st sto
 	if hasPassword {
 		return nil, nil, c.usageError(refusedStoreLine), true
 	}
-	if o.OpenStore == nil {
-		return nil, nil, emit(c.std.Err, storePrefix(f)+errNoOpener.Error()+"\n", 1), true
+	open := o.OpenStore
+	if open == nil {
+		open = openPostgres
 	}
-	st, closeStore, err = o.OpenStore(ctx, f)
+	st, closeStore, err = open(ctx, f)
 	if err != nil {
 		return nil, nil, emit(c.std.Err, storePrefix(f)+openError(err, f.DSN)+"\n", 1), true
 	}
 	return st, closeStore, 0, false
+}
+
+// openPostgres is the opener of Options{}: a pool of one connection on
+// f.DSN and pgstore.Inspect on f.Schema, so every transaction is REPEATABLE
+// READ READ ONLY. Connecting and the schema's checks get openTimeout; the
+// pool is closed when the open fails and by the returned close otherwise.
+// Its errors are openError's to word: the parser's, which quote the string,
+// are returned as they are so it can recognise them.
+func openPostgres(ctx context.Context, f StoreFlags) (store.Store, func(), error) {
+	cfg, err := poolConfig(f.DSN)
+	if err != nil {
+		return nil, nil, err
+	}
+	octx, cancel := context.WithTimeout(ctx, openTimeout)
+	defer cancel()
+	pool, err := pgxpool.NewWithConfig(octx, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := pgstore.Inspect(octx, pool, pgstore.Options{Schema: f.Schema, Owner: f.Owner})
+	if err != nil {
+		pool.Close()
+		return nil, nil, err
+	}
+	return st, func() {
+		_ = st.Close() // only marks the store closed; it holds nothing else
+		pool.Close()
+	}, nil
+}
+
+// poolConfig is the pool the default opener connects with: one connection,
+// since a command reads in a single transaction.
+func poolConfig(dsn string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	cfg.MaxConns = 1
+	cfg.MinConns = 0
+	return cfg, nil
 }
 
 // openError is the text of an opener's error. pgx's own parsers quote the
