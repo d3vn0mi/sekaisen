@@ -1,0 +1,23 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "testdata/ts-golden-src/explore/gated-merge/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 0,
+    "stdout": "explore: 36 paths, 0 problems\nedges: 9/9\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "testdata/ts-golden-src/explore/gated-merge/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 36,\n  \"truncated\": false,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"g.approve\",\n      \"g.reject\",\n      \"g.on_timeout\",\n      \"c.go\",\n      \"c.alt\",\n      \"rel.shipped\",\n      \"x.ok\",\n      \"m.ok\",\n      \"m.bad\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  }
+]

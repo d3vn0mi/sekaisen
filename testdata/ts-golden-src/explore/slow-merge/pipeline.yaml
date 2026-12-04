@@ -1,0 +1,47 @@
+format: 1
+id: slow-merge
+title: Two ways into one stage, one of them slow
+version: 1
+defaults:
+  deadline: 30m
+start: c
+stages:
+  c:
+    type: check
+    check: demo.ready
+    outcomes:
+      skip: done
+      slow: pg
+      fast: x
+  pg:
+    type: gate
+    poll: { fact: demo.merged, every: 10m }
+    timeout: 2h
+    on_timeout: { next: m }
+    outcomes:
+      merged: { next: failed }
+  x:
+    type: agent
+    agent: drafter
+    session: run
+    brief: briefs/step.md
+    outcomes:
+      ok: { next: m }
+  m:
+    type: agent
+    agent: checker
+    session: run
+    brief: briefs/step.md
+    outcomes:
+      ok: { next: n }
+      bad: { next: failed }
+  n:
+    type: agent
+    agent: publisher
+    session: run
+    brief: briefs/step.md
+    outcomes:
+      ok: { next: done }
+      bad: { next: failed }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }

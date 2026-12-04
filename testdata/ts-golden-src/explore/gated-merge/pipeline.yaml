@@ -1,0 +1,48 @@
+format: 1
+id: gated-merge
+title: An operator gate, then two ways into one stage, one through a deploy
+version: 1
+defaults:
+  deadline: 30m
+start: g
+stages:
+  g:
+    type: gate
+    who: operator
+    prompt: "Go?"
+    timeout: 24h
+    on_timeout: { next: failed }
+    outcomes:
+      approve: { next: c }
+      reject: { next: failed }
+  c:
+    type: check
+    check: demo.ready
+    outcomes:
+      go: rel
+      alt: x
+  rel:
+    type: agent
+    agent: publisher
+    session: run
+    brief: briefs/step.md
+    deploys: true
+    outcomes:
+      shipped: { next: m }
+  x:
+    type: agent
+    agent: drafter
+    session: run
+    brief: briefs/step.md
+    outcomes:
+      ok: { next: m }
+  m:
+    type: agent
+    agent: checker
+    session: run
+    brief: briefs/step.md
+    outcomes:
+      ok: { next: done }
+      bad: { next: failed }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }

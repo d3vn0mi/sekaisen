@@ -1,0 +1,52 @@
+[
+  {
+    "argv": [
+      "simulate",
+      "testdata/ts-golden-src/explore/slow-merge/pipeline.yaml",
+      "--explore"
+    ],
+    "code": 0,
+    "stdout": "explore: 38 paths, 0 problems\nedges: 10/10\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "testdata/ts-golden-src/explore/slow-merge/pipeline.yaml",
+      "--explore",
+      "--json"
+    ],
+    "code": 0,
+    "stdout": "{\n  \"paths\": 38,\n  \"truncated\": false,\n  \"problems\": [],\n  \"coverage\": {\n    \"taken\": [\n      \"c.skip\",\n      \"c.slow\",\n      \"c.fast\",\n      \"pg.merged\",\n      \"pg.on_timeout\",\n      \"x.ok\",\n      \"m.ok\",\n      \"m.bad\",\n      \"n.ok\",\n      \"n.bad\"\n    ],\n    \"untaken\": []\n  }\n}\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "testdata/ts-golden-src/explore/slow-merge/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "8",
+      "--max-steps",
+      "15"
+    ],
+    "code": 1,
+    "stdout": "explore: 20 paths, 6 problems\nproblem: step_limit at n (1 path): c:slow → pg:~timeout → m:ok\nproblem: step_limit at m (5 paths): c:slow → pg:~timeout → m:~no_result\nedges: 9/10\nuntaken: n.bad\n",
+    "stderr": ""
+  },
+  {
+    "argv": [
+      "simulate",
+      "testdata/ts-golden-src/explore/slow-merge/pipeline.yaml",
+      "--explore",
+      "--max-depth",
+      "8",
+      "--max-steps",
+      "15",
+      "--json"
+    ],
+    "code": 1,
+    "stdout": "{\n  \"paths\": 20,\n  \"truncated\": false,\n  \"problems\": [\n    {\n      \"path\": [\n        \"c:slow\",\n        \"pg:~timeout\",\n        \"m:ok\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"n\"\n    },\n    {\n      \"path\": [\n        \"c:slow\",\n        \"pg:~timeout\",\n        \"m:~no_result\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"m\"\n    },\n    {\n      \"path\": [\n        \"c:slow\",\n        \"pg:~timeout\",\n        \"m:~turn_error\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"m\"\n    },\n    {\n      \"path\": [\n        \"c:slow\",\n        \"pg:~timeout\",\n        \"m:~timeout\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"m\"\n    },\n    {\n      \"path\": [\n        \"c:slow\",\n        \"pg:~timeout\",\n        \"m:~lost\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"m\"\n    },\n    {\n      \"path\": [\n        \"c:slow\",\n        \"pg:~timeout\",\n        \"m:~usage_limited\"\n      ],\n      \"problem\": \"step_limit\",\n      \"stage\": \"m\"\n    }\n  ],\n  \"coverage\": {\n    \"taken\": [\n      \"c.skip\",\n      \"c.slow\",\n      \"c.fast\",\n      \"pg.merged\",\n      \"pg.on_timeout\",\n      \"x.ok\",\n      \"m.ok\",\n      \"m.bad\",\n      \"n.ok\"\n    ],\n    \"untaken\": [\n      \"n.bad\"\n    ]\n  }\n}\n",
+    "stderr": ""
+  }
+]

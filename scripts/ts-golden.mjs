@@ -1776,6 +1776,34 @@ const LIMITS = { maxDepth: 40, maxPaths: 2000 };
   );
 }
 
+// Two hand-written definitions pin the pruning where no fixture does: an
+// operator's answer ends the collection of ungated deploys (gated-merge: the
+// deploy entered after it must not split the two ways into m), and a state
+// already branched is not branched again by a later path with ticks to spare
+// (slow-merge, at its own bounds: the slow way reaches m first, the fast way
+// later with fewer ticks used).
+const SLOW_MERGE_BOUNDS = ["--max-depth", "8", "--max-steps", "15"];
+{
+  const loaded = await handLoaded("gated-merge");
+  const r = await explore(loaded, LIMITS);
+  mustBe(
+    "gated-merge does not explore 36 clean paths",
+    r.paths === 36 && !r.truncated && r.problems.length === 0,
+  );
+}
+{
+  const loaded = await handLoaded("slow-merge");
+  const r = await explore(loaded, {
+    maxDepth: 8,
+    maxPaths: 2000,
+    maxSteps: 15,
+  });
+  mustBe(
+    "slow-merge does not explore 20 paths at its bounds",
+    r.paths === 20 && !r.truncated,
+  );
+}
+
 // cli/explore: the defaults, text and JSON; the fixtures also at three bounds.
 const FIXTURE_BOUNDS = [
   ["--max-depth", "0"],
@@ -1786,6 +1814,9 @@ for (const e of exploreSources) {
   const tails = [[], ["--json"]];
   if (e.source === "fixtures") {
     for (const bound of FIXTURE_BOUNDS) tails.push(bound, [...bound, "--json"]);
+  }
+  if (e.source === "handwritten" && e.name === "slow-merge") {
+    tails.push(SLOW_MERGE_BOUNDS, [...SLOW_MERGE_BOUNDS, "--json"]);
   }
   writeCli(
     `explore/${e.source}/${e.name}`,
@@ -2183,15 +2214,20 @@ temporary directory of the store still appears in a file, and when an id is raw.
 | \`cli/check/<source>/<name>.json\` | \`check <file>\` and \`check --json <file>\` for each of the ${written.length} pipelines. \`cli/check/mixed.json\`: a clean file, a broken one and \`/nonexistent/p.yaml\` in one call. |
 | \`cli/render/<source>/<name>.json\` | \`render <file>\` and \`render <file> --current <start stage>\`, for each pipeline with no load problem. \`cli/render/errors.json\`: an unknown stage, \`constructor\` (the reference reads it as a stage of every object), a missing file. |
 | \`cli/simulate/<source>/<name>.json\` | \`simulate <file> --script <script>\`, text and \`--json\`, for each simulation. \`cli/simulate/errors.json\`: each broken script of \`testdata/ts-golden-src/scripts/\`, a missing pipeline and a missing script. |
-| \`cli/explore/<source>/<name>.json\` | \`simulate <file> --explore\`, text and \`--json\`, for each conformance case and fixture and the ${handwritten.length} hand-written definitions (source \`handwritten\`); the fixtures also at \`--max-depth 0\`, \`--max-paths 3\` and \`--max-steps 1\`, text and JSON. |
+| \`cli/explore/<source>/<name>.json\` | \`simulate <file> --explore\`, text and \`--json\`, for each conformance case and fixture and the ${handwritten.length} hand-written definitions (source \`handwritten\`); the fixtures also at \`--max-depth 0\`, \`--max-paths 3\` and \`--max-steps 1\`, text and JSON; \`slow-merge\` also at \`--max-depth 8 --max-steps 15\`, text and JSON. |
 | \`cli/store/*.json\` | The store scenario below: \`runs.json\` (plain, one status, two statuses by two flags and by a comma, a status no run has, \`--limit 1\`, \`--json\`), \`status.json\` (each run as text, \`--json\`, \`--mermaid\` and both, and an unknown run) and \`control-chars.json\` (the text and JSON of both runs of a store whose agent-derived text holds control characters). |
 
-The hand-written explore definitions in \`testdata/ts-golden-src/explore/\` are the three edits
+Three of the hand-written explore definitions in \`testdata/ts-golden-src/explore/\` are the edits
 \`explore.test.ts\` makes to a definition in memory, written as files with a copy of their fixture's
 \`briefs/\`: \`review-loop-no-end\` (a failing guard: a \`no_end\` path), \`deploy-ungated-timeout\` (a gate's
 timeout leading to a deploy: a \`policy\` path through \`review:~timeout\`) and \`review-loop-unsatisfiable\`
 (fields no minimal value satisfies: \`<file>: error explore check:fail: field url: no minimal string matches pattern ^https://\`).
 The generator checks that each file loads to its in-memory edit, and that its result is what its test expects.
+Two more pin the pruning where no fixture does, each written for it: \`gated-merge\` (an operator gate,
+then two ways into \`m\`, one through a deploy: 36 clean paths, because a deploy entered after the
+operator's answer does not split the state at \`m\`) and \`slow-merge\` (a slow poll-gate way and a fast
+way into \`m\`: 20 paths at \`--max-depth 8 --max-steps 15\`, because a state branched once is not
+branched again by a later path with ticks to spare). The generator checks those counts.
 They are no pipelines of the ${written.length} above and have no folder of findings.
 
 **The store scenario.** The generator writes the store of \`test/unit/cli/store-fixture.ts\` with the
