@@ -59,7 +59,8 @@ func parseArgs(args []string, opts optionSet) (parsedArgs, error) {
 		case strings.HasPrefix(arg, "--"):
 			name, value, inline := strings.Cut(arg[2:], "=")
 			if name == "" {
-				// "--=x" is an option named "=x", as Node.js reads it.
+				// "--=x" is an option named "=x", which Node.js reads the same way
+				// (a single "=" only: "--=a=b" is its option "--" with the value "a=b").
 				name, value, inline = arg[2:], "", false
 			}
 			kind, known := opts[name]
