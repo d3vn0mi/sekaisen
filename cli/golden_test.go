@@ -380,16 +380,13 @@ func compareCall(t *testing.T, file string, want, got goldenCall) {
 	}
 }
 
-// replayGolden runs every call of one golden file that keep accepts (nil
-// keeps all) and compares it; it returns how many it compared and records
-// each expected difference it met in seen.
-func replayGolden(t *testing.T, file string, keep func(argv []string) bool, seen map[string]bool) int {
+// replayGolden runs every call of one golden file and compares it; it
+// returns how many it compared and records each expected difference it met
+// in seen.
+func replayGolden(t *testing.T, file string, seen map[string]bool) int {
 	t.Helper()
 	n := 0
 	for _, want := range readGolden(t, file) {
-		if keep != nil && !keep(want.Argv) {
-			continue
-		}
 		if _, ok := differenceFor(file, want.Argv); ok {
 			seen[file+"\x00"+strings.Join(want.Argv, "\x00")] = true
 		}
@@ -421,10 +418,10 @@ func TestCheckGoldens(t *testing.T) {
 		files int
 	}{{"check/conformance", 9}, {"check/fixtures", 7}, {"check/negative", 17}} {
 		for _, file := range goldenFiles(t, dir.name, dir.files) {
-			calls += replayGolden(t, file, nil, seen)
+			calls += replayGolden(t, file, seen)
 		}
 	}
-	calls += replayGolden(t, "check/mixed.json", nil, seen)
+	calls += replayGolden(t, "check/mixed.json", seen)
 	if calls != 2*33+2 {
 		t.Errorf("compared %d calls, want %d", calls, 2*33+2)
 	}
@@ -442,30 +439,71 @@ func TestRenderGoldens(t *testing.T) {
 		files int
 	}{{"render/conformance", 9}, {"render/fixtures", 7}, {"render/negative", 10}} {
 		for _, file := range goldenFiles(t, dir.name, dir.files) {
-			calls += replayGolden(t, file, nil, seen)
+			calls += replayGolden(t, file, seen)
 		}
 	}
-	calls += replayGolden(t, "render/errors.json", nil, seen)
+	calls += replayGolden(t, "render/errors.json", seen)
 	if calls != 2*26+3 {
 		t.Errorf("compared %d calls, want %d", calls, 2*26+3)
 	}
 	checkDifferencesSeen(t, "render/", seen)
 }
 
-// mainSkipped are the commands whose main.json cases are not compared here.
-var mainSkipped = []string{"simulate"}
-
 // TestMainGoldens: the program's own usage cases, and each command's
 // --help and usage errors.
 func TestMainGoldens(t *testing.T) {
 	toRoot(t)
 	seen := map[string]bool{}
-	calls := replayGolden(t, "main.json", func(argv []string) bool {
-		return len(argv) == 0 || !slices.Contains(mainSkipped, argv[0])
-	}, seen)
-	if calls != 21 {
-		t.Errorf("compared %d calls, want 21", calls)
+	calls := replayGolden(t, "main.json", seen)
+	if calls != 47 {
+		t.Errorf("compared %d calls, want 47", calls)
 	}
+	checkDifferencesSeen(t, "main.json", seen)
+}
+
+// TestSimulateGoldens: `simulate --script`, text and --json, for each
+// conformance case and fixture script, and the script and load errors.
+func TestSimulateGoldens(t *testing.T) {
+	toRoot(t)
+	seen := map[string]bool{}
+	calls := 0
+	for _, dir := range []struct {
+		name  string
+		files int
+	}{{"simulate/conformance", 9}, {"simulate/fixtures/fix-loop", 2}} {
+		for _, file := range goldenFiles(t, dir.name, dir.files) {
+			calls += replayGolden(t, file, seen)
+		}
+	}
+	if calls != 2*11 {
+		t.Errorf("compared %d scripted calls, want %d", calls, 2*11)
+	}
+	if n := replayGolden(t, "simulate/errors.json", seen); n != 17 {
+		t.Errorf("compared %d error calls, want 17", n)
+	}
+	checkDifferencesSeen(t, "simulate/", seen)
+}
+
+// TestExploreGoldens: `simulate --explore`, text and --json, at the defaults
+// for every conformance case, fixture and hand-written definition, and for
+// the fixtures also with --max-depth 0, --max-paths 3 and --max-steps 1, and
+// slow-merge with --max-depth 8 --max-steps 15.
+func TestExploreGoldens(t *testing.T) {
+	toRoot(t)
+	seen := map[string]bool{}
+	calls := 0
+	for _, dir := range []struct {
+		name  string
+		files int
+	}{{"explore/conformance", 9}, {"explore/fixtures", 7}, {"explore/handwritten", 5}} {
+		for _, file := range goldenFiles(t, dir.name, dir.files) {
+			calls += replayGolden(t, file, seen)
+		}
+	}
+	if want := 2*(9+7+5) + 2*3*7 + 2; calls != want {
+		t.Errorf("compared %d calls, want %d", calls, want)
+	}
+	checkDifferencesSeen(t, "explore/", seen)
 }
 
 // The rules above, each shown to let Go's own words through and to keep
