@@ -248,3 +248,30 @@ func TestPinnedDefinition(t *testing.T) {
 		}
 	}
 }
+
+// LoadPinned is the engine's own load of a stored version, for a reader that
+// draws it: the error is the words that follow the definition's name.
+func TestLoadPinned(t *testing.T) {
+	l := loadDemo(t, []byte("Draft.\n"))
+	got, err := LoadPinned(store.Definition{PipelineID: "demo", Hash: l.Hash, Source: l.Source, Briefs: l.BriefBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Hash != l.Hash || got.Def.ID != "demo" || got.Briefs["briefs/draft.md"] != "Draft.\n" || got.File != pinnedPath {
+		t.Fatalf("loaded %+v", got)
+	}
+	broken := []byte("format: [1\n")
+	sum := sha256.Sum256(broken)
+	for _, tc := range []struct {
+		name string
+		d    store.Definition
+		want string
+	}{
+		{"another hash", store.Definition{Hash: "0123", Source: l.Source, Briefs: l.BriefBytes}, "does not match its hash: it loads as " + l.Hash},
+		{"problems", store.Definition{Hash: hex.EncodeToString(sum[:]), Source: broken}, "has problems: yaml: "},
+	} {
+		if _, err := LoadPinned(tc.d); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q…", tc.name, err, tc.want)
+		}
+	}
+}

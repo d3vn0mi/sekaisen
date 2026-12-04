@@ -55,10 +55,9 @@ func newPins() *pins { return &pins{m: map[pinKey]*pinned{}} }
 // bytes count: the hash is taken over the file and its briefs, not the path.
 var pinnedPath = filepath.Join(string(filepath.Separator), "pinned", "pipeline.yaml")
 
-// of is the definition version run is pinned to. The store's copy is loaded
-// again with format.LoadBytes over its briefs and must give the run's hash
-// and no problem. A version the store lacks, or that fails, is not kept, so
-// a later call reads the store again.
+// of is the definition version run is pinned to, as LoadPinned loads it. A
+// version the store lacks, or that fails, is not kept, so a later call reads
+// the store again.
 func (p *pins) of(ctx context.Context, tx store.Tx, run store.Run) (*pinned, error) {
 	key := pinKey{run.PipelineID, run.DefHash}
 	p.mu.Lock()
@@ -76,15 +75,9 @@ func (p *pins) of(ctx context.Context, tx store.Tx, run store.Run) (*pinned, err
 	if !ok {
 		return nil, fmt.Errorf("%s is missing from the store", name)
 	}
-	l, err := format.LoadBytes(pinnedPath, d.Source, briefsOf(d.Briefs))
+	l, err := LoadPinned(d)
 	if err != nil {
-		return nil, fmt.Errorf("%s cannot be loaded: %w", name, err)
-	}
-	if l.Hash != run.DefHash {
-		return nil, fmt.Errorf("%s does not match its hash: it loads as %s", name, l.Hash)
-	}
-	if len(l.Problems) > 0 {
-		return nil, fmt.Errorf("%s has problems: %s", name, strings.Join(l.Problems, "; "))
+		return nil, fmt.Errorf("%s %w", name, err)
 	}
 
 	p.mu.Lock()
@@ -95,6 +88,26 @@ func (p *pins) of(ctx context.Context, tx store.Tx, run store.Run) (*pinned, err
 	pin := &pinned{def: l.Def, briefs: l.Briefs, guards: map[string]parsedGuard{}}
 	p.m[key] = pin
 	return pin, nil
+}
+
+// LoadPinned loads a stored definition version the way the engine loads the
+// one a run is pinned to: d.Source again with format.LoadBytes over d.Briefs,
+// under a fixed path, since only the bytes count. It must load to d.Hash and
+// without a problem. The error says what is wrong in words that follow the
+// definition's name: "cannot be loaded: …", "does not match its hash: it
+// loads as …" or "has problems: …", the problems joined by "; ".
+func LoadPinned(d store.Definition) (*format.Loaded, error) {
+	l, err := format.LoadBytes(pinnedPath, d.Source, briefsOf(d.Briefs))
+	if err != nil {
+		return nil, fmt.Errorf("cannot be loaded: %w", err)
+	}
+	if l.Hash != d.Hash {
+		return nil, fmt.Errorf("does not match its hash: it loads as %s", l.Hash)
+	}
+	if len(l.Problems) > 0 {
+		return nil, fmt.Errorf("has problems: %s", strings.Join(l.Problems, "; "))
+	}
+	return l, nil
 }
 
 // briefsOf reads briefs from a stored definition's bytes. A brief is there
