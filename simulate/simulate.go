@@ -16,6 +16,7 @@ import (
 
 	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/guard"
 	"github.com/d3vn0mi/sekaisen/internal/brief"
 	"github.com/d3vn0mi/sekaisen/store"
 )
@@ -34,6 +35,68 @@ type Options struct {
 	// MaxSteps is the most ticks before the simulation gives up; 1000 when
 	// zero.
 	MaxSteps int
+	// Decide answers each decision the script has no entry for; nil, or
+	// false from it, keeps the default (the first outcome with minimal
+	// fields, success, a fact that holds). An error ends the simulation:
+	// Simulate returns it unchanged. It may be called from a goroutine
+	// other than Simulate's caller, but never from two at once.
+	Decide func(d Decision) (Answer, bool, error)
+
+	// wrapStore, when set, wraps the simulation's store, so a test sees
+	// every transaction.
+	wrapStore func(store.Store) store.Store
+}
+
+// The kinds of Decision.
+const (
+	DecisionTurn   = "turn"   // an agent turn started
+	DecisionGate   = "gate"   // an operator gate opened
+	DecisionPoll   = "poll"   // a polling gate polled for the first time in an opening
+	DecisionCheck  = "check"  // a check called
+	DecisionAction = "action" // an action called
+)
+
+// Decision is a choice the script leaves open, offered to Options.Decide.
+type Decision struct {
+	Kind       string
+	Stage      string
+	StageRunID string
+	// RetryIndex is 0 for the first attempt of a visit, plus one per retry.
+	RetryIndex int
+	// TurnsUsed is the turns dispatched on this attempt so far.
+	TurnsUsed int
+	// Guard is what the run's guards read now, each read in a transaction
+	// of its own. A store error in a read makes the reads after it find
+	// nothing, and Simulate returns it once the decision is answered.
+	Guard guard.Context
+	// Stop ends the simulation once this decision is answered: the loop
+	// ends before its next tick with the problem stopped.
+	Stop func()
+}
+
+// The kinds of Answer that are not visits.
+const (
+	AnswerCheck  = "check"
+	AnswerAction = "action"
+	AnswerPoll   = "poll"
+)
+
+// Answer is how a decision goes: a visit for a turn or a gate, else a
+// check's outcome, whether an action succeeds, whether a polled fact
+// holds.
+type Answer struct {
+	// Kind is KindOutcome or KindEnding for a turn, KindResolve or
+	// KindEnding ("timeout") for a gate, else AnswerCheck, AnswerAction or
+	// AnswerPoll.
+	Kind string
+	// Visit is the visit for the visit kinds; its Kind is taken from Kind.
+	Visit Visit
+	// Outcome is a check's outcome.
+	Outcome string
+	// OK is whether an action succeeds.
+	OK bool
+	// Holds is whether the fact holds, for every poll of this opening.
+	Holds bool
 }
 
 // live are the states of a stage run that is not over.
@@ -49,7 +112,9 @@ const unbounded = math.MaxInt
 // simulation give the same result.
 //
 // A definition with problems is an error, as is a default visit whose
-// fields cannot be made minimal; any other error is the engine's.
+// fields cannot be made minimal, an error of Options.Decide (returned as
+// it is) or an answer of the wrong kind; any other error is the engine's
+// or the store's.
 func Simulate(ctx context.Context, l *format.Loaded, s *Script, o Options) (*Result, error) {
 	r, _, err := simulate(ctx, l, s, o)
 	return r, err
@@ -72,7 +137,7 @@ func simulate(ctx context.Context, l *format.Loaded, s *Script, o Options) (*Res
 	if maxSteps == 0 {
 		maxSteps = defaultMaxSteps
 	}
-	sim, err := newSimulation(l, s)
+	sim, err := newSimulation(l, s, o)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -80,7 +145,21 @@ func simulate(ctx context.Context, l *format.Loaded, s *Script, o Options) (*Res
 	return r, sim, err
 }
 
+// run plays the simulation on a ctx of its own, which an error met inside
+// a host function ends: the engine then abandons the call, records
+// nothing, and the error is what run returns.
 func (s *simulation) run(ctx context.Context, maxSteps int) (*Result, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	s.ctx, s.cancel = ctx, cancel
+	r, err := s.play(ctx, maxSteps)
+	if failed := s.failure(); failed != nil {
+		return nil, failed
+	}
+	return r, err
+}
+
+func (s *simulation) play(ctx context.Context, maxSteps int) (*Result, error) {
 	runID, err := s.engine.StartRun(ctx, s.def.ID, s.script.Inputs, engine.StartOptions{Actor: Actor})
 	if err != nil {
 		return nil, err
@@ -92,6 +171,10 @@ func (s *simulation) run(ctx context.Context, maxSteps int) (*Result, error) {
 			return nil, err
 		}
 		if done {
+			break
+		}
+		if s.stopped.Load() {
+			s.problems = append(s.problems, "stopped: a decision ended the simulation")
 			break
 		}
 		if steps >= maxSteps {
@@ -203,7 +286,7 @@ func (s *simulation) take(ctx context.Context) error {
 			continue
 		}
 		row := rows[i]
-		v, err := s.visitOf(ctx, row.Stage)
+		v, err := s.visitOf(ctx, row)
 		if err != nil {
 			return err
 		}
@@ -226,7 +309,7 @@ func (s *simulation) take(ctx context.Context) error {
 			continue
 		}
 		s.gatesTaken[row.ID] = true
-		v, err := s.visitOf(ctx, row.Stage)
+		v, err := s.visitOf(ctx, row)
 		if err != nil {
 			return err
 		}

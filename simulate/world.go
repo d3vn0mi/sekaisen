@@ -3,7 +3,10 @@ package simulate
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
@@ -47,14 +50,37 @@ type simulation struct {
 	// cancelAt is when the script cancels the run, until the cancel has
 	// happened.
 	cancelAt *time.Time
+
+	// decide is Options.Decide; decideMu keeps it to one call at a time.
+	decide   func(Decision) (Answer, bool, error)
+	decideMu sync.Mutex
+	// stopped is set once a decision asked to stop.
+	stopped atomic.Bool
+	// pollMu guards polls: whether a polled fact holds, by stage run, once
+	// a decision said so.
+	pollMu sync.Mutex
+	polls  map[string]bool
+
+	// ctx is the simulation's own, which cancel ends with the first error
+	// met inside a host function (failed).
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	failMu sync.Mutex
+	failed error
 }
 
-func newSimulation(l *format.Loaded, script *Script) (*simulation, error) {
+func newSimulation(l *format.Loaded, script *Script, o Options) (*simulation, error) {
+	var st store.Store = memstore.New()
+	if o.wrapStore != nil {
+		st = o.wrapStore(st)
+	}
 	s := &simulation{
 		loaded:     l,
 		def:        l.Def,
 		script:     script,
-		store:      memstore.New(),
+		store:      st,
+		decide:     o.Decide,
+		polls:      map[string]bool{},
 		clock:      engine.NewManualClock(Start),
 		harness:    &scriptedHarness{Harness: fakeharness.New(), seen: map[string]bool{}},
 		ids:        &idGenerator{counts: map[string]uint64{}},
@@ -151,8 +177,8 @@ func (g *idGenerator) next(prefix string) string {
 }
 
 // hostFunctions registers a check, an action and a fact for every name the
-// definition calls, answering from the script, then by default: the
-// stage's first outcome, success, a fact that holds.
+// definition calls, answering from the script, then from Decide, then by
+// default: the stage's first outcome, success, a fact that holds.
 func (s *simulation) hostFunctions() (*host.Registry, error) {
 	r := host.NewRegistry()
 	seen := map[string]bool{}
@@ -166,6 +192,13 @@ func (s *simulation) hostFunctions() (*host.Registry, error) {
 					if outcome, ok := nextOf(s, "check:"+name, entries(s.script.Checks, name)); ok {
 						return outcome, nil
 					}
+					a, decided, err := s.hostDecision(DecisionCheck, sc.Stage)
+					if err != nil {
+						return "", err
+					}
+					if decided {
+						return a.Outcome, nil
+					}
 					if c, ok := stageAs[*format.CheckStage](s.def, sc.Stage); ok && c.Outcomes.Len() > 0 {
 						return c.Outcomes.Keys()[0], nil
 					}
@@ -175,8 +208,16 @@ func (s *simulation) hostFunctions() (*host.Registry, error) {
 		case *format.ActionStage:
 			if name := st.Action; !seen["action:"+name] {
 				seen["action:"+name] = true
-				err = r.RegisterAction(name, func(context.Context, host.StageCtx, string) error {
-					if succeeds, ok := nextOf(s, "action:"+name, entries(s.script.Actions, name)); ok && !succeeds {
+				err = r.RegisterAction(name, func(_ context.Context, sc host.StageCtx, _ string) error {
+					succeeds, ok := nextOf(s, "action:"+name, entries(s.script.Actions, name))
+					if !ok {
+						a, decided, err := s.hostDecision(DecisionAction, sc.Stage)
+						if err != nil {
+							return err
+						}
+						succeeds = !decided || a.OK
+					}
+					if !succeeds {
 						return errors.New("action " + name + " failed")
 					}
 					return nil
@@ -188,11 +229,11 @@ func (s *simulation) hostFunctions() (*host.Registry, error) {
 			}
 			if name := st.Poll.Fact; !seen["fact:"+name] {
 				seen["fact:"+name] = true
-				err = r.RegisterFact(name, func(context.Context, host.StageCtx) (bool, error) {
+				err = r.RegisterFact(name, func(_ context.Context, sc host.StageCtx) (bool, error) {
 					if holds, ok := nextOf(s, "fact:"+name, entries(s.script.Facts, name)); ok {
 						return holds, nil
 					}
-					return true, nil
+					return s.pollDecision(sc.Stage)
 				})
 			}
 		}
@@ -239,16 +280,37 @@ type visit struct {
 	fields any
 }
 
-// visitOf is the stage's next visit: scripted, or the default (the first
-// outcome, at once, with the smallest fields its schema accepts).
-func (s *simulation) visitOf(ctx context.Context, stage string) (visit, error) {
+// visitOf is the next visit of the stage run row, which take holds:
+// scripted, decided, or the default (the first outcome, at once, with the
+// smallest fields its schema accepts).
+func (s *simulation) visitOf(ctx context.Context, row store.StageRun) (visit, error) {
+	stage := row.Stage
 	if v, ok := nextOf(s, "stage:"+stage, entries(s.script.Stages, stage)); ok {
 		if v.Fields == nil {
 			v.Fields = format.NewObject()
 		}
 		return visit{Visit: v, fields: v.Fields}, nil
 	}
-	if gate, ok := stageAs[*format.GateStage](s.def, stage); ok {
+	gate, isGate := stageAs[*format.GateStage](s.def, stage)
+	if s.decide != nil {
+		kind := DecisionTurn
+		if isGate {
+			kind = DecisionGate
+		}
+		a, decided, err := s.ask(kind, row)
+		if err != nil {
+			return visit{}, err
+		}
+		if decided {
+			v := a.Visit
+			v.Kind = a.Kind
+			if v.Fields == nil {
+				v.Fields = format.NewObject()
+			}
+			return visit{Visit: v, fields: v.Fields}, nil
+		}
+	}
+	if isGate {
 		var first string
 		if keys := gate.Outcomes.Keys(); len(keys) > 0 {
 			first = keys[0]
@@ -270,6 +332,206 @@ func (s *simulation) visitOf(ctx context.Context, stage string) (visit, error) {
 		v.fields = fields
 	}
 	return v, nil
+}
+
+// hostDecision asks Decide how a check or an action of stage goes, when
+// the stage is the one of the run's live stage run; false keeps the
+// default. Its error has ended the simulation, and the host function
+// returns it, so the engine abandons the call.
+func (s *simulation) hostDecision(kind, stage string) (Answer, bool, error) {
+	if s.decide == nil {
+		return Answer{}, false, nil
+	}
+	row, ok, err := s.liveRow(stage)
+	if err != nil || !ok {
+		return Answer{}, false, s.fail(err)
+	}
+	a, decided, err := s.ask(kind, row)
+	return a, decided, s.fail(err)
+}
+
+// pollDecision is whether the fact a polling gate of stage polls holds,
+// once the script has no entry left: what Decide answered at the first
+// poll of the gate's opening, for every poll of that opening, else true.
+func (s *simulation) pollDecision(stage string) (bool, error) {
+	if s.decide == nil {
+		return true, nil
+	}
+	row, ok, err := s.liveRow(stage)
+	if err != nil || !ok {
+		return true, s.fail(err)
+	}
+	s.pollMu.Lock()
+	holds, cached := s.polls[row.ID]
+	s.pollMu.Unlock()
+	if cached {
+		return holds, nil
+	}
+	a, decided, err := s.ask(DecisionPoll, row)
+	if err != nil {
+		return true, s.fail(err)
+	}
+	holds = !decided || a.Holds
+	s.pollMu.Lock()
+	s.polls[row.ID] = holds
+	s.pollMu.Unlock()
+	return holds, nil
+}
+
+// liveRow is the run's live stage run of stage, if any.
+func (s *simulation) liveRow(stage string) (store.StageRun, bool, error) {
+	var rows []store.StageRun
+	err := s.read(s.ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		rows, err = tx.ListStageRuns(ctx, store.StageRunFilter{RunID: s.runID, States: live, Limit: unbounded})
+		return err
+	})
+	if err != nil {
+		return store.StageRun{}, false, err
+	}
+	i := slices.IndexFunc(rows, func(r store.StageRun) bool { return r.Stage == stage })
+	if i < 0 {
+		return store.StageRun{}, false, nil
+	}
+	return rows[i], true, nil
+}
+
+// ask offers Decide the decision of kind at the stage run row. False keeps
+// the default. Its error is Decide's, a guard read's once Decide has
+// answered, or an answer of a kind the decision does not take.
+func (s *simulation) ask(kind string, row store.StageRun) (Answer, bool, error) {
+	view := &guardView{s: s, runID: row.RunID}
+	d := Decision{
+		Kind:       kind,
+		Stage:      row.Stage,
+		StageRunID: row.ID,
+		RetryIndex: row.RetryIndex,
+		TurnsUsed:  row.TurnsUsed,
+		Guard:      view,
+		Stop:       func() { s.stopped.Store(true) },
+	}
+	a, decided, err := s.callDecide(d)
+	if err != nil {
+		return Answer{}, false, err
+	}
+	if err := view.Err(); err != nil {
+		return Answer{}, false, err
+	}
+	if !decided {
+		return Answer{}, false, nil
+	}
+	if !fits(kind, a) {
+		return Answer{}, false, fmt.Errorf("decide answered a %s at %s with a %s", kind, row.Stage, a.Kind)
+	}
+	return a, true, nil
+}
+
+func (s *simulation) callDecide(d Decision) (Answer, bool, error) {
+	s.decideMu.Lock()
+	defer s.decideMu.Unlock()
+	return s.decide(d)
+}
+
+// fits reports whether an answer is of a kind the decision takes.
+func fits(kind string, a Answer) bool {
+	switch kind {
+	case DecisionTurn:
+		return a.Kind == KindOutcome || a.Kind == KindEnding
+	case DecisionGate:
+		return a.Kind == KindResolve || a.Kind == KindEnding && a.Visit.Ending == "timeout"
+	}
+	return a.Kind == kind
+}
+
+// fail ends the simulation with err, the first one met inside a host
+// function, and returns err; nil does nothing.
+func (s *simulation) fail(err error) error {
+	if err == nil {
+		return nil
+	}
+	s.failMu.Lock()
+	if s.failed == nil {
+		s.failed = err
+	}
+	s.failMu.Unlock()
+	s.cancel(err)
+	return err
+}
+
+func (s *simulation) failure() error {
+	s.failMu.Lock()
+	defer s.failMu.Unlock()
+	return s.failed
+}
+
+// guardView is the run as its guards read it, each read in a transaction
+// of its own on the simulation's store. The first error is kept, and the
+// reads after it find nothing.
+type guardView struct {
+	s     *simulation
+	runID string
+	mu    sync.Mutex
+	err   error
+}
+
+// read runs fn over the run's guard reader in a transaction of its own,
+// and reports whether it read without an error.
+func (v *guardView) read(fn func(g *engine.GuardReader)) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.err != nil {
+		return false
+	}
+	v.err = v.s.read(v.s.ctx, func(ctx context.Context, tx store.Tx) error {
+		g, err := engine.GuardContext(ctx, tx, v.runID)
+		if err != nil {
+			return err
+		}
+		fn(g)
+		return g.Err()
+	})
+	return v.err == nil
+}
+
+// Err is the first error a read met, or nil.
+func (v *guardView) Err() error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.err
+}
+
+func (v *guardView) Count(stage, outcome string) int {
+	var n int
+	if !v.read(func(g *engine.GuardReader) { n = g.Count(stage, outcome) }) {
+		return 0
+	}
+	return n
+}
+
+func (v *guardView) Attempts(stage string) int {
+	var n int
+	if !v.read(func(g *engine.GuardReader) { n = g.Attempts(stage) }) {
+		return 0
+	}
+	return n
+}
+
+func (v *guardView) Field(stage, path string) (any, bool) {
+	var val any
+	var ok bool
+	if !v.read(func(g *engine.GuardReader) { val, ok = g.Field(stage, path) }) {
+		return nil, false
+	}
+	return val, ok
+}
+
+func (v *guardView) Input(path string) (any, bool) {
+	var val any
+	var ok bool
+	if !v.read(func(g *engine.GuardReader) { val, ok = g.Input(path) }) {
+		return nil, false
+	}
+	return val, ok
 }
 
 // answer ends a turn as its entry says.
