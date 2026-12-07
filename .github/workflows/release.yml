@@ -78,8 +78,19 @@ jobs:
             dist/checksums.txt
             schema/format-1.json
       # goreleaser leaves the release a draft; it is published only once its provenance exists, so
-      # a failure at the build, the upload or the attestation publishes nothing.
+      # a failure at the build, the upload or the attestation publishes nothing. The draft is found
+      # by its tag, and anything but exactly one draft for the tag fails instead of guessing.
       - name: publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+        run: |
+          set -euo pipefail
+          ids="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" |
+            jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.draft and .tag_name == $tag) | .id')"
+          count="$(printf '%s' "$ids" | grep -c . || true)"
+          if [ "$count" -ne 1 ]; then
+            echo "want exactly one draft release for $GITHUB_REF_NAME, found $count: $ids"
+            exit 1
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ids" -F draft=false >/dev/null
+          echo "published release $ids for $GITHUB_REF_NAME"

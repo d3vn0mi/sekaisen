@@ -49,6 +49,9 @@ sboms:
 release:
   # The release workflow publishes the draft once its provenance is attested.
   draft: true
+  # A re-run after a failure deletes the draft it left (matched by name, which is the tag) before it
+  # creates a new one, so a tag never has two drafts.
+  replace_existing_draft: true
   # A tag such as v0.1.0-rc.1 is published as a pre-release.
   prerelease: auto
   extra_files:
