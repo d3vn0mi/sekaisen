@@ -22,28 +22,67 @@ restart, and every step is written to an append-only transition log.
 - **A2A-aligned states.** Stage runs use the A2A task states, so exposing a pipeline as an agent is a
   mapping, not a rewrite.
 
-**Status:** pre-0.1. The design is done and the engine is being built in the open. It requires
-Node ≥ 22.13, runs on one host and stores its state in SQLite. It is not a distributed workflow
-engine. There is no visual editor, and stages cannot run in parallel yet.
+**Status:** 0.x. sekaisen is a Go module: the engine, a PostgreSQL store, simulation, the
+`sekaisen` command, the `sekaisen-mcp` completion server and an adapter for OpenClaw. Building it
+needs Go 1.26 or later. A store whose runs outlive the process needs PostgreSQL 15 or later;
+simulation and tests run on an in-memory store. It is not a distributed workflow engine. There is no
+visual editor, and stages cannot run in parallel yet.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
-[![Status: pre-0.1](https://img.shields.io/badge/status-pre--0.1-orange.svg)](#roadmap)
-[![Node: 22.13 or later](https://img.shields.io/badge/node-%3E%3D22.13-339933.svg)](#roadmap)
-<!-- The npm and CI badges arrive with 0.1, when there is a package and a workflow to point at. -->
+[![Go: 1.26 or later](https://img.shields.io/badge/go-%3E%3D1.26-00ADD8.svg)](go.mod)
+[![CI](https://github.com/d3vn0mi/sekaisen/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/d3vn0mi/sekaisen/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/d3vn0mi/sekaisen.svg)](https://pkg.go.dev/github.com/d3vn0mi/sekaisen)
 
+[Install](#install) ·
 [How it works](#how-it-works) ·
+[Embedding](#embedding) ·
+[The command line](#the-command-line) ·
 [Roadmap](#roadmap) ·
 [Non-goals](#non-goals) ·
 [Design](docs/design.md) ·
+[Format](docs/format.md) ·
+[Embedding the engine](docs/embedding.md) ·
+[CLI](docs/cli.md) ·
+[Store](docs/store.md) ·
 [Adapters](docs/adapter.md) ·
 [OpenClaw](docs/openclaw.md) ·
 [Contributing](#contributing) ·
 [Security](#security)
 
-> [!IMPORTANT]
-> **Nothing to install yet.** The core engine and its CLI are built, but nothing is published yet: there is no npm
-> package. The format, the commands and the interfaces below are **planned for
-> 0.1**, and may change before it ships. Watch the repository to follow the first release.
+## Install
+
+With Go 1.26 or later:
+
+```sh
+go install github.com/d3vn0mi/sekaisen/cmd/sekaisen@latest
+go install github.com/d3vn0mi/sekaisen/cmd/sekaisen-mcp@latest
+```
+
+`sekaisen --version` prints the version Go recorded. Until the first release, `@latest` builds the
+default branch, and the version is a pseudo-version (`v0.0.0-<date>-<commit>`).
+
+Or take a release archive from the repository's releases. Each release has one archive per platform
+(Linux and macOS, `amd64` and `arm64`) holding both binaries, `LICENSE`, `README.md` and
+`CHANGELOG.md`; an SPDX SBOM for each archive; `checksums.txt`; and the schema `format-1.json`. A
+release binary's `--version` prints its tag. The archives, `checksums.txt` and `format-1.json` carry
+a build provenance attestation from the release workflow. Check one with the GitHub CLI before you
+use it:
+
+```sh
+gh attestation verify sekaisen_0.1.0_linux_amd64.tar.gz --repo d3vn0mi/sekaisen
+sha256sum --ignore-missing -c checksums.txt
+```
+
+To try the commands on the pipelines in the repository:
+
+```sh
+git clone https://github.com/d3vn0mi/sekaisen
+cd sekaisen
+sekaisen check conformance/cases/happy/pipeline.yaml
+sekaisen render conformance/cases/happy/pipeline.yaml
+sekaisen simulate conformance/cases/happy/pipeline.yaml --script conformance/cases/happy/script.yaml
+sekaisen simulate conformance/cases/happy/pipeline.yaml --explore
+```
 
 ## How it works
 
@@ -182,15 +221,155 @@ A run's own status uses the same words: `working`, `input_required`, `completed`
 contract, retries, gates, restart reconciliation, the scheduler, simulation and the adapter
 interface.
 
+## Embedding
+
+The engine is a Go library: `go get github.com/d3vn0mi/sekaisen`. A host builds it from a store, a
+harness adapter, a definition source and a registry of the checks, actions and facts its pipelines
+name, runs it, and starts, answers and cancels runs through it. This host runs one agent stage on
+the in-memory store and plays the agent itself. It is a copy of
+[`engine/example_test.go`](engine/example_test.go), which `go test` runs:
+
+<!-- example: engine/example_test.go -->
+```go
+// A host in brief: one pipeline, the in-memory store, and a harness that
+// stands in for the agent. The engine starts the agent's turn on a tick;
+// the agent completes its stage with the token its brief carries, and the
+// run ends. docs/embedding.md walks through a whole host.
+package engine_test
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/d3vn0mi/sekaisen/adapter"
+	"github.com/d3vn0mi/sekaisen/engine"
+	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/store/memstore"
+)
+
+const greetPipeline = `format: 1
+id: greet
+version: 1
+start: greet
+stages:
+  greet:
+    type: agent
+    agent: greeter
+    brief: briefs/greet.md
+    outcomes:
+      greeted: { fields: { text: string }, next: done }
+  done: { type: end, status: completed }
+`
+
+// oneAgent keeps the last turn the engine started and reports every turn
+// as still running; the example plays the agent.
+type oneAgent struct{ last adapter.StartTurn }
+
+func (h *oneAgent) Capabilities(context.Context) (adapter.Capabilities, error) {
+	return adapter.Capabilities{TurnCap: 10 * time.Minute, MaxConcurrent: 1}, nil
+}
+
+func (h *oneAgent) OpenSession(context.Context, string, string) error { return nil }
+
+func (h *oneAgent) StartTurn(_ context.Context, p adapter.StartTurn) (string, error) {
+	h.last = p
+	return "turn-" + p.IdempotencyKey, nil
+}
+
+func (h *oneAgent) ReadRunOutcome(context.Context, string) (adapter.RunOutcome, error) {
+	return adapter.RunOutcome{State: adapter.StateRunning}, nil
+}
+
+func (h *oneAgent) Deliver(context.Context, string, string) error { return nil }
+
+// onePipeline is the definition source: the version new runs start on.
+type onePipeline struct{ loaded *format.Loaded }
+
+func (s onePipeline) Current(id string) (*format.Loaded, bool) {
+	return s.loaded, id == s.loaded.Def.ID
+}
+
+func Example() {
+	ctx := context.Background()
+	loaded, err := format.LoadBytes("pipelines/greet/pipeline.yaml", []byte(greetPipeline),
+		func(string) ([]byte, error) { return []byte("Greet the reader.\n"), nil })
+	if err != nil {
+		log.Fatal(err)
+	}
+	if len(loaded.Problems) > 0 {
+		log.Fatal(loaded.Problems)
+	}
+	agent := &oneAgent{}
+	eng, err := engine.New(engine.Options{
+		Store:       memstore.New(), // pgstore.Open for runs that outlive the process
+		Harness:     agent,
+		Definitions: onePipeline{loaded},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	runID, err := eng.StartRun(ctx, "greet", nil, engine.StartOptions{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := eng.Tick(ctx); err != nil { // a host calls Run, which ticks for it
+		log.Fatal(err)
+	}
+
+	// The agent reads its token from the brief and calls stage_complete.
+	_, rest, _ := strings.Cut(agent.last.Message, "Your completion token is: ")
+	token, _, _ := strings.Cut(rest, "\n")
+	res, err := eng.Complete(ctx, engine.CompleteParams{
+		Token: token, Outcome: "greeted", Fields: []byte(`{"text":"hello"}`),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	view, err := eng.Status(ctx, runID)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(agent.last.Agent, res.OK, res.Next, view.Run.Status)
+	// Output: greeter true done completed
+}
+```
+
+A real host opens the PostgreSQL store with `pgstore.Open`, checks each definition with `checks.Run`
+before it accepts it, settles in-flight turns with `Reconcile` and calls `Run`.
+[Embedding the engine](docs/embedding.md) walks through a whole host, [the store](docs/store.md)
+covers PostgreSQL's roles and upgrades, [the adapter reference](docs/adapter.md) the harness
+interface and the completion contract, and [OpenClaw](docs/openclaw.md) the adapter for an OpenClaw
+gateway.
+
+## The command line
+
+| Command | What it does |
+|---|---|
+| `sekaisen check <file...>` | Runs every check on pipeline definitions; exit 1 on an error |
+| `sekaisen render <file>` | Prints a Mermaid state diagram |
+| `sekaisen simulate <file> --script <yaml>` | Runs a scripted simulation on a virtual clock and prints the transition log and coverage |
+| `sekaisen simulate <file> --explore` | Walks every path up to a bound |
+| `sekaisen runs --store <dsn>` | Lists the runs a PostgreSQL schema holds, read only |
+| `sekaisen status <run_id> --store <dsn>` | Shows one run, read only |
+| `sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]` | Serves `stage_complete` and `stage_progress` to an agent over MCP on stdio |
+
+`sekaisen` never writes to a store and never dispatches a turn. Neither command takes a password on
+its command line: `sekaisen` reads one from `PGPASSWORD`, a passfile or peer authentication, and
+`sekaisen-mcp` refuses `PGPASSWORD` too, so an agent's environment holds no database secret.
+[The command line](docs/cli.md) has every flag, the output and the exit codes.
+
 ## Roadmap
 
 | Version | Scope | Status |
 |---|---|---|
-| **0.1** | The format, the checks, the interpreter on SQLite, typed completion, the scheduler, simulation, the conformance suite, the CLI and the first adapter | **In progress** |
+| **0.1** | The format, the checks, the engine on PostgreSQL, typed completion, the scheduler, simulation, the conformance suite, the CLI, the MCP completion server, the first adapter and the release workflow | **Built, not yet released** |
 | **0.2** | Cost budgets per stage and per pipeline, with a transition when a budget runs out. An XState export | Planned |
 | **0.3** | Crystallization reports: decision points whose outcome never varies in the transition log, with the evidence, as candidates to turn into code | Planned |
 | **0.4** | Subpipelines: a pipeline as one stage of another. Each pipeline exposed as an A2A agent with its own agent card, and an A2A adapter for remote agents | Planned |
-| Later | Parallel stages (format 2), Postgres and libSQL stores, more harness adapters | Ideas |
+| Later | Parallel stages (format 2), more harness adapters | Ideas |
 
 The road to 0.1:
 
@@ -199,9 +378,11 @@ The road to 0.1:
 - [x] **Checks.** Schema, references, graph, termination, policy and timing, plus a hook for checks the
       host adds. `sekaisen check`.
 - [x] **Rendering.** Mermaid state diagrams. `sekaisen render`.
-- [x] **Interpreter and store.** SQLite on `node:sqlite`, compare-and-set state changes, the
-      append-only transition log, deadlines and retries, and restart reconciliation with a test that
-      kills the process mid-dispatch.
+- [x] **Engine and store.** PostgreSQL (`store/pgstore`): a schema per program, several engines on one
+      schema, compare-and-set state changes, the append-only transition log with a `NOTIFY` per
+      transition, deadlines and retries, and restart reconciliation, with a test that kills an
+      engine at each point of a dispatch. An in-memory store (`store/memstore`) for simulation and
+      tests.
 - [x] **Typed completion.** `stage_complete` and `stage_progress`, and continuation turns for stages
       longer than one turn.
 - [x] **Scheduler.** Per-agent work limits, a global lane cap, priority and fairness, and a pause on a
@@ -209,22 +390,27 @@ The road to 0.1:
 - [x] **Simulation.** Scripted outcomes on a virtual clock, with transition coverage, and `--explore`
       to walk every path up to a bound. `sekaisen simulate`.
 - [x] **Conformance suite.** Definitions, scripts and expected transition logs, in a language-neutral
-      form.
-- [x] **MCP completion server.** `stage_complete` and `stage_progress` for harnesses that speak MCP and
-      have no plugin system.
-- [x] **CLI.** `check`, `render`, `simulate`, `status` and `runs`.
-- [x] **First adapter.** OpenClaw, as a gateway plugin: [`docs/openclaw.md`](docs/openclaw.md).
-- [ ] **Release.** CI on Node 22.13, the current LTS and the latest release, and an npm package
-      published from GitHub Actions with provenance.
+      form, run by the Go tests.
+- [x] **MCP completion server.** `sekaisen-mcp` serves `stage_complete` and `stage_progress` for
+      harnesses that speak MCP, from the engine's PostgreSQL schema.
+- [x] **CLI.** `check`, `render`, `simulate`, `runs`, `status` and `--version`.
+- [x] **First adapter.** OpenClaw, driven from outside the gateway over its WebSocket API:
+      [`docs/openclaw.md`](docs/openclaw.md).
+- [x] **Release workflow.** A tag builds archives for Linux and macOS with SBOMs and checksums, and
+      attests their build provenance on GitHub Actions.
+- [ ] **Release 0.1.0.**
 
 sekaisen stays at 0.x until the format and the adapter interface are settled. A change to the format
 is a new `format` number, never a silent change to an old one.
 
 ## Non-goals
 
-- **A distributed workflow engine.** One engine instance per state database, on one host.
-- **A framework.** The core stays small enough to read in an afternoon, with one runtime dependency (a
-  YAML parser) and no import from any harness.
+- **A distributed system.** Engines coordinate only through one PostgreSQL schema, with no cluster
+  membership or consensus.
+- **A framework.** The engine imports no harness and no database driver. The module's direct
+  dependencies are a YAML parser and `regexp2` (for `format`), `pgx` (for the PostgreSQL store and
+  the commands that read it), the MCP SDK (for `sekaisen-mcp`) and `coder/websocket` (for the
+  OpenClaw adapter), each imported only by the packages that need it; the tests add testcontainers.
 - **An agent harness.** sekaisen never calls a model and never runs a prompt itself. The harness runs
   the turn; sekaisen decides what happens next.
 - **Free-text verdicts.** A stage ends with a declared outcome, never with prose the engine has to
@@ -236,13 +422,13 @@ is a new `format` number, never a silent change to an old one.
 
 ## Contributing
 
-sekaisen is pre-0.1, so the most useful contributions right now are design feedback and use cases.
-Before you open an issue or a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md). In short:
+sekaisen is at 0.x, so design feedback and use cases are as useful as code. Before you open an issue
+or a pull request, read [CONTRIBUTING.md](CONTRIBUTING.md). In short:
 
 - The format and the [conformance suite](CONTRIBUTING.md#the-conformance-suite-is-the-contract) are
   the public contract. A change to either starts as a format change proposal.
 - Reproduce bugs with a minimal definition and a simulation script, and **never paste private prompts,
-  transcripts or state databases**.
+  transcripts or database dumps**.
 - Tests come with every change.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
@@ -254,7 +440,9 @@ The engine treats everything an agent sends as untrusted input to typed completi
 token is scoped to one attempt of one stage, and only its hash is stored. Where the harness reports
 the caller, it must be the agent the stage was dispatched to. The outcome must be declared and the
 fields must validate. No completion tool can skip a stage, resolve a gate or write state directly:
-gates are resolved only through the host's own surfaces.
+gates are resolved only through the host's own surfaces. The database role `sekaisen-mcp` connects
+as can change runs with plain SQL, so its credential stays out of the agents' reach (see
+[roles and grants](docs/store.md#roles-and-grants)).
 
 Report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue.
 

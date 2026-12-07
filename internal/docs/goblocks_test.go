@@ -41,7 +41,7 @@ const goBlockFloor = 4
 // goBlockMinimum is how many go blocks the README and docs/ held when it was last set. A docs
 // change that adds blocks raises it; only a change that removes a block on purpose lowers it,
 // and says why.
-const goBlockMinimum = 12
+const goBlockMinimum = 13
 
 // goBlockScope is the Markdown whose Go blocks are checked: the README and every tracked .md
 // file under docs/.

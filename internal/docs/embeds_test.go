@@ -17,6 +17,7 @@ type embed struct {
 // marked copy with its file, but passes just as well when the copy is gone; this check fails
 // then, so the page cannot lose the example its readers are pointed to.
 var requiredEmbeds = []embed{
+	{doc: "README.md", example: "engine/example_test.go"},
 	{doc: "docs/adapter.md", example: "adapter/example_memory_test.go"},
 	{doc: "docs/openclaw.md", example: "adapter/openclaw/example_host_test.go"},
 	{doc: "docs/embedding.md", example: "engine/example_embed_test.go"},
