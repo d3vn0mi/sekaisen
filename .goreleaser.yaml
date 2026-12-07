@@ -1,0 +1,55 @@
+# Builds sekaisen and sekaisen-mcp for linux and darwin on amd64 and arm64, one archive per
+# platform with both binaries, an SPDX SBOM per archive and a checksums file. A release is cut by
+# pushing a v* tag (.github/workflows/release.yml); CI builds a snapshot on every pull request.
+version: 2
+project_name: sekaisen
+
+git:
+  # ts-reference and ts-golden-final mark the TypeScript record, not releases: without this a
+  # snapshot takes ts-reference as its version.
+  ignore_tags: ["ts-*"]
+
+builds:
+  - id: sekaisen
+    main: ./cmd/sekaisen
+    binary: sekaisen
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    # The tag keeps its v, so a release binary and a go install binary print the same version.
+    ldflags: ["-X main.version={{ .Tag }}"]
+    # File times come from the commit, so two builds of one tag give the same binaries.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+  - id: sekaisen-mcp
+    main: ./cmd/sekaisen-mcp
+    binary: sekaisen-mcp
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-X main.version={{ .Tag }}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md, CHANGELOG.md]
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+# syft writes one SPDX JSON SBOM per archive; it must be on PATH.
+sboms:
+  - artifacts: archive
+
+release:
+  # A tag such as v0.1.0-rc.1 is published as a pre-release.
+  prerelease: auto
+  extra_files:
+    - glob: schema/format-1.json
+
+changelog:
+  # The release notes are the tag's section of CHANGELOG.md, passed with --release-notes.
+  disable: true
