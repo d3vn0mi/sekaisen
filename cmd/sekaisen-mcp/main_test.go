@@ -635,3 +635,11 @@ func TestVersionNotFirst(t *testing.T) {
 		t.Errorf("exit %d", code)
 	}
 }
+
+func TestRunVersion(t *testing.T) {
+	var out, errw bytes.Buffer
+	code := run(context.Background(), []string{"--version", "--store", "x"}, strings.NewReader(""), &out, &errw)
+	if code != 0 || errw.Len() != 0 || !strings.HasPrefix(out.String(), "sekaisen-mcp ") || !strings.HasSuffix(out.String(), "\n") {
+		t.Errorf("exit %d, out %q, err %q", code, out.String(), errw.String())
+	}
+}
