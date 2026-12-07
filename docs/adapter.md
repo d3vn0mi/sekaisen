@@ -8,8 +8,11 @@ interface, `adapter.Harness` (package `github.com/d3vn0mi/sekaisen/adapter`). Th
 reference for that interface and for the completion contract an agent uses to report back.
 
 > [!NOTE]
-> sekaisen is 0.x. The interface has been built against a live harness, and it stays 0.x until the
-> format and the adapter interface are settled: expect changes between minor versions.
+> sekaisen is 0.x, and stays 0.x until the format and the adapter interface are settled: expect
+> changes between minor versions. The OpenClaw adapter has been checked against a live gateway
+> read-only (pairing, protocol 4, the two operator scopes, `sessions.list` and `sessions.describe`);
+> no live turn has run through it. A host confirms one live turn's ledger row before it wires
+> `Engine.Resettle` (see [the OpenClaw adapter](openclaw.md#run-reconnected-and-engineresettle)).
 
 ## The calls
 
@@ -145,7 +148,8 @@ type StartTurn struct {
 	Agent string
 	// SessionKey is chosen by the engine; see above.
 	SessionKey string
-	// Message is the rendered brief, ending with the completion token.
+	// Message is the rendered brief, whose footer carries the completion
+	// token.
 	Message string
 	// Cap is the turn cap for this turn.
 	Cap time.Duration
@@ -163,9 +167,10 @@ var ErrMaybeStarted = errors.New("the turn may have started")
 ```
 
 `StartTurn` starts the turn and returns its run id without waiting for the turn to end; an empty run
-id is an error. The `Message` already carries the token (`Your completion token is: …`); the adapter
-passes it on unread. The OpenClaw adapter does not send `Tools`: the gateway grants an agent's tools
-from its own configuration. See [the OpenClaw adapter](openclaw.md).
+id is an error. The `Message` already carries the token in its footer
+(`Your completion token is: …`); the adapter passes it on unread. The OpenClaw adapter does not send
+`Tools`: the gateway grants an agent's tools from its own configuration. See
+[the OpenClaw adapter](openclaw.md).
 
 The **idempotency key** is `<runId>:<stage>:<attempt>` for the first turn of an attempt and
 `<runId>:<stage>:<attempt>:<n>` for the `n`-th dispatch on the same attempt (a continuation turn, or a
@@ -277,29 +282,36 @@ spent, and it is dispatched again once the pause lifts.
 
 Stops a turn that is still running and reports whether it did. The engine calls it after retiring
 the turn's token (on a deadline, a retry or a cancel), so a late turn cannot complete the stage even
-when the abort fails, and it asks again after a failed abort with a doubling backoff. A harness
+when the abort fails. After a failed abort it asks again after a minute, doubling to at most 30
+minutes, and gives the request up after five failed calls. A harness
 without `Aborter`, or one that reports `CanAbort: false`, has its timed-out turns retired by their
 token and left to finish.
 
 ### `Deliver`
 
 Sends a message into a session without starting a stage run. The engine does not call it: a gate
-reminder is a transition in the log and a `gate_reminder` event the host can show however it likes.
-The `gate` event fires once, on entry; each reminder fires `gate_reminder` in its place. A gate first
-seen already past its timeout is announced by `gate_reminder` alone. A host may use `Deliver` for its
-own notifications, such as relaying those events into a session. A harness that cannot do it returns
-an error.
+reminder is a `gate_reminder` transition in the log and, for an operator gate, an
+`engine.GateReminder` event from `Engine.Subscribe`, which the host can show however it likes.
+`engine.GateOpened` fires once, when an operator gate is entered before its timeout; each reminder
+then fires `GateReminder`. An operator gate first seen already past its timeout has no
+`GateOpened`: its first `GateReminder` announces it, or it takes its timeout edge. A poll gate has
+nobody to remind, so its reminder is the transition alone. A host may use `Deliver` for its own
+notifications, such as relaying those events into a session. A harness that cannot do it returns an
+error.
 
 ### `Schedule` and `GuardToolCall` (optional)
 
 The engine calls neither of these itself, and it does not call `Capabilities.AgentTools` either.
 They are hooks for the host's wiring code.
 
-`Schedule` lets a host whose harness already has a scheduler drive the engine's tick
-(`Engine.Tick` is safe to call at any time, and a call made while a pass is in flight shares it): the
-host calls `Schedule(spec, func() { _ = eng.Tick(ctx) })` instead of `Engine.Run`, and calls the
-returned `stop` to end it. `GuardToolCall` receives a function that answers allow, or a deny reason,
-for a pending `ToolCall`, so a harness with tool hooks can refuse a call a stage does not allow.
+`Schedule` lets a host whose harness already has a scheduler drive the engine's tick (`Engine.Tick`
+is safe to call at any time, and a call made while a pass is in flight shares it): the host calls
+`Engine.Reconcile` once, then `Schedule(spec, func() { _ = eng.Tick(ctx) })` instead of
+`Engine.Run`, and calls the returned `stop` to end it. `Run` reconciles before its first tick and a
+tick does not, so without the `Reconcile` call a turn that was in flight when the engine last
+stopped, and that the harness no longer knows, is left to its deadline. `GuardToolCall` receives a
+function that answers allow, or a deny reason, for a pending `ToolCall`, so a harness with tool
+hooks can refuse a call a stage does not allow.
 
 ### Call timeouts
 
@@ -368,11 +380,17 @@ that outcome's `fields` (an object; leave out when the outcome declares none) an
 `artifacts`: a list of at most 64 strings, of at most 1024 characters each, naming where large
 results live. The engine checks, in this order:
 
-1. the token belongs to a live attempt of a stage run;
-2. the caller is the agent the stage was dispatched to, when the harness reports the caller (pass it
+1. the arguments: a token and an outcome are given, `artifacts` is within its limits, and the
+   `fields` text is at most 1 MiB (checked before it is decoded);
+2. the token belongs to an attempt of a stage run;
+3. the attempt has not ended (a refusal here is logged as `completion_refused`, once per stage run
+   and again when the reason changes);
+4. the caller is the agent the stage was dispatched to, when the harness reports the caller (pass it
    as `CallerAgent`);
-3. the outcome is one the stage declares;
-4. `fields` is an object that validates against the outcome's schema, and `fields` and
+5. a repeat of the completion already applied is answered again, changing nothing (below);
+6. the run is still working;
+7. the outcome is one the stage declares;
+8. `fields` is an object that validates against the outcome's schema, and `fields` and
    `artifacts` together are at most 64 KiB as JSON.
 
 On success the transition is committed and the run advances at once. On failure the `Result` has
@@ -426,9 +444,16 @@ sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--ag
   the credentials through peer authentication or a passfile (`PGPASSFILE`), for example
   `--store "host=/run/postgresql dbname=demo user=demo_agent"`.
 - Its role needs only `USAGE` on the schema, `SELECT` on its tables, and `INSERT` and `UPDATE` on
-  `stage_runs`, `runs` and `transitions`.
+  `stage_runs`, `runs` and `transitions`. Through `sekaisen-mcp` an agent can only complete its own
+  stage, or report progress on it, with that stage's token. The role itself is broader: with plain
+  SQL it can change or insert rows of `runs`, `stage_runs` and `transitions`, and so move or end any
+  run of the schema. Keep its credential out of the agents' reach: run `sekaisen-mcp` as an
+  operating-system user the agents' own tools do not run as, and connect with peer authentication
+  mapped to the role (`pg_ident.conf`) or a passfile only that user can read. See
+  [roles and grants](store.md#roles-and-grants).
 - It exits 0 when its input ends or its output closes, 1 when the store cannot be opened or serving
-  fails, and 2 on a bad flag, a password in `--store` or `PGPASSWORD`. `sekaisen-mcp --version`
+  fails, and 2 on a bad flag, a `--store` that cannot be read as a connection string, a password in
+  `--store` or `PGPASSWORD`. `sekaisen-mcp --version`
   prints its version.
 
 A harness that speaks MCP but has no plugin system needs nothing else for completion; it still needs
