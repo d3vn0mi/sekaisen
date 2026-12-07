@@ -18,6 +18,7 @@ type embed struct {
 // then, so the page cannot lose the example its readers are pointed to.
 var requiredEmbeds = []embed{
 	{doc: "docs/adapter.md", example: "adapter/example_memory_test.go"},
+	{doc: "docs/openclaw.md", example: "adapter/openclaw/example_host_test.go"},
 }
 
 func TestRequiredExamplesEmbedded(t *testing.T) {

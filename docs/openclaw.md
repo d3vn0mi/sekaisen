@@ -1,236 +1,391 @@
 # The OpenClaw adapter
 
-`sekaisen/openclaw` runs pipelines on an [OpenClaw](https://openclaw.ai) gateway. The engine lives
-inside a gateway plugin and dispatches each agent turn in-process, through the gateway's plugin
-runtime. Agents finish a stage by calling `stage_complete`, which the same plugin registers as a tool.
-For the interface this adapter implements, see [the harness adapter](adapter.md).
+`adapter/openclaw` runs pipelines on an [OpenClaw](https://openclaw.ai) gateway. The engine runs as
+its own process beside the gateway and drives it from outside, as a client of the gateway's
+WebSocket API; no plugin is loaded into the gateway. Agents finish a stage by calling
+`stage_complete` on `sekaisen-mcp`, which the gateway runs as one of its MCP servers. For the
+interface this adapter implements, see [the harness adapter](adapter.md).
 
-> [!NOTE]
-> Nothing is published yet. Once it is, install it in the plugin's own package:
-> `npm install sekaisen`. OpenClaw is an optional peer dependency (`>=2026.9.2`); the host provides it.
+## What it needs from a gateway
 
-## Structural types
+- **Protocol 4** of the gateway's WebSocket API. The adapter asks for exactly that version; a
+  gateway that speaks another stops `Run` with an error naming both versions.
+- **The scopes `operator.read` and `operator.write`**, and no others. The adapter sends no model
+  override, so it never needs `operator.admin`. A gateway that grants less is reported through
+  `Options.OnError`, and the requests that need the missing scope are refused.
+- **A loopback address, or TLS.** A `ws://` URL must name a loopback host; any other host needs
+  `wss://`. The URL carries no user information, query or fragment: credentials come from files.
 
-No file in this package imports `openclaw`, not even a type. `PluginApi` and the types around it
-describe only the parts of the plugin API that the adapter uses, so the package loads and type-checks
-with no OpenClaw installed. OpenClaw's own types assign to them. If they ever drift, your plugin's
-build fails at the `createPipelinePlugin` call, which is where you want to hear about it.
+It uses these gateway methods:
 
-## Hosting a pipeline
+| Adapter call | Gateway method | Notes |
+|---|---|---|
+| `Capabilities` | none | Reported from `Options` |
+| `OpenSession` | none | The first turn creates the session |
+| `StartTurn` | `tasks.list`, then `agent` | The ledger is read first, so a key already there is not sent again |
+| `ReadRunOutcome` | `tasks.list`, `tasks.get`, `sessions.describe` | The task ledger decides; the session names the runtime |
+| `AbortTurn` | `sessions.abort` | Scoped to the run |
+| `Deliver` | none | Not supported, below |
 
-`createPipelinePlugin` builds the engine and registers everything with the gateway. OpenClaw loads a
-plugin module synchronously and refuses a `register` that returns a promise, so neither may wait: load
-pipeline files with `loadDefinitionSync`, not `loadDefinition`, at the top of the module or in `register`.
+## Pairing and the credential files
 
-```ts
-import { createPipelinePlugin } from "sekaisen/openclaw";
+The adapter pairs with the gateway as an ordinary operator device:
 
-const plugin = createPipelinePlugin({
-  api,                                     // the PluginApi your register() receives
-  adapter: { agents: ["drafter", "checker"] },  // api defaults to the one above
-  storePath,                               // the engine's SQLite file, created if missing
-  tokenSecret,                             // Uint8Array, at least 32 bytes
-  definitions,                             // { current(pipelineId) } -> a loaded definition
-  registry,                                // your checks, actions and facts
-  buttons,                                 // optional, see "Gate buttons"
-  engine: { tickMs: 5_000 },               // optional, further engine options
-  serviceId: "my-pipelines",               // optional, "sekaisen" by default
-});
+1. On its first run it creates an Ed25519 device identity in the file `Options.Identity`. It signs
+   the gateway's connect challenge with it on every connect.
+2. Until the device is paired, it connects with the gateway token, read from the file
+   `Options.BootstrapToken`. The gateway holds the pairing until the owner approves it once on the
+   gateway host; meanwhile the adapter reports that it waits, with the request id to approve
+   (`openclaw devices approve <id>`), and keeps trying.
+3. Once approved, the gateway issues a device token. The adapter writes it to the file
+   `Options.DeviceToken` and connects with it from then on. If the gateway later refuses the device
+   token, the adapter pairs again with the gateway token; with no `BootstrapToken`, `Run` stops with
+   an error.
+
+Every credential is a path, never a value, and nothing the files hold is logged or quoted in an
+error. Each file is read only when it is a regular file that neither the group nor others may read
+or write. The identity and the device token are written whole, with mode 0600: a temporary file in
+the same folder, synced, then renamed, so a crash leaves the old file or the new one. The gateway
+token file holds one line: the bare token, or `NAME=token` as an environment file has it. An empty
+file, a second line, whitespace, `NAME=` with nothing after it and a quoted value are refused.
+
+## `Options`
+
+<!-- declaration: adapter/openclaw -->
+```go
+type Options struct {
+	// URL is the gateway's WebSocket address, such as ws://127.0.0.1:18789.
+	// A ws:// address must be a loopback one; any other host needs wss://.
+	// Required.
+	URL string
+	// Identity is the path of the device's Ed25519 identity, created on
+	// first run. Required.
+	Identity string
+	// DeviceToken is the path of the device token, written once the gateway
+	// issues one after pairing. Required.
+	DeviceToken string
+	// BootstrapToken is the path of the gateway token, sent only while there
+	// is no device token.
+	BootstrapToken string
+	// Agents are the agents pipelines may use; a turn for any other is
+	// refused.
+	Agents []string
+	// TurnCap is the longest turn, reported in Capabilities; 90 minutes
+	// when zero.
+	TurnCap time.Duration
+	// MaxConcurrent is how many turns may run at once, reported in
+	// Capabilities; 8 when zero.
+	MaxConcurrent int
+	// SubscriptionProvider is the provider that counts as the subscription;
+	// "claude-cli" when empty.
+	SubscriptionProvider string
+	// RequestTimeout is how long a request may wait for its answer beyond
+	// any wait the request itself asks the gateway for, and how long it
+	// waits for a connection; 10s when zero.
+	RequestTimeout time.Duration
+	// Backoff, when set, is both the floor and the cap of the reconnect
+	// backoff. Zero keeps the 1s to 30s doubling.
+	Backoff time.Duration
+	// OnError receives what the client carried on past: a lost connection,
+	// a refused handshake, a pairing waiting for approval. When nil, the
+	// message goes to stderr, prefixed "sekaisen: openclaw: ".
+	OnError func(msg string, err error)
+}
+
+func New(o Options) (*Adapter, error)
+
+func (a *Adapter) Run(ctx context.Context) error
+
+func (a *Adapter) Reconnected() <-chan struct{}
 ```
 
-`engine` takes further engine options, such as `tickMs`, `wip` or `clock`. The store, adapter,
-registry, definitions and token secret always come from the options above, so the same keys under
-`engine` are ignored. `serviceId` is the id the service is registered under, `"sekaisen"` by default.
-
-It registers:
-
-- a **service** that starts the engine and stops it. Stopping leaves the store open, because OpenClaw
-  may stop and start a service without building the plugin again;
-- the tools `stage_complete` and `stage_progress`;
-- with `buttons`, the gate prompts and their press handler.
-
-`createPipelinePlugin` throws, before it registers anything, when `tokenSecret` is missing or shorter
-than 32 bytes. The secret must survive a restart, or a turn already sent could not be completed. Keep
-it in a file readable only by the gateway's user.
-
-The returned `plugin` has the `engine`, the `adapter`, and `plugin.tool(name, description, schema,
-handler)` to register your own tools. Their handlers return `{ text, isError }` and get the calling
-turn's context. A tool that throws returns an error result. `plugin.close()` stops the engine, closes
-its store and forgets it, so a later registration opens the store again.
-
-### Registration modes
-
-OpenClaw loads a plugin for more than one reason, and says which in `api.registrationMode`. Only
-`"full"` is the gateway's own registration. The others (`"discovery"`, `"tool-discovery"`,
-`"setup-only"`, `"setup-runtime"`, `"cli-metadata"`) only read what the plugin registers, and some
-of them make `api.runtime` unusable.
-
-`createPipelinePlugin` acts on that:
-
-- **Full registration**, or no `registrationMode` at all: opens the store, builds the engine, and
-  registers the service, the tools and the buttons.
-- **Any other mode**: registers the tools alone, so OpenClaw can list them. It opens no store, builds
-  no engine, registers no service or buttons, and never touches `api.runtime`. OpenClaw can run a
-  tool from such a load. The call then reaches the engine that a full registration of the same store
-  started in this process. If there is none, the call returns an error result. `plugin.engine` and
-  `plugin.adapter` resolve the same way, when read, and throw if there is no engine. So a host tool
-  whose handler reads `plugin.engine` works from either load.
-
-One engine runs per store file in a process. A later full registration with the same `storePath`
-reuses it. It registers the service and the tools again on its own `api`. The options of that later
-registration that build an engine (`adapter`, `definitions`, `registry`, `engine`) are ignored. An
-in-memory store (`":memory:"`) is never shared.
-
-Two settings are not left to the first registration:
-
-- **`tokenSecret`.** A later registration with a different secret throws, and registers nothing. The
-  engine keeps a SHA-256 of the secret to compare, never the bytes. To change the secret, call
-  `plugin.close()` first.
-- **`buttons`.** The buttons installed before are retired. Their handler, which OpenClaw may keep
-  registered, answers every press "not allowed" and changes nothing. The new registration's buttons,
-  if it has any, are installed on its own `api`, so a gate is posted once and only the new
-  `operatorIds` can answer it. A registration without `buttons` leaves none. The swap comes last, so
-  a registration that fails keeps the buttons it would have replaced.
-
-### Adapter options
-
-`adapter` takes either an `OpenClawAdapter` or its options:
-
-| Option | Meaning |
-|---|---|
-| `api` | The plugin API. Optional in `createPipelinePlugin`, which passes its own |
-| `agents` | The agent ids pipelines may name. `startTurn` refuses any other agent, so a run can always be found again after a gateway restart. The list is copied |
-| `sessionKey(engineKey, agent)` | Maps an engine session key to an OpenClaw one; see below |
-| `ownerKey(agent)` | The session that owns an agent's runs in the task ledger; see "Cancel" |
-| `pin` | `{ [agent]: { provider, model } }`; see "Pinning a model" |
-| `turnCapMs` | Overrides the turn cap |
-| `maxConcurrent` | Overrides the lane cap. Otherwise `agents.defaults.subagents.maxConcurrent`, then 8 |
-| `subscriptionProvider` | The provider that counts as the subscription. `"claude-cli"` by default |
-
-The adapter starts a turn with `api.runtime.subagent.run`, with the engine's idempotency key as the
-key and `deliver: false`. OpenClaw dedupes keys in memory only, so after a restart a repeated key
-starts a new run; the engine's own idempotency handling covers that.
+`New` checks the options and connects to nothing; `Run` connects. One adapter call makes several
+requests in turn (a ledger of several pages, then a send), so keep `RequestTimeout` well below the
+engine's `CallTimeout` (30 seconds by default), or the engine gives up on a call that is still
+working.
 
 ## Session keys
 
-By default the engine's keys map to OpenClaw session keys, lowercased:
+The engine's session keys map to OpenClaw session keys, lowercased:
 
 | Engine key | OpenClaw key |
 |---|---|
 | `run:<runId>:<agent>` | `agent:<agent>:pipe-<runid>` |
 | `project:<p>:<agent>` | `agent:<agent>:proj-<p>` |
 
-In a project name, every character outside `[a-z0-9_-]` becomes `-` after lowercasing, so
-`project:Site A/v2:drafter` maps to `agent:drafter:proj-site-a-v2`. Two names that differ only in
-those characters share a session.
+In a project name, every character outside `[a-z0-9_-]` becomes `-` after lowercasing (two for a
+character outside the Basic Multilingual Plane), so `project:Site A/v2:drafter` maps to
+`agent:drafter:proj-site-a-v2`. Two names that differ only in those characters share a session.
 
-`openSession` does nothing: the first turn creates the session. Pass `sessionKey` to map keys another
-way.
+The run id the adapter hands the engine is the OpenClaw session key and the turn's idempotency key,
+joined by `|`, so a turn can be read again with no memory of its start, after a restart of either
+process.
 
-## Granting the completion tools
+## Starting a turn
 
-OpenClaw has three rules for a plugin's tools.
+`StartTurn` refuses an agent that is not in `Options.Agents`. It then looks the idempotency key up
+in the session's task ledger; a turn already there is returned as started and nothing is sent, so a
+gateway restart that lost the gateway's in-memory dedupe of the key cannot start it twice. Otherwise
+it sends an `agent` request with the key as `idempotencyKey` (the gateway runs the turn under it as
+its run id), `deliver: false`, and the turn's cap as `timeout`, in whole seconds rounded up. It waits
+only for the gateway's acceptance, never for the turn.
 
-1. **Declare them in the manifest.** The host plugin's `openclaw.plugin.json` must list
-   `stage_complete`, `stage_progress` and every name you pass to `plugin.tool()` under
-   `contracts.tools`. OpenClaw refuses to register a tool the manifest does not declare.
-2. **Grant them to each pipeline agent.** Add the tools to that agent's `tools.alsoAllow` in the
-   OpenClaw config. **`alsoAllow` replaces, it does not extend.** An agent's list wipes what it
-   inherited, so re-list everything the agent needs, not only the new tools.
-3. **The caller is the turn's agent.** A completion call whose tool context carries no agent id gets
-   an error result ("needs a calling agent"). A call from a different agent than the stage's is
-   refused.
+- A request that may have reached the gateway without its answer coming back (the connection
+  dropped, or the answer timed out after it was sent) returns an error wrapping
+  `adapter.ErrMaybeStarted`, so the stage run keeps its reservation; see [the harness
+  adapter](adapter.md#startturn). So does an acceptance under another run id than the key.
+- An `UNAVAILABLE` answer (a gateway starting, draining or at capacity), or no connection, wraps
+  `openclaw.ErrUnavailable`: try again, never a turn's failure.
+- `StartTurn.Tools` is not sent: the gateway grants an agent's tools from its own configuration.
 
-The adapter does not grant tools per run. OpenClaw ignores a per-run grant for turns that run in a
-CLI harness, so a per-turn `tools` list would silently do nothing. That is why the adapter ignores
-`StartTurn.tools`. Tokens keep the tools harmless: a token works only for a live attempt, so the
-tools do nothing outside one.
+## Reading a turn
 
-## Pinning a model
+`ReadRunOutcome` reads the run's newest row in its session's task ledger:
 
-A pipeline agent runs on whatever model the gateway gives it. To pin one, set `pin` for that agent.
-OpenClaw has two requirements, and the adapter reports a refusal of either as one error that names
-both:
+| Ledger row | Outcome |
+|---|---|
+| none | `unknown` |
+| `queued`, `running` | `running` |
+| `completed` | `ended`, `ok` |
+| `failed` | `ended`, `error` |
+| `timed_out` | `ended`, `timeout` |
+| `cancelled` | `ended`, `killed` |
+| an error that is the gateway's own restart, drain or lost-task text | `ended`, `lost` |
 
-- `plugins.entries.<id>.subagent.allowModelOverride: true` for your plugin;
-- the model listed in `agents.defaults.modelPolicy.allow`.
+A run this adapter aborted reads `killed`, whatever its row says. The error of an ended turn is the
+gateway's own error field, read again with `tasks.get` when the ledger cut it to 120 characters, and
+never the turn's summary: the summary carries the agent's output, and an agent writing a usage-limit
+line there must not be able to pause every pipeline on a provider. The runtime is read with
+`sessions.describe`: the active fallback's provider and model when the gateway names one, else the
+session's own, and none when either is missing.
 
-The refusal can come when the turn starts, as an error from `startTurn`, or at the end of the run, as
-its error text. Either way it is rewritten the same way and keeps OpenClaw's own text. A run the
-adapter started that has no task row yet is checked with `waitForRun`. If it already failed, it reads
-`ended` / `error` with that text.
+## Completion through `sekaisen-mcp`
 
-There is no way to switch fallback off, so a pinned turn can still end on another model.
-The adapter therefore reads the provider and model after the turn, from the session row, and
-reports them as `runtime`. That is what the `providers` policy compares.
+Add `sekaisen-mcp` to the gateway's MCP server list, so the pipeline agents can call
+`stage_complete` and `stage_progress`:
+
+```text
+sekaisen-mcp --store "host=/run/postgresql dbname=demo user=demo_agent" --schema demo --harness openclaw@demo --owner demo_owner [--agent <id>]
+```
+
+It attaches to the schema the engine opened, as the agent-facing role, which needs only `USAGE` on
+the schema, `SELECT` on its tables, and `INSERT` and `UPDATE` on `stage_runs`, `runs` and
+`transitions` ([roles and grants](store.md#roles-and-grants)). No password reaches the agent's
+environment: `sekaisen-mcp` refuses one in `--store` and refuses a set `PGPASSWORD`, so the
+credentials come from peer authentication or a passfile. `sekaisen-mcp` takes the caller from
+`--agent` alone, so pass `--agent <id>` when a server entry serves one agent; without it, any agent
+that holds a stage's token may complete it.
+
+## `Run`, `Reconnected` and `Engine.Resettle`
+
+`Run` connects, keeps connected and reconnects with a backoff doubling from one second to 30 seconds
+(or after the delay a gateway that is starting asks for), until its `ctx` ends; it then returns nil. It returns an error only for what reconnecting cannot
+mend: an unusable credential file, a refused device token with no gateway token to pair again with,
+or a gateway that speaks another protocol version.
+
+The engine outlives the gateway. A turn the gateway cut by restarting or draining reads `lost`, so
+the engine ends the attempt `lost` on its next tick and the stage's retry policy applies. A turn the
+gateway accepted but never wrote to its ledger reads `unknown`, which a normal tick leaves to its
+deadline. So a host calls `Engine.Resettle` on each value from `Reconnected()`, which settles every
+turn in flight again and ends such turns `lost`. `Reconnected()` receives a value after every
+connection but the first; it holds one value and coalesces, so a host that reads late still sees
+that a reconnect happened.
+
+**Check one live turn first.** Before wiring `Resettle` to `Reconnected()`, run one live turn on
+the gateway's version and confirm that its task-ledger row shows up, carrying the turn's idempotency
+key as its run id. If the row does not show, every read is `unknown`, and a reconnect would end
+every turn in flight `lost`. The read-only probe in the repository,
+`go run ./adapter/openclaw/internal/liveprobe --token-file PATH --state-dir DIR`, checks the
+pairing, the handshake, the task ledger and the session description without starting a turn.
+
+## Provider policy
+
+The gateway names the model it selected for a session, and names a fallback only while a fallback
+notice is active, which no check has yet shown for every fallback. So the adapter reports
+`ReportsRuntime: false`, until a live check shows that a fallback to another provider appears there.
+Until then a pipeline with `providers: subscription` or `providers: allow` is refused on this
+adapter: the checks report it as an error, and `Engine.StartRun` refuses it with a message saying
+why. `providers: fleet` pipelines run. A run already started under such a policy is not stopped, so
+do not move one to a schema bound to this adapter.
 
 ## Turn cap
 
-`capabilities().turnCapMs` is `turnCapMs` if you set it, else `agents.defaults.timeoutSeconds`, else
-90 minutes. The engine's own deadlines apply either way.
-
-**Known unknown.** The gateway's real limit on a plugin's turn is not yet known. One candidate is the
-gateway's subagent run timeout, `agents.defaults.subagents.runTimeoutSeconds`, because plugin runs
-are registered as subagent tasks. It is being measured. Until it is, do not rely on a stage deadline
-longer than that timeout, and set `turnCapMs` to what you observe.
+`Capabilities` reports `Options.TurnCap`, 90 minutes when unset; `MaxConcurrent`, 8 when unset; and
+`SubscriptionProvider`, `claude-cli` when unset. Each turn carries its cap to the gateway as the
+`agent` request's `timeout`. Set `TurnCap` no higher than the gateway lets an agent's turn run: it is
+the cap of every turn whose stage sets none, and the timing check compares each stage's cap with it.
 
 ## Cancel
 
-`abortTurn(runId)` cancels through the gateway's task ledger. It binds the run's owner session, finds
-the task whose run id matches (the newest, if several do) and cancels it. A plugin cannot call the
-gateway's own abort, so there is nothing else to call.
+`AbortTurn` sends `sessions.abort` with the run's session key and run id, so it stops that run only.
+It reports the turn aborted only when the gateway says it aborted it; a turn that was no longer
+running is not. A run this adapter aborted reads `killed` from then on, for the life of the
+process, whatever its ledger row says.
 
-The owner session is `agent:<id>:<mainKey>`, built as OpenClaw builds it: `<mainKey>` is the config's
-`session.mainKey`, trimmed and lowercased, or `main` when it is unset or blank. The agent id is
-normalised as OpenClaw normalises it: lowercased, with any run of characters outside `[a-z0-9_-]`
-turned into `-`. Reads use the same key. Pass `ownerKey(agent)` to name it yourself.
+`Deliver` is not supported and returns an error: the gateway's transcript-only message needs
+`operator.admin`, which this adapter never asks for, and its other way to tell a session something
+starts a turn. The engine does not call it.
 
-A run the adapter cancelled reads `ended` / `killed`, never `error`, although OpenClaw reports such
-a run as an error.
+For a tool that looks at a gateway without driving it, `Adapter.ReadCall` sends only the read
+methods `sessions.list`, `tasks.list` and `sessions.describe`, `Adapter.Hello` returns what the
+gateway granted on the live connection, and `Adapter.DeviceID` the device's id.
 
-## After a restart
+## The host wiring
 
-A gateway restart cuts the turns in flight. OpenClaw marks each one failed, with the stop reason
-`restart` and the error "agent run aborted for restart". A turn whose model call fails over while the
-gateway drains ends instead with OpenClaw's drain error ("Gateway is draining; new tasks are not
-accepted", or "gateway is draining for restart"). The adapter reads either kind as `unknown`,
-the same as a lost turn, unless it cancelled the run itself. The engine reconciles its turns when it
-starts, records that attempt as lost, and retries it under the stage's retry rules (by default, a
-lost turn is retried). Outside start-up, a turn read as `unknown` is left to its deadline.
+A host opens the store, builds the adapter and the engine, reconciles, runs both, and calls
+`Resettle` on each reconnect. The file is `adapter/openclaw/example_host_test.go`; `go vet` compiles
+it with the rest of the package, and it is not run, since it needs a gateway and a database.
 
-The adapter remembers which agent owns a run, and which runs it cancelled, only in memory. After a
-restart it scans the ledgers of the agents in `agents`. A run it finds as `lost`, or in no ledger,
-reads `unknown`. If two rows share a run id, the newest decides.
+<!-- example: adapter/openclaw/example_host_test.go -->
+```go
+// A host that runs the engine as its own service beside an OpenClaw gateway:
+// it opens the store, builds the adapter and the engine, reconciles, runs
+// both, and settles the turns again each time the adapter reconnects. It
+// needs a gateway and a database, so it is compiled but not run.
+package openclaw_test
 
-A cancel made before a restart is forgotten too, so the adapter would read that run as `unknown`. The
-engine never asks: a cancel ends the stage run in the store at once, and the engine reads no turn of
-a stage run that has ended. Nothing is retried, and the run stays canceled. An abort request still
-pending at the restart is sent again. If the turn has already ended, the request settles as not
-aborted.
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
 
-## Gate buttons
+	"github.com/jackc/pgx/v5/pgxpool"
 
-With `buttons: { channel, to, accountId?, operatorIds }`, each operator gate is posted to `to` as a
-message with one button per outcome. The message goes out on the gate's first appearance and again on
-each reminder. A gate first seen already past its timeout is announced by its reminder alone, and the
-button helper posts on both events.
+	"github.com/d3vn0mi/sekaisen/adapter/openclaw"
+	"github.com/d3vn0mi/sekaisen/engine"
+	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/host"
+	"github.com/d3vn0mi/sekaisen/store/pgstore"
+)
 
-A press resolves the gate only when OpenClaw reports the sender as authorized and the sender's id is
-in `operatorIds`. Anyone else is answered "not allowed" and nothing changes. `resolved_by` is
-`<channel>:<senderId>`, the operator who pressed; in a group chat the chat id would name the group. A press for a gate that is not waiting, or for an outcome that does not exist,
-is answered with the engine's error. So is a second press.
+const (
+	// hostStateDir holds the host's credential files, each mode 0600 and
+	// readable only by the host's user: the gateway token, and the device
+	// identity and device token the adapter writes there itself.
+	hostStateDir = "/var/lib/demo-pipelines"
+	// hostPipelineFile is the one pipeline this host runs.
+	hostPipelineFile = "/etc/demo-pipelines/review/pipeline.yaml"
+)
 
-Callback data is `sekaisen:<stageRunId>:<outcomeIndex>`. If any button's data passes 64 bytes
-(Telegram's limit), the whole gate prompt is skipped, not only that button, and the plugin logs a
-warning. The gate still waits for an answer, given some other way.
+// onePipeline is the engine's definition source for a single pipeline.
+type onePipeline struct{ loaded *format.Loaded }
 
-OpenClaw routes button presses by a namespace. This adapter's is fixed, `sekaisen`, so one gateway can
-host only one plugin that uses `buttons`.
+func (d onePipeline) Current(pipelineID string) (*format.Loaded, bool) {
+	return d.loaded, pipelineID == d.loaded.Def.ID
+}
 
-`gateButtons(options).install({ api, engine, store })` is the same helper for a host that builds its
-engine by hand. Install it before the engine starts, because start-up can emit a reminder.
+func Example() {
+	if err := runHost(context.Background()); err != nil {
+		log.Fatal(err)
+	}
+}
 
-## An example
+// runHost serves until it is told to stop, or the adapter meets what it
+// cannot mend.
+func runHost(ctx context.Context) error {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
-`docs/examples/openclaw-plugin`, kept at the tag `ts-reference`, is a complete plugin: a `drafter` and
-`checker` pipeline, one `demo_start` tool, the manifest, and the host steps to run it.
+	// The store: peer authentication over the local socket, no password.
+	// Open creates or migrates the schema and binds it to this harness.
+	pool, err := pgxpool.New(ctx, "host=/run/postgresql dbname=demo")
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	st, err := pgstore.Open(ctx, pool, pgstore.Options{Schema: "demo", Harness: "openclaw@demo"})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }() // Close only marks the store closed; it cannot fail
+
+	// The adapter: credentials are paths, never values. The gateway token is
+	// sent only until the owner approves the pairing once; the device token
+	// the gateway then issues is used from there on.
+	gateway, err := openclaw.New(openclaw.Options{
+		URL:            "ws://127.0.0.1:18789",
+		Identity:       hostStateDir + "/identity.json",
+		DeviceToken:    hostStateDir + "/device-token.json",
+		BootstrapToken: hostStateDir + "/gateway-token",
+		Agents:         []string{"drafter", "checker"},
+	})
+	if err != nil {
+		return err
+	}
+
+	// The engine: the token secret is kept out of the store, in a file only
+	// this host reads.
+	secret, err := os.ReadFile(hostStateDir + "/token-secret")
+	if err != nil {
+		return err
+	}
+	loaded, err := format.Load(hostPipelineFile)
+	if err != nil {
+		return err
+	}
+	if len(loaded.Problems) > 0 {
+		return fmt.Errorf("%s: %v", hostPipelineFile, loaded.Problems)
+	}
+	registry := host.NewRegistry() // register the pipeline's checks, actions and facts here
+	eng, err := engine.New(engine.Options{
+		Store:       st,
+		Harness:     gateway,
+		Registry:    registry,
+		Definitions: onePipeline{loaded},
+		TokenSecret: secret,
+	})
+	if err != nil {
+		return err
+	}
+
+	var wg sync.WaitGroup
+	var gatewayErr error
+	wg.Go(func() {
+		// Run returns early only for what reconnecting cannot mend: an
+		// unusable credential file or another protocol version.
+		if err := gateway.Run(ctx); err != nil {
+			gatewayErr = err
+			cancel()
+		}
+	})
+	wg.Go(func() {
+		// A gateway restart cuts the turns in flight. On each reconnect,
+		// Resettle reads them again: a turn the gateway cut or no longer
+		// knows ends lost, and its stage's retry policy applies. Wire this
+		// only once a live turn has shown its ledger row on this gateway's
+		// version: where the row does not show, every read is unknown and a
+		// reconnect ends every turn in flight lost.
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-gateway.Reconnected():
+				if err := eng.Resettle(ctx); err != nil && ctx.Err() == nil {
+					log.Print(err)
+				}
+			}
+		}
+	})
+
+	// Settle what was in flight when the engine last stopped, then tick
+	// until ctx ends. Run reconciles too; calling Reconcile first stops the
+	// host on a failure before any tick.
+	err = eng.Reconcile(ctx)
+	if err == nil {
+		err = eng.Run(ctx)
+	}
+	cancel()
+	wg.Wait()
+	if errors.Is(err, context.Canceled) {
+		err = nil
+	}
+	return errors.Join(gatewayErr, err)
+}
+```
