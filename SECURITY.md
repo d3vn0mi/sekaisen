@@ -6,8 +6,9 @@ supported, how to report a vulnerability, how to verify a release, and what coun
 
 ## Supported versions
 
-sekaisen is 0.x, and no version has been released yet, so no release is supported yet. Until the
-first release, what there is to use is the default branch, built with `go install`.
+sekaisen is 0.x, and 0.1.0 has not been released yet, so no release is supported yet. A release
+candidate is for trying the release out and receives no fixes of its own. Until 0.1.0, report
+against the default branch, built with `go install`.
 
 | Version | Supported |
 |---|---|

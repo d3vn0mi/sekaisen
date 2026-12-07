@@ -58,8 +58,9 @@ go install github.com/d3vn0mi/sekaisen/cmd/sekaisen@latest
 go install github.com/d3vn0mi/sekaisen/cmd/sekaisen-mcp@latest
 ```
 
-`sekaisen --version` prints the version Go recorded. Until the first release, `@latest` builds the
-default branch, and the version is a pseudo-version (`v0.0.0-<date>-<commit>`).
+`sekaisen --version` prints the version Go recorded. `@latest` installs the highest release, or the
+highest pre-release (such as a release candidate) while there is no release. Before the first version
+tag it builds the default branch, and the version is a pseudo-version (`v0.0.0-<date>-<commit>`).
 
 Or take a release archive from the repository's releases. Each release has one archive per platform
 (Linux and macOS, `amd64` and `arm64`) holding both binaries, `LICENSE`, `README.md` and
@@ -367,7 +368,7 @@ its command line: `sekaisen` reads one from `PGPASSWORD`, a passfile or peer aut
 
 | Version | Scope | Status |
 |---|---|---|
-| **0.1** | The format, the checks, the engine on PostgreSQL, typed completion, the scheduler, simulation, the conformance suite, the CLI, the MCP completion server, the first adapter and the release workflow | **Built, not yet released** |
+| **0.1** | The format, the checks, the engine on PostgreSQL, typed completion, the scheduler, simulation, the conformance suite, the CLI, the MCP completion server, the first adapter and the release workflow | **Built; 0.1.0 not yet released** |
 | **0.2** | Cost budgets per stage and per pipeline, with a transition when a budget runs out. An XState export | Planned |
 | **0.3** | Crystallization reports: decision points whose outcome never varies in the transition log, with the evidence, as candidates to turn into code | Planned |
 | **0.4** | Subpipelines: a pipeline as one stage of another. Each pipeline exposed as an A2A agent with its own agent card, and an A2A adapter for remote agents | Planned |
