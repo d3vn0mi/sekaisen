@@ -19,6 +19,8 @@ type embed struct {
 var requiredEmbeds = []embed{
 	{doc: "docs/adapter.md", example: "adapter/example_memory_test.go"},
 	{doc: "docs/openclaw.md", example: "adapter/openclaw/example_host_test.go"},
+	{doc: "docs/embedding.md", example: "engine/example_embed_test.go"},
+	{doc: "docs/embedding.md", example: "store/pgstore/example_test.go"},
 }
 
 func TestRequiredExamplesEmbedded(t *testing.T) {
