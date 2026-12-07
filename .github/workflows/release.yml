@@ -48,28 +48,12 @@ jobs:
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v1.57.2
-      # The notes are the tag's section of CHANGELOG.md: the lines after the heading that starts
-      # with "## [<version>]" (a fixed-string match, so 0.1.0 never matches 0.1.0-rc.1) up to the
-      # next "## [". A tag with no section, or an empty one, fails here, before anything is built.
+      # The notes are the tag's section of CHANGELOG.md; a tag with no section, or an empty one,
+      # fails here, before anything is built.
       - name: the release notes from CHANGELOG.md
         run: |
-          set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          notes="$RUNNER_TEMP/release-notes.md"
-          if ! awk -v head="## [$version]" '
-            index($0, head) == 1 { found = 1; inside = 1; next }
-            inside && index($0, "## [") == 1 { exit }
-            inside { print }
-            END { if (!found) exit 1 }
-          ' CHANGELOG.md >"$notes"; then
-            echo "CHANGELOG.md has no section starting with '## [$version]'"
-            exit 1
-          fi
-          if ! grep -q '[^[:space:]]' "$notes"; then
-            echo "CHANGELOG.md's section '## [$version]' is empty"
-            exit 1
-          fi
-          cat "$notes"
+          .github/scripts/release-notes.sh "$GITHUB_REF_NAME" CHANGELOG.md "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.5

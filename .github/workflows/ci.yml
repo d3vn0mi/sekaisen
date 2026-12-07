@@ -111,6 +111,8 @@ jobs:
         with:
           version: v2.20.5
           install-only: true
+      - name: the release notes script
+        run: .github/scripts/release-notes-test.sh
       - run: goreleaser check
       - run: goreleaser release --snapshot --clean
       - name: the snapshot holds what a release ships
