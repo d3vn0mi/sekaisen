@@ -68,7 +68,7 @@ func checkGoBlocks(root string, docs []string) (problems []problem, blocks int) 
 		}
 		text, fenced := parseMarkdown(src)
 		for _, l := range text {
-			if nestedGoFence.MatchString(l.text) {
+			if nestedGoFence(l.text) {
 				problems = append(problems, problem{doc, l.n, "a go block in a blockquote, a list item or " +
 					"indented four spaces or more cannot be checked; put it at the start of a line"})
 			}
@@ -95,9 +95,16 @@ func checkGoBlocks(root string, docs []string) (problems []problem, blocks int) 
 	return problems, blocks
 }
 
-// nestedGoFence is a go fence behind a blockquote or list marker or deep indentation, on a
-// line the parser keeps as text.
-var nestedGoFence = regexp.MustCompile(`(?i)^[ \t>*+\-0-9.)]*(?:` + "`{3,}|~{3,})" + `[ \t]*(?:go|golang)(?:[^a-z0-9_]|$)`)
+// nestedFence is a fence behind a blockquote or list marker or deep indentation, on a line
+// the parser keeps as text, with its info word.
+var nestedFence = regexp.MustCompile("^[ \t>*+\\-0-9.)]*(?:`{3,}|~{3,})[ \t]*(\\S*)")
+
+// nestedGoFence reports whether a text line holds a nested fence whose info word goInfo reads
+// as Go.
+func nestedGoFence(line string) bool {
+	m := nestedFence.FindStringSubmatch(line)
+	return m != nil && goInfo(m[1])
+}
 
 // goInfo reports whether a fence's info word names Go: go or golang in any case, before any
 // attributes written after a comma or brace.
@@ -507,22 +514,33 @@ func TestGoBlockInfoStrings(t *testing.T) {
 
 func TestGoBlockNestedFences(t *testing.T) {
 	doc := strings.Join([]string{
-		"> ```go",           // 1
-		"> x := 1",          // 2
-		"> ```",             // 3
-		"- item",            // 4
-		"",                  // 5
-		"    ```go",         // 6
-		"    x := 1",        // 7
-		"    ```",           // 8
-		"> ~~~go title=x",   // 9
-		"> ~~~",             // 10
-		"> ```gomod",        // 11
-		"> ```",             // 12
-		"text ```go inline", // 13
-		"1. ```Golang",      // 14: its indented closer opens a fence the parser runs to the end
-		"   ```",            // 15
-		"```go",             // 16
+		"> ```go",               // 1
+		"> x := 1",              // 2
+		"> ```",                 // 3
+		"- item",                // 4
+		"",                      // 5
+		"    ```go",             // 6
+		"    x := 1",            // 7
+		"    ```",               // 8
+		"> ~~~go title=x",       // 9
+		"> ~~~",                 // 10
+		"> ```gomod",            // 11
+		"> ```",                 // 12
+		"text ```go inline",     // 13
+		"> ```go-template",      // 14
+		"> ```",                 // 15
+		"    ```go.mod",         // 16
+		"    ```",               // 17
+		"- ```gomod",            // 18
+		"  ```",                 // 19: an indented closer is read as an opener, closed below
+		"```",                   // 20
+		"> ```Go",               // 21
+		"> ```",                 // 22
+		"    ~~~golang title=x", // 23
+		"    ~~~",               // 24
+		"1. ```Golang",          // 25: its indented closer opens a fence the parser runs to the end
+		"   ```",                // 26
+		"```go",                 // 27
 	}, "\n") + "\n"
 	root, _ := writeTree(t, map[string]string{"README.md": doc})
 	problems, blocks := checkGoBlocks(root, []string{"README.md"})
@@ -533,7 +551,7 @@ func TestGoBlockNestedFences(t *testing.T) {
 		}
 		lines = append(lines, p.line)
 	}
-	if want := []int{1, 6, 9, 14}; !slices.Equal(lines, want) || blocks != 0 {
+	if want := []int{1, 6, 9, 21, 23, 25}; !slices.Equal(lines, want) || blocks != 0 {
 		t.Errorf("nested go fences at lines %v (%d blocks read), want %v (0)", lines, blocks, want)
 	}
 }
