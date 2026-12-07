@@ -76,7 +76,9 @@ func main() {
 // code.
 func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) int {
 	if len(args) > 0 && args[0] == "--version" {
-		say(out, "sekaisen-mcp %s\n", resolveVersion(version, debug.ReadBuildInfo))
+		if _, err := fmt.Fprintf(out, "sekaisen-mcp %s\n", resolveVersion(version, debug.ReadBuildInfo)); err != nil {
+			return 1
+		}
 		return 0
 	}
 	fs := flag.NewFlagSet("sekaisen-mcp", flag.ContinueOnError)

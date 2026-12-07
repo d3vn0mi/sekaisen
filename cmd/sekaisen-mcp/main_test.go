@@ -643,3 +643,17 @@ func TestRunVersion(t *testing.T) {
 		t.Errorf("exit %d, out %q, err %q", code, out.String(), errw.String())
 	}
 }
+
+// failingWriter refuses every write.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("closed") }
+
+// TestVersionWriteFailure: a version line that cannot be written is a
+// failure, as it is for sekaisen.
+func TestVersionWriteFailure(t *testing.T) {
+	code := run(context.Background(), []string{"--version"}, strings.NewReader(""), failingWriter{}, failingWriter{})
+	if code != 1 {
+		t.Errorf("exit %d", code)
+	}
+}

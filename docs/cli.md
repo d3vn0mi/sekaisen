@@ -323,7 +323,7 @@ definitions: a completion is checked by its token's hash, against the definition
 Its flags are read by Go's `flag` package, so `-store` works as `--store` does, and a flag must come
 before any other argument; an extra argument is a usage error. `--help` prints the usage line to
 stderr and exits 0. `sekaisen-mcp --version` prints `sekaisen-mcp <version>` and exits 0, whatever
-follows it and without the flags above.
+follows it and without the flags above; it exits 1 when it cannot write the line.
 
 It attaches to the schema with `pgstore.Attach`: it never creates or migrates it, and refuses one at
 another version than its own. Its role needs `USAGE` on the schema, `SELECT` on its tables, and
@@ -346,5 +346,5 @@ sekaisen-mcp: PGPASSWORD is set; an agent's environment must not hold the databa
 | Code | When |
 |---|---|
 | 0 | Its input ended or its output closed, or it was stopped with `SIGINT` or `SIGTERM`; also `--help` and `--version` |
-| 1 | The store cannot be opened (`sekaisen-mcp: cannot open the store: <error>`), or serving failed. A `--store` the password check reads but the connection pool refuses, such as one with `pool_max_conns=abc`, is reported here too, as `the connection string cannot be read` |
+| 1 | The store cannot be opened (`sekaisen-mcp: cannot open the store: <error>`), serving failed, or `--version` could not write its line. A `--store` the password check reads but the connection pool refuses, such as one with `pool_max_conns=abc`, is reported here too, as `the connection string cannot be read` |
 | 2 | A bad or missing flag, an extra argument, a `--store` that cannot be read as a connection string at all, a password in `--store`, or a `PGPASSWORD` |
