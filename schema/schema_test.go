@@ -1,23 +1,50 @@
 package schema_test
 
 import (
-	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
-	"os"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/d3vn0mi/sekaisen/schema"
 )
 
-// The TypeScript reference keeps its own copy of the schema until it is removed; the two
-// must stay byte for byte the same.
-func TestFormat1MatchesTypeScriptCopy(t *testing.T) {
-	want, err := os.ReadFile("../src/format/schema.json")
-	if err != nil {
-		t.Fatalf("reading the TypeScript copy: %v", err)
+// format1SHA256 is the SHA-256 of format-1.json, the digest the TypeScript reference's copy had
+// when it was removed. A change to the schema is a format change: it changes this constant in the
+// same commit, and the commit message says why.
+const format1SHA256 = "9c0c4ad1dd0c4c47b9deae3ad7d28bd29f248ed51933a9a3bc8e026f6d47c39d"
+
+// checkDigest reports an error naming both digests when the SHA-256 of b is not want.
+func checkDigest(b []byte, want string) error {
+	sum := sha256.Sum256(b)
+	if got := hex.EncodeToString(sum[:]); got != want {
+		return fmt.Errorf("the schema's SHA-256 is %s, want %s", got, want)
 	}
-	if !bytes.Equal(schema.Format1(), want) {
-		t.Fatal("schema/format-1.json differs from src/format/schema.json")
+	return nil
+}
+
+func TestFormat1MatchesPinnedDigest(t *testing.T) {
+	if err := checkDigest(schema.Format1(), format1SHA256); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckDigestFailsOnOneChangedByte(t *testing.T) {
+	b := schema.Format1()
+	b[len(b)/2] ^= 0x01
+	sum := sha256.Sum256(b)
+	got := hex.EncodeToString(sum[:])
+
+	err := checkDigest(b, format1SHA256)
+	if err == nil {
+		t.Fatal("a schema with one changed byte matched the pinned digest")
+	}
+	for _, d := range []string{got, format1SHA256} {
+		if !strings.Contains(err.Error(), d) {
+			t.Errorf("error %q does not name the digest %s", err, d)
+		}
 	}
 }
 
