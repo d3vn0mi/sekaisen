@@ -3,7 +3,7 @@
 The pipeline format is sekaisen's public contract, and this suite pins it. Each case is a pipeline
 definition, a script saying how each turn, gate and host function answers, and the transition log
 a runtime must write when it runs that pipeline against that script. Nothing here depends on the
-TypeScript engine: a runtime in any language can run the suite.
+Go engine: a runtime in any language can run the suite.
 
 The expected logs were written by hand from the rules in [the format reference](../docs/format.md),
 not recorded from the engine. Where a case and the engine disagreed, the disagreement was settled
@@ -50,9 +50,11 @@ it has agent stages), `script.yaml` and `expected.jsonl`.
 
 ## Running a case
 
-With the TypeScript engine, the suite runs as part of its tests (`test/conformance.test.ts`). One
-case can be run by hand, which prints its log, one transition per line, and its final status; with
-`--json` it prints the same as one JSON object (`log` and `status`, with coverage and notes):
+With the Go engine, `go test ./conformance/...` runs every case and compares its lines with
+`expected.jsonl`; `go test ./conformance -run 'TestConformance/happy'` runs one. One case can also be
+run by hand with `sekaisen simulate <pipeline> --script <script>`, which prints its log, one
+transition per line, its final status and the edges taken; with `--json` it prints one JSON object
+(`status`, `reachedEnd`, `log`, `coverage`, `problems`, `notes` and `elapsedMs`):
 
 ```sh
 sekaisen simulate conformance/cases/happy/pipeline.yaml --script conformance/cases/happy/script.yaml
