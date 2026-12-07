@@ -1,0 +1,348 @@
+# The command line
+
+Two binaries come with sekaisen:
+
+- `sekaisen` checks, draws and simulates pipeline definitions, and lists and shows the runs a
+  PostgreSQL store holds. It never writes to a store and never dispatches a turn.
+- `sekaisen-mcp` serves the two completion tools to an agent over MCP on stdio. It is described
+  [at the end](#sekaisen-mcp).
+
+```sh
+go install github.com/d3vn0mi/sekaisen/cmd/sekaisen@latest
+go install github.com/d3vn0mi/sekaisen/cmd/sekaisen-mcp@latest
+```
+
+Every command of `sekaisen` is also a Go function in package `cli` (`cli.Check`, `cli.Render`,
+`cli.Simulate`, `cli.Runs`, `cli.Status`, and `cli.Main` for the whole command line), so a host can
+call one or wrap it in its own binary.
+
+## Usage
+
+`sekaisen --help` (or `-h`) prints this to stdout and exits 0, whatever follows it:
+
+```text
+usage: sekaisen <command> [options]
+
+commands:
+  check <file...> [--json]   verify pipeline definitions
+  render <file> [--current <stage>]   print a Mermaid diagram
+  simulate <file> --script <yaml> [--json]   run a scripted simulation
+  simulate <file> --explore [--max-depth N] [--max-paths N] [--max-steps N] [--json]
+                             explore every path up to a bound
+                             (each path at most --max-steps ticks, 200 by default)
+  runs --store <dsn> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
+                             list runs, most recently updated first
+  status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid]
+                             show one run (read in a read-only transaction)
+
+  --help                     show this text
+  --version                  print the version
+```
+
+`sekaisen` with no command prints the same to stderr and exits 2. An unknown command prints
+`unknown command: <name>`, then the same, to stderr, and exits 2.
+
+## `--version`
+
+`sekaisen --version` prints `sekaisen <version>` and exits 0, whatever follows it. A release binary
+reports its release tag. A binary built with `go install` reports the module version Go recorded,
+which for a build from a checkout is a pseudo-version (`v0.0.0-<date>-<commit>`). A build that
+records none reports `(devel)`. Only the first argument is read as `--version`, and there is no
+short form.
+
+## Arguments
+
+Each command reads its arguments by the same rules:
+
+- Options may come before, between or after the positional arguments. `--` ends the options: every
+  argument after it is a positional one.
+- An option that takes a value takes it as `--name value` or `--name=value`. A value that starts with
+  a dash and is longer than one character must be written `--name=-x`. A bare `-` is an ordinary
+  argument.
+- A flag (`--json`, `--mermaid`, `--explore`, `--help`) takes no value. Repeating a flag is allowed.
+- An option given twice keeps its last value, except `--status`, which keeps every value.
+- There are no short options after the command: `-h` there is an unknown option, and `-ab` is
+  reported as `-a`.
+
+A usage error writes one line saying what is wrong, when there is one, then the command's own usage
+line, to stderr, and exits 2. The lines are `unknown option --<name>`, `option --<name> takes no
+value`, `option --<name> needs a value`, and `option --<name> needs a value; to give one that starts
+with a dash, write --<name>=-x`. `<command> --help` prints the command's usage line to stdout and
+exits 0, whatever else was given, unless an argument cannot be read: that is a usage error first.
+
+## Output and exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | A finding, a run that did not reach an end, a problem, or a failure (a file or a store that cannot be read) |
+| 2 | A usage error |
+
+The result goes to stdout; usage errors and failures go to stderr. A command builds its whole output
+before it writes it, so a failure never leaves half a report. A failure line names what it is about:
+`<file>: error <what> <message>` for a pipeline or script file, `<schema>: error store <message>`
+for the store.
+
+## `check`
+
+```text
+usage: sekaisen check <file...> [--json]
+```
+
+Loads each file and runs every check on it: schema, references, graph, termination, policy, timing
+and failure (see [the design](design.md#checks-before-a-run)). The command has no host, so a check,
+action or fact the definition names is reported as a warning, not an error, and there is no harness,
+so the checks that compare with a harness's capabilities are skipped. A file that cannot be read is
+an error row of its own (check `load`), and the other files are still checked.
+
+The text report is one line per finding, then a count:
+
+```text
+testdata/fixtures/defs/fix-loop/pipeline.yaml: warning references [publish] action demo.publish is not registered by the host
+testdata/fixtures/defs/fix-loop/pipeline.yaml: info policy providers: fleet
+check: 0 errors, 1 warnings
+```
+
+Each line is `<file>: <severity> <check>[ [<stage>]] <message>`, with `<file>` as it was given.
+`--json` prints the rows as an indented JSON array instead, each
+`{"file", "check", "severity", "stage", "message"}` in that order, with `stage` left out when the
+finding has none. It exits 1 when any row is an error, and 0 otherwise.
+
+## `render`
+
+```text
+usage: sekaisen render <file> [--current <stage>]
+```
+
+Prints a [Mermaid](https://mermaid.js.org/) state diagram of one definition. `--current` highlights a
+stage. A file that cannot be read is `<file>: error load <message>`, each problem of a file that does
+not load is `<file>: error load <problem>`, and a `--current` that names no stage of the definition is
+`<file>: error no stage named <stage>`, each on stderr with exit 1: a diagram of a broken definition
+would be wrong output.
+
+## `simulate --script`
+
+```text
+usage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]
+```
+
+Runs the definition against a script on a virtual clock and an in-memory store; no turn is
+dispatched. The script says how each turn, gate and host function answers; its format is in [the
+conformance suite](../conformance/README.md#the-script). The text report is the transition log, the
+final status and the edges taken:
+
+```text
+1 [run] run_created: - -> working by simulator
+2 [draft] stage_submitted: - -> submitted by simulator
+3 [draft] turn_started: submitted -> working by engine
+4 [draft] stage_completed drafted: working -> completed by agent:drafter
+...
+17 [run] run_ended: working -> completed by engine
+status: completed
+edges: 5/9
+untaken: draft.blocked, ready.not_ready, review.reject, publish.published[1]
+```
+
+- Each log line is `<seq> [<run_stage>] <event>[ <outcome>]: <from, or -> -> <to> by <actor>`.
+- Then `note: <note>` for each note and `problem: <problem>` for each problem.
+- Then `status: <status>`, followed by ` (did not reach an end)` when the run did not.
+- Then `edges: <taken>/<declared>`, and `untaken: <edge ids>` when any edge was not taken.
+
+`--json` prints one indented JSON object instead, with the keys `status`, `reachedEnd`, `log`,
+`coverage` (`taken` and `untaken`), `problems`, `notes` and `elapsedMs`. It exits 0 when the run
+reached an end stage, and 1 when it did not.
+
+A definition that cannot be read or does not load is reported as `<file>: error load …`, a script
+that cannot be read as `<script>: error load <message>`, each problem of a script as
+`<script>: error script <problem>`, and a simulation that fails as `<file>: error simulate <message>`,
+each with exit 1.
+
+## `simulate --explore`
+
+Simulates every path of the definition up to a bound instead of one scripted path. At each decision
+(the outcome of a turn, of an operator gate or of a check, an action that fails, a poll, an engine
+ending such as `lost` or `timeout`) the search tries each choice. It reports three kinds of problem:
+
+| Problem | Meaning |
+|---|---|
+| `no_end` | The run stopped short of an end stage: it stalled, or failed outside one |
+| `policy` | A stage marked `deploys: true` was entered before any operator answer |
+| `step_limit` | The run would never end: it ran out of steps, or came back to a state it had left with only defaults ahead |
+
+The bounds:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--max-depth N` | 40 | The decisions a path may branch at; past them every decision takes its default. 0 is allowed |
+| `--max-paths N` | 2000 | The most paths simulated before the search stops |
+| `--max-steps N` | 200 | The most ticks one path runs before it counts as a `step_limit` |
+
+Each value is ASCII digits; `--max-paths` and `--max-steps` must be positive. Anything else is
+`--max-depth takes a whole number, --max-paths and --max-steps positive ones`, exit 2. A bound is
+given only with `--explore`, and `--explore` never with `--script`; any other mix is a usage error.
+
+The text report counts the paths and the problems, then prints one line per kind of problem and
+stage, with how many paths showed it and the shortest of them, then the edges taken on any path:
+
+```text
+explore: 19 paths, 7 problems
+problem: step_limit at a (7 paths): a:ok → b:bad → a:ok
+edges: 3/3
+```
+
+A search cut short by `--max-paths` adds `explore: truncated at <paths> paths`; that alone is not a
+problem. `--json` prints the result as one indented JSON object (`paths`, `truncated`, `problems`,
+`coverage`). It exits 0 when there is no problem, and 1 otherwise. A search that fails is
+`<file>: error explore <message>`, exit 1.
+
+## The store flags
+
+`runs` and `status` read a PostgreSQL schema that an engine writes (see [the store](store.md)):
+
+- `--store <dsn>` is a PostgreSQL connection string, such as `host=/run/postgresql dbname=demo`. It
+  is required and must not be empty: an empty one would connect through the libpq environment without
+  saying so.
+- `--schema <name>` names the schema, `sekaisen` when absent. An empty one is a usage error.
+- `--owner <role>` names the role that owns the schema. Give it when the reading role is not a member
+  of the owner role; without it, the schema and its tables must be owned by a role the current user
+  is a member of.
+
+The schema is opened with `pgstore.Inspect`: it must exist, at exactly this build's schema version,
+and every read is one `REPEATABLE READ READ ONLY` transaction, so one command's reads see one snapshot
+and any write fails. The role needs only `USAGE` on the schema and `SELECT` on its tables. Connecting
+and checking the schema are bounded at 30 seconds.
+
+**No password on the command line.** A command line is readable by every user of the machine and
+stays in shell history, so a `--store` that carries a password (or an `sslpassword`) is refused
+before anything connects, with exit 2:
+
+```text
+sekaisen: --store carries a password; give it through PGPASSWORD, a passfile (PGPASSFILE) or peer authentication instead
+```
+
+followed by the usage line. Give the password through `PGPASSWORD`, a passfile, or use peer
+authentication.
+
+No output repeats the connection string. A store that cannot be opened or read is
+`<schema>: error store <message>`, exit 1; a connection error may name the host, the user and the
+database. A string that cannot be read as a connection string is
+`<schema>: error store the connection string cannot be read`, exit 1, never the parser's own text,
+which can quote the string.
+
+## `runs`
+
+```text
+usage: sekaisen runs --store <dsn> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
+```
+
+Lists runs, most recently updated first, one line each:
+
+```text
+<run_id> <pipeline> <status> <current_stage> <updated_at>
+```
+
+It prints nothing when there is no run. `--status` keeps the runs with the statuses it names, given
+as repeated options or joined by commas (`--status working,input_required`); a word that is not
+`working`, `input_required`, `completed`, `failed` or `canceled` is
+`unknown status "<word>"; one of working, input_required, completed, failed, canceled`, exit 2.
+`--limit` bounds the list, 20 by default; a value that is not a whole number from 1 to 2^53−1 is
+`--limit must be a positive integer`, exit 2. `--json` prints an indented JSON array of
+`{"run_id", "pipeline", "status", "current_stage", "updated_at"}` instead. It exits 0.
+
+## `status`
+
+```text
+usage: sekaisen status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid]
+```
+
+Shows one run: its header, the live stage run, the gate it waits at, the provider of each stage run
+that reported one, the last 20 transitions numbered by their place in the whole log, and the edges of
+the definition the run has taken:
+
+```text
+run: <run_id>
+pipeline: <pipeline> (<first 12 characters of the definition hash>)
+status: <status>
+stage: <current_stage>
+created: <time>
+updated: <time>
+
+live: <stage> <state> attempt <n> visit <n> retry <n>
+  wait_reason: <reason, or ->
+  deadline: <time, or ->
+
+gate: <prompt, or ->
+  outcomes: <outcomes joined by ", ", or ->
+  remind_at: <time, or ->
+
+providers (per stage run):
+  <stage> attempt <n>: <provider, or ->[ <model>]
+
+transitions (last <shown> of <total>):
+  <seq> <stage, or run>: <from, or -> → <to> <event>[ [<outcome>]] <actor>
+
+edges: <taken>/<declared>
+```
+
+The `live`, `gate` and `providers` sections are printed only when there is something to show, and
+`edges` only when the definition the run is pinned to is in the store and loads. Times are UTC, as
+`2026-01-01T09:00:00.000Z`. In this text view every value from the store is made printable: tab, line
+feed and carriage return become a space and every other control character is dropped, so a value
+cannot move the cursor or forge a line.
+
+`--json` prints the same as one indented JSON object, values as stored: `run_id`, `pipeline`,
+`def_hash`, `status`, `current_stage`, `created_at`, `updated_at`, `live`, `gate`, `providers`,
+`transitions` and `edges`, with null for what is absent. `--mermaid` prints the diagram of the
+definition the run is pinned to, with the current stage and the edges taken marked; with `--json`
+it adds the diagram to the object as `mermaid`.
+
+A run the store does not hold is `run <run_id> not found`, exit 1. `--mermaid` for a run whose
+definition is not in the store, or does not load, is
+`<schema>: error store the definition <hash> of run <run_id> is not in the store`, or
+`... cannot be loaded: <why>`, exit 1. It exits 0 otherwise.
+
+## `sekaisen-mcp`
+
+```text
+usage: sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]
+```
+
+Serves `stage_complete` and `stage_progress` to an agent over MCP on stdin and stdout, from a
+completion-only engine on the schema a dispatching engine owns (see [the adapter
+reference](adapter.md#completion-only-mode-and-the-mcp-server)). It holds no token secret and no
+definitions: a completion is checked by its token's hash, against the definition pinned in the store.
+
+| Flag | Meaning |
+|---|---|
+| `--store <dsn>` | The PostgreSQL connection string, without a password. Required |
+| `--schema <name>` | The schema the dispatching engine opened. Required; there is no default |
+| `--harness <name>` | The harness instance the schema is bound to. Required |
+| `--owner <role>` | The role that owns the schema and its tables. Required |
+| `--agent <id>` | The agent this connection belongs to: a completion for another agent's stage is refused. Without it, any agent that holds the token may complete |
+
+Its flags are read by Go's `flag` package, so `-store` works as `--store` does, and a flag must come
+before any other argument; an extra argument is a usage error. `--help` prints the usage line to
+stderr and exits 0. `sekaisen-mcp --version` prints `sekaisen-mcp <version>` and exits 0, whatever
+follows it and without the flags above.
+
+It attaches to the schema with `pgstore.Attach`: it never creates or migrates it, and refuses one at
+another version than its own. Its role needs `USAGE` on the schema, `SELECT` on its tables, and
+`INSERT` and `UPDATE` on `stage_runs`, `runs` and `transitions`. Through `sekaisen-mcp` an agent can
+only complete its own stage, or report progress on it, with that stage's token; the role itself can
+change those tables with plain SQL, so keep its credential out of the agents' reach (see [roles and
+grants](store.md#roles-and-grants)).
+
+**No password at all.** An agent's process must not hold a database secret in its arguments or its
+environment. A `--store` that carries a password, or a `PGPASSWORD` that is set and not empty, is
+refused with exit 2:
+
+```text
+sekaisen-mcp: --store carries a password; give the credentials through peer authentication or a passfile (PGPASSFILE) instead
+sekaisen-mcp: PGPASSWORD is set; an agent's environment must not hold the database password: give the credentials through peer authentication or a passfile (PGPASSFILE) instead
+```
+
+| Code | When |
+|---|---|
+| 0 | Its input ended or its output closed, or it was stopped with `SIGINT` or `SIGTERM`; also `--help` and `--version` |
+| 1 | The store cannot be opened (`sekaisen-mcp: cannot open the store: <error>`), or serving failed. A `--store` the password check reads but the connection pool refuses, such as one with `pool_max_conns=abc`, is reported here too, as `the connection string cannot be read` |
+| 2 | A bad or missing flag, an extra argument, a `--store` that cannot be read as a connection string at all, a password in `--store`, or a `PGPASSWORD` |
