@@ -1,7 +1,7 @@
 name: release
 
-# A pushed v* tag runs the whole CI on the tagged commit, then builds a draft release, attests it
-# and publishes it. The workflow never creates a tag, a branch or a commit, and uses no secret but the job's
+# A pushed v* tag on a commit on main runs the whole CI on the tagged commit, then builds a draft
+# release, attests it and publishes it. The workflow never creates a tag, a branch or a commit, and uses no secret but the job's
 # own GITHUB_TOKEN.
 on:
   push:
@@ -26,6 +26,15 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # Only a commit on main is released: a tag on any other commit fails here. The fetch is
+      # explicit, so a missing main fails too instead of passing.
+      - name: the tagged commit is on main
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "$GITHUB_REF_NAME ($GITHUB_SHA) is not on main; only a commit on main is released"
+            exit 1
+          fi
       # The release builds with the Go of go.mod's toolchain line. setup-go reads that line only
       # while GOTOOLCHAIN is not "local", so this job never sets GOTOOLCHAIN; the next step proves
       # which Go it got. No module cache: a release builds from nothing a branch could have written.
