@@ -259,9 +259,9 @@ completion, the attempt ends as `no_result`.
   engine only through them, as through `sekaisen-mcp`, cannot approve its own work. Through
   `sekaisen-mcp`, they hold a caller to its own stage only when it runs with `--agent <id>`; without
   it, they act on whichever stage the presented token belongs to, so any agent that holds a live
-  token can complete that stage. The database role `sekaisen-mcp` connects as is broader: it can insert and
-  update rows of `runs`, `stage_runs` and `transitions`, so with plain SQL it can move or end any run,
-  past a gate included. Its credential must stay out of the agents' reach (see
+  token can complete that stage. The database role `sekaisen-mcp` connects as is broader: it can
+  insert and update rows of `runs`, `stage_runs` and `transitions`, so with plain SQL it can move or
+  end any run, past a gate included. Its credential must stay out of the agents' reach (see
   [roles and grants](store.md#roles-and-grants)).
 - **`poll:`.** The gate names a fact the host registered and an interval. The engine polls it on its
   tick, backing off when the fact fails, and takes the gate's outcome when it turns true.
@@ -345,10 +345,10 @@ from the command line. A host adds its own.
 ## Simulation
 
 `sekaisen simulate <file> --script <script.yaml>` (package `simulate`) runs the real engine and
-scheduler against a scripted harness, on a virtual clock and the in-memory store. The script says, for each stage and each
-visit, which outcome and fields the "agent" returns, or which ending happens instead (`no_result`,
-`lost`, `timeout`, `usage_limited`, `turn_error`). It also gives the answers of checks and polled
-facts, and how gates are resolved.
+scheduler against a scripted harness, on a virtual clock and the in-memory store. The script says,
+for each stage and each visit, which outcome and fields the "agent" returns, or which ending happens
+instead (`no_result`, `lost`, `timeout`, `usage_limited`, `turn_error`). It also gives the answers
+of checks and polled facts, and how gates are resolved.
 
 - **Output:** the transition log, the final status and the transition coverage, meaning which
   declared edges were taken and which were not.
@@ -477,8 +477,8 @@ same store.
 The format is the public contract, and `conformance/` pins it. Each case is a definition, its briefs,
 a script of outcomes and the expected transition log, one JSON object per line with no timestamps or
 random ids, then the final status and the virtual time the run took. The cases are written by hand
-from the format's rules, never recorded from the engine. A runtime in any language is conformant if it reproduces every expected
-log. The Go test suite runs every case (`go test ./conformance/...`).
+from the format's rules, never recorded from the engine. A runtime in any language is conformant if
+it reproduces every expected log. The Go test suite runs every case (`go test ./conformance/...`).
 
 ## Room for later
 

@@ -447,10 +447,10 @@ sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--ag
   `stage_runs`, `runs` and `transitions`. Through `sekaisen-mcp` a caller can complete, or report
   progress on, only the stage whose live token it presents, and only its own stage when `--agent` is
   given (above). The role itself is broader: it can insert and update rows of `runs`, `stage_runs`
-  and `transitions` with plain SQL, and so move or end any run of the schema. Keep its credential out of the agents' reach: run `sekaisen-mcp` as an
-  operating-system user the agents' own tools do not run as, and connect with peer authentication
-  mapped to the role (`pg_ident.conf`) or a passfile only that user can read. See
-  [roles and grants](store.md#roles-and-grants).
+  and `transitions` with plain SQL, and so move or end any run of the schema. Keep its credential
+  out of the agents' reach: run `sekaisen-mcp` as an operating-system user the agents' own tools do
+  not run as, and connect with peer authentication mapped to the role (`pg_ident.conf`) or a
+  passfile only that user can read. See [roles and grants](store.md#roles-and-grants).
 - It exits 0 when its input ends or its output closes, 1 when the store cannot be opened or serving
   fails, and 2 on a bad flag, a `--store` that cannot be read as a connection string, a password in
   `--store` or `PGPASSWORD`. `sekaisen-mcp --version`
