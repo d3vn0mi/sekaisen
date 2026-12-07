@@ -14,6 +14,11 @@ a change pass; a change to this file is reviewed like any other change.
 - No skipped or deleted test without a reason in the commit message; `t.Skip` only for a missing
   external dependency (no Docker for the Postgres tests), never to get to green.
 - No edited expected log in `conformance/cases/`; a case changes only after `docs/format.md` does.
+- No frozen golden edited to match the code. `testdata/ts-golden/` and `testdata/ts-golden-src/`
+  stay as recorded (`testdata/README.md`); a Go behaviour that differs from a golden is a named
+  exception in the test that compares it, with its reason and the decision or pull request that
+  allowed it. A golden changes only with the owner's approval, given in the pull request, and the
+  commit message says why.
 - No secrets in source, test data or fixtures.
 - No AI or tool attribution in commits, pull requests, docs or comments.
 
@@ -25,7 +30,7 @@ a change pass; a change to this file is reviewed like any other change.
 | Vet | Zero findings | `go vet ./...` | every edit |
 | Lint | Zero findings from `.golangci.yml` | `golangci-lint run` | task end, CI |
 | Tests | All pass under the race detector | `go test -race ./...` | task end, CI |
-| Parity | Every golden in `testdata/ts-golden/` reproduces | `go test ./...` (the golden tests) | task end, CI |
+| Parity | Every frozen golden in `testdata/ts-golden/` reproduces, and the trees match their manifest | `go test ./...` (the golden tests and `internal/frozen`) | task end, CI |
 | Conformance | 9/9 cases | `go test -race ./conformance/...` | task end, CI |
 | Fuzz | No crash in 30 s per target | `go test ./format -fuzz=FuzzLoad -fuzztime=30s`, `go test ./guard -fuzz=FuzzParse -fuzztime=30s` | CI |
 | Generated code | Up to date | `go generate ./... && git diff --exit-code` | CI |
