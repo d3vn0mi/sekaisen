@@ -102,9 +102,9 @@ Once a stage's list runs out, a turn completes with the stage's first outcome an
 valid for that outcome, and a gate is resolved with its first outcome, both at once. A check whose
 list ran out returns its stage's first outcome, an action succeeds and a fact holds.
 
-A fact can only be scripted to hold or not: a fact that throws, and so `poll_error` and the poll
-backoff, cannot be scripted yet. Nor can a turn whose provider is reported, so a degraded turn
-cannot either.
+A fact can only be scripted to hold or not: a fact that returns an error (or panics), and so
+`poll_error` and the poll backoff, cannot be scripted yet. Nor can a turn whose provider is
+reported, so a degraded turn cannot either.
 
 ### The procedure
 
