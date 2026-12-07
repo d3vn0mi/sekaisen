@@ -44,7 +44,7 @@ Pre-0.1. Nothing is installable yet.
 - The OpenClaw adapter, `sekaisen/openclaw`: `OpenClawAdapter`, `createPipelinePlugin` to host the engine in a
   gateway plugin (completion tools, a service, host tools), and `gateButtons` to post operator gates with answer
   buttons. Documented in [`docs/openclaw.md`](docs/openclaw.md), with an example plugin in
-  [`docs/examples/openclaw-plugin`](docs/examples/openclaw-plugin).
+  `docs/examples/openclaw-plugin` (kept at the tag `ts-reference`).
   - A turn cut by a gateway restart reads `unknown`, as a lost turn the engine retries, unless the
     adapter cancelled it, which still reads `killed`. So does a turn that ends with OpenClaw's drain
     error, which a model fallback during the restart's drain leaves in place of the abort.

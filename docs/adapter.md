@@ -254,8 +254,8 @@ server behind `sekaisen-mcp`, for a host that serves completions over its own st
 
 This in-memory adapter is the whole interface with the optional calls included. It starts no real
 agent: a turn runs until `finish` is called. It lives in
-[`docs/examples/memory-adapter.ts`](examples/memory-adapter.ts), is compiled with the rest of the
-project, and is run against the engine in a test, so it stays correct.
+`docs/examples/memory-adapter.ts` at the tag `ts-reference`, where it is compiled with the rest of the
+project and run against the engine in a test.
 
 ```ts
 // A minimal harness adapter that keeps everything in memory. It starts no real

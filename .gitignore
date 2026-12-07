@@ -1,7 +1,5 @@
-node_modules/
 dist/
 coverage/
 *.sqlite*
 *.log
 .DS_Store
-*.tsbuildinfo

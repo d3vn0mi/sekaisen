@@ -232,5 +232,5 @@ engine by hand. Install it before the engine starts, because start-up can emit a
 
 ## An example
 
-[`docs/examples/openclaw-plugin`](examples/openclaw-plugin/) is a complete plugin: a `drafter` and
+`docs/examples/openclaw-plugin`, kept at the tag `ts-reference`, is a complete plugin: a `drafter` and
 `checker` pipeline, one `demo_start` tool, the manifest, and the host steps to run it.
