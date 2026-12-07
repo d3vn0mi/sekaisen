@@ -378,8 +378,8 @@ The road to 0.1:
 
 - [x] **Format 1.** The `agent`, `gate`, `check`, `action`, `wait` and `end` stage types, a published
       JSON Schema, a small guard language and brief templates.
-- [x] **Checks.** Schema, references, graph, termination, policy and timing, plus a hook for checks the
-      host adds. `sekaisen check`.
+- [x] **Checks.** Schema, references, graph, termination, policy and timing, run by `sekaisen check`,
+      plus a hook for checks a host adds through its own registry.
 - [x] **Rendering.** Mermaid state diagrams. `sekaisen render`.
 - [x] **Engine and store.** PostgreSQL (`store/pgstore`): a schema per program, several engines on one
       schema, compare-and-set state changes, the append-only transition log with a `NOTIFY` per
