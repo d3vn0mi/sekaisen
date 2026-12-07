@@ -93,10 +93,12 @@ GRANT SELECT ON ALL TABLES IN SCHEMA demo TO demo_reader;
   progress note. It has no DDL, no `DELETE` anywhere and no sequence privilege, and it cannot write
   `gates` (where a gate's answer is kept), `limits`, `definitions`, `briefs` or `meta` (the schema
   version).
-- **What that does and does not protect.** Through `sekaisen-mcp`, an agent can only complete its
-  own stage, or report progress on it, with that stage's token. The role itself can do more: with
-  plain SQL it can change or insert rows of `runs`, `stage_runs` and `transitions`, and so move or
-  end any run of the schema, past a gate included. So keep the role's credential out of the agents'
+- **What that does and does not protect.** Through `sekaisen-mcp`, a caller can complete, or report
+  progress on, only the stage whose live token it presents; run with `--agent <id>`, it is also
+  refused a stage dispatched to another agent, and without `--agent` any agent that holds a stage's
+  token can complete that stage. The role itself can do more: it can insert and update rows of
+  `runs`, `stage_runs` and `transitions` with plain SQL, and so move or end any run of the schema,
+  past a gate included. So keep the role's credential out of the agents'
   reach. Run `sekaisen-mcp`, like the engine, as an operating-system user the agents' own tools do
   not run as, and connect with peer authentication mapped to the role through `pg_ident.conf`, or
   with a passfile only that user can read.

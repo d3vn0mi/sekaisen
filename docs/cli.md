@@ -327,9 +327,11 @@ follows it and without the flags above.
 
 It attaches to the schema with `pgstore.Attach`: it never creates or migrates it, and refuses one at
 another version than its own. Its role needs `USAGE` on the schema, `SELECT` on its tables, and
-`INSERT` and `UPDATE` on `stage_runs`, `runs` and `transitions`. Through `sekaisen-mcp` an agent can
-only complete its own stage, or report progress on it, with that stage's token; the role itself can
-change those tables with plain SQL, so keep its credential out of the agents' reach (see [roles and
+`INSERT` and `UPDATE` on `stage_runs`, `runs` and `transitions`. Its tools act only on the stage
+whose live token the caller presents, and hold a caller to its own stage only with `--agent`: without
+it, any agent that holds a stage's token can complete that stage or report progress on it. The role
+itself can insert and update rows of `runs`, `stage_runs` and `transitions` with plain SQL, and so
+move or end any run of the schema; keep its credential out of the agents' reach (see [roles and
 grants](store.md#roles-and-grants)).
 
 **No password at all.** An agent's process must not hold a database secret in its arguments or its

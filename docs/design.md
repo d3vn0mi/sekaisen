@@ -256,9 +256,12 @@ completion, the attempt ends as `no_result`.
   rendered prompt and the declared outcomes. The host shows it to a person, with one button per
   outcome for example. The host resolves the gate with the person's choice, and the resolution
   records who made it. Neither completion tool can resolve a gate, so an agent that reaches the
-  engine only through them, as through `sekaisen-mcp`, cannot approve its own work. The database
-  role `sekaisen-mcp` connects as is broader: with plain SQL it can change runs, stage runs and
-  transitions, and so move a run past a gate. Its credential must stay out of the agents' reach (see
+  engine only through them, as through `sekaisen-mcp`, cannot approve its own work. Through
+  `sekaisen-mcp`, they hold a caller to its own stage only when it runs with `--agent <id>`; without
+  it, they act on whichever stage the presented token belongs to, so any agent that holds a live
+  token can complete that stage. The database role `sekaisen-mcp` connects as is broader: it can insert and
+  update rows of `runs`, `stage_runs` and `transitions`, so with plain SQL it can move or end any run,
+  past a gate included. Its credential must stay out of the agents' reach (see
   [roles and grants](store.md#roles-and-grants)).
 - **`poll:`.** The gate names a fact the host registered and an interval. The engine polls it on its
   tick, backing off when the fact fails, and takes the gate's outcome when it turns true.

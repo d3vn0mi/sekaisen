@@ -444,10 +444,10 @@ sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--ag
   the credentials through peer authentication or a passfile (`PGPASSFILE`), for example
   `--store "host=/run/postgresql dbname=demo user=demo_agent"`.
 - Its role needs only `USAGE` on the schema, `SELECT` on its tables, and `INSERT` and `UPDATE` on
-  `stage_runs`, `runs` and `transitions`. Through `sekaisen-mcp` an agent can only complete its own
-  stage, or report progress on it, with that stage's token. The role itself is broader: with plain
-  SQL it can change or insert rows of `runs`, `stage_runs` and `transitions`, and so move or end any
-  run of the schema. Keep its credential out of the agents' reach: run `sekaisen-mcp` as an
+  `stage_runs`, `runs` and `transitions`. Through `sekaisen-mcp` a caller can complete, or report
+  progress on, only the stage whose live token it presents, and only its own stage when `--agent` is
+  given (above). The role itself is broader: it can insert and update rows of `runs`, `stage_runs`
+  and `transitions` with plain SQL, and so move or end any run of the schema. Keep its credential out of the agents' reach: run `sekaisen-mcp` as an
   operating-system user the agents' own tools do not run as, and connect with peer authentication
   mapped to the role (`pg_ident.conf`) or a passfile only that user can read. See
   [roles and grants](store.md#roles-and-grants).

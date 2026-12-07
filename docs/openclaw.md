@@ -179,9 +179,10 @@ credentials come from peer authentication or a passfile. `sekaisen-mcp` takes th
 `--agent` alone, so pass `--agent <id>` when a server entry serves one agent; without it, any agent
 that holds a stage's token may complete it.
 
-Through `sekaisen-mcp` an agent can only complete its own stage, or report progress on it, with
-that stage's token. The role itself is broader: with plain SQL it can change or insert rows of
-`runs`, `stage_runs` and `transitions`, and so move or end any run of the schema. An agent whose
+Through `sekaisen-mcp` a caller can complete, or report progress on, only the stage whose live
+token it presents, and only its own stage when the entry passes `--agent`. The role itself is
+broader: it can insert and update rows of `runs`, `stage_runs` and `transitions` with plain SQL, and
+so move or end any run of the schema. An agent whose
 tools run a shell as the same operating-system user as `sekaisen-mcp` reaches that identity. So run
 `sekaisen-mcp` as a user the agents' own tools do not run as, and connect with peer authentication
 mapped to the role (`pg_ident.conf`) or a passfile only that user can read. How the gateway starts
