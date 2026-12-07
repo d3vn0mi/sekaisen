@@ -126,10 +126,11 @@ would be wrong output.
 usage: sekaisen simulate <file> (--script <yaml> | --explore [--max-depth N] [--max-paths N] [--max-steps N]) [--json]
 ```
 
-Runs the definition against a script on a virtual clock and an in-memory store; no turn is
-dispatched. The script says how each turn, gate and host function answers; its format is in [the
-conformance suite](../conformance/README.md#the-script). The text report is the transition log, the
-final status and the edges taken:
+Runs the definition against a script on a virtual clock and an in-memory store. Its turns go to a
+scripted harness, so no turn reaches a real agent and no token is spent. The script says how each
+turn, gate and host function answers; its format is in [the conformance
+suite](../conformance/README.md#the-script). The text report is the transition log, the final status
+and the edges taken:
 
 ```text
 1 [run] run_created: - -> working by simulator
@@ -292,9 +293,9 @@ cannot move the cursor or forge a line.
 
 `--json` prints the same as one indented JSON object, values as stored: `run_id`, `pipeline`,
 `def_hash`, `status`, `current_stage`, `created_at`, `updated_at`, `live`, `gate`, `providers`,
-`transitions` and `edges`, with null for what is absent. `--mermaid` prints the diagram of the
-definition the run is pinned to, with the current stage and the edges taken marked; with `--json`
-it adds the diagram to the object as `mermaid`.
+`transitions` and `edges`, with null for what is absent; `providers` and `transitions` are `[]` when
+empty. `--mermaid` prints the diagram of the definition the run is pinned to, with the current stage
+and the edges taken marked; with `--json` it adds the diagram to the object as `mermaid`.
 
 A run the store does not hold is `run <run_id> not found`, exit 1. `--mermaid` for a run whose
 definition is not in the store, or does not load, is

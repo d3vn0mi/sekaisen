@@ -360,7 +360,7 @@ of checks and polled facts, and how gates are resolved.
 - **`--explore`** walks every path up to a bound, through every declared outcome and every engine
   ending. It reports any path that does not reach an end, that never ends, or that breaks a policy.
 
-No turn is dispatched and no token is spent.
+No turn reaches a real agent and no token is spent: the turns go to the scripted harness.
 
 ## The scheduler
 

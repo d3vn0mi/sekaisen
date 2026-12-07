@@ -52,10 +52,10 @@ already holds. A definition that does not load is not an error: its problems are
 
 Run `checks.Run` on a definition before the source hands it out. It runs every check
 `sekaisen check` runs (schema, references, graph, termination, policy, timing and failure) and then
-the registry's host checks. Give it the registry, so a name the host never registered is an error,
-and the harness's capabilities, so a turn cap above the harness's and a provider policy the harness
-cannot hold are errors too. In the example, `library.accept` makes a version current only when no
-finding is an error.
+the registry's host checks. Give it the registry, so only a name the host never registered is an
+error, and the harness's capabilities, so a turn cap above the harness's and a provider policy the
+harness cannot hold are errors too. In the example, `library.accept` makes a version current only
+when no finding is an error.
 
 A run is pinned to the version it started on. The engine stores that version's file and briefs, and
 loads them again from the store for as long as the run lasts, so a new version in the source changes
@@ -185,11 +185,14 @@ once.
 | `Complete(ctx, engine.CompleteParams{...})`, `Progress(ctx, engine.ProgressParams{...})` | The completion contract (see [the adapter reference](adapter.md#the-completion-contract)); `completion.Tools(eng)` wraps both as tools |
 
 A refused call returns an error wrapping one of `engine.ErrInvalid` (bad arguments, inputs that do
-not validate, a pipeline with no definition or one with problems, a completion-only engine asked to
+not validate, a pipeline with no definition or one with problems, a provider policy other than
+`fleet` on a harness that cannot report which provider ran a turn, a completion-only engine asked to
 start a run), `engine.ErrUnknownRun`, `engine.ErrRunEnded` (canceling a run that has ended) or
 `engine.ErrGate` (answering a stage run that is not an open operator gate). Any other error is the
-store's; a transaction that keeps losing to concurrent ones is tried four times in all, then the
-error wraps `store.ErrConflict`.
+store's, the harness's when `StartRun` cannot read its capabilities for such a policy, or that of a
+stored definition whose pipeline file and briefs no longer load to its hash; a transaction that
+keeps losing to concurrent ones is tried four times in all, then the error wraps
+`store.ErrConflict`.
 
 Who may answer a gate is the host's business: the engine requires a `By` and records it, and checks
 nothing else about it.
