@@ -24,7 +24,7 @@ The goldens were last written by `scripts/ts-golden.mjs`, which exists only at t
 Before the TypeScript tree was removed, the goldens were regenerated once at that commit in a
 scratch worktree and compared with the committed trees. The result was clean: the generator
 rewrote all 487 files of `ts-golden/` and none differed. The run used Node v25.9.0 (npm 11.12.1,
-V8 14.1.146.11-node.25, ICU 78.2, time-zone database 2026a) in the zone Europe/Berlin. The Node
+V8 14.1.146.11-node.25, ICU 78.2, time-zone database 2026a). The Node
 version that first wrote the goldens was not recorded.
 
 ## Regenerating by hand
