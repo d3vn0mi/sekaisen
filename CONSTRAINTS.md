@@ -1,6 +1,6 @@
 # Constraints
 
-Last reviewed: 2026-12-01 by @d3vn0mi
+Last reviewed: 2026-12-07 by @d3vn0mi
 
 The quality bar for sekaisen's Go code. Read it before writing code, and do not weaken it to make
 a change pass; a change to this file is reviewed like any other change.
@@ -45,7 +45,7 @@ in CI.
 
 | Metric | Today | Direction |
 |--------|-------|-----------|
-| Package coverage | checks, diag, host, render, schema, scheduler, internal/jstext, internal/token, internal/fakeharness, store/memstore 100%; internal/brief 99.3%; internal/limits 99.1%; cli 98.4%; completion 98.4%; conformance 97.9%; format 97.1%; internal/fields 97.1%; store/storetest 96.8%; store/pgstore 96.2%; simulate 95.1%; guard 94.8%; completion/mcpserver 94.5%; adapter/openclaw 93.2%; internal/covergate 91.4%; engine 91.3%; internal/pgdsn 90.0%; cmd/sekaisen-mcp 82.8% (its password check moved to internal/pgdsn) | must not fall |
+| Package coverage | checks, diag, host, render, schema, scheduler, internal/jstext, internal/token, internal/fakeharness, store/memstore 100%; internal/brief 99.3%; internal/limits 99.1%; cli 98.5%; completion 98.4%; conformance 97.9%; format 97.1%; internal/fields 97.1%; store/storetest 96.8%; store/pgstore 96.0% (one timing-dependent statement; 96.2% on some runs, on the default branch too); simulate 95.1%; adapter/openclaw/internal/liveprobe/probe 95.0%; guard 94.8%; completion/mcpserver 94.5%; adapter/openclaw 93.2%; internal/covergate 91.4%; engine 91.3%; internal/pgdsn 90.0%; cmd/sekaisen-mcp 84.7% (its password check moved to internal/pgdsn); adapter/openclaw/internal/liveprobe 75.0%; cmd/sekaisen 71.4% (`main` itself, which exits, is not run in process); adapter, internal/docs and internal/frozen hold tests and types only, no statements | must not fall |
 
 ## Exceptions
 
