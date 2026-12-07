@@ -1,6 +1,10 @@
 // Package adapter defines the seam between the engine and the system that
 // runs agent turns. It holds types only and imports nothing from the module.
-// The shape is provisional until real harnesses have exercised it.
+// Implementations include the in-memory harness of this package's example,
+// the scripted harness `sekaisen simulate` runs, and adapter/openclaw. The
+// OpenClaw adapter has been checked against a live gateway read-only; no
+// live turn has run through it yet. sekaisen stays 0.x until the format and
+// this interface are settled.
 package adapter
 
 import (
