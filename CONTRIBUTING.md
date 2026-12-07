@@ -57,8 +57,8 @@ go vet ./...
 golangci-lint run
 go generate ./... && git diff --exit-code   # generated code is up to date
 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...   # as CI runs it
-go test ./format -fuzz=FuzzLoad -fuzztime=60s
-go test ./guard -fuzz=FuzzParse -fuzztime=60s
+go test ./format -run '^$' -fuzz '^FuzzLoad$' -fuzztime 30s    # as CI runs it
+go test ./guard -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
 ```
 
 Run the tests with `SEKAISEN_PG_REQUIRED=1` before you open a pull request, so that a missing Docker

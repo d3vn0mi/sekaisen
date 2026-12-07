@@ -32,10 +32,10 @@ a change pass; a change to this file is reviewed like any other change.
 | Tests | All pass under the race detector | `go test -race ./...` | task end, CI |
 | Parity | Every frozen golden in `testdata/ts-golden/` reproduces, and the trees match their manifest | `go test ./...` (the golden tests and `internal/frozen`) | task end, CI |
 | Conformance | 9/9 cases | `go test -race ./conformance/...` | task end, CI |
-| Fuzz | No crash in 30 s per target | `go test ./format -fuzz=FuzzLoad -fuzztime=30s`, `go test ./guard -fuzz=FuzzParse -fuzztime=30s` | CI |
+| Fuzz | No crash in 30 s per target | `go test ./format -run '^$' -fuzz '^FuzzLoad$' -fuzztime 30s`, `go test ./guard -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s` | CI |
 | Generated code | Up to date | `go generate ./... && git diff --exit-code` | CI |
 | Coverage | Changed lines at least 80% covered | `go test -coverprofile=cover.out ./...` + `git diff -U0 <base>...HEAD -- '*.go' \| go run ./internal/covergate -profile cover.out -min 80` | CI |
-| Dependencies | No known vulnerability reachable from the code | `govulncheck ./...` | CI |
+| Dependencies | No known vulnerability reachable from the code | `go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...` | CI |
 
 A check that fails while work is in progress blocks: the change is not handed back until it passes.
 Task-end checks should finish within about 90 seconds; the Postgres and fuzz checks may run longer
