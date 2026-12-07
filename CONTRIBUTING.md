@@ -67,6 +67,10 @@ tests on PostgreSQL 15, the oldest supported (set `SEKAISEN_PG_IMAGE` to do the 
 checks that changed lines are at least 80% covered, that `go.mod` and `go.sum` are tidy, and that
 the release configuration builds; [`CONSTRAINTS.md`](CONSTRAINTS.md) is the quality bar.
 
+The versions of golangci-lint, govulncheck, goreleaser and syft are pinned in
+[`.github/workflows/`](.github/workflows/) and bumped by hand: Dependabot updates the actions and the
+Go modules, not these tools.
+
 ## The conformance suite is the contract
 
 The pipeline format is the public contract, and the conformance suite is how it is pinned.
