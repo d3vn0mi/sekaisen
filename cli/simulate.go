@@ -72,7 +72,7 @@ func Simulate(ctx context.Context, args []string, std IO) int {
 	if exploring {
 		r, err := simulate.Explore(ctx, l, simulate.ExploreOptions{MaxDepth: maxDepth, MaxPaths: maxPaths, MaxSteps: maxSteps})
 		if err != nil {
-			return emit(std.Err, file+": error explore "+err.Error()+"\n", 1)
+			return emit(std.Err, file+": error explore "+exploreErrorMessage(err)+"\n", 1)
 		}
 		code := 0
 		if len(r.Problems) > 0 {
@@ -242,4 +242,11 @@ func coverageLines(c simulate.Coverage) string {
 		s += "untaken: " + strings.Join(c.Untaken, ", ") + "\n"
 	}
 	return s
+}
+
+// exploreErrorMessage is the text of an error from simulate.Explore without
+// the library's own leading "explore: ", which the command's "error explore"
+// already says. Any other message is returned as it is.
+func exploreErrorMessage(err error) string {
+	return strings.TrimPrefix(err.Error(), "explore: ")
 }

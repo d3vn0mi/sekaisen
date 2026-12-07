@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/d3vn0mi/sekaisen/format"
 	"github.com/d3vn0mi/sekaisen/simulate"
 )
 
@@ -336,8 +338,8 @@ func TestSimulateFailures(t *testing.T) {
 }
 
 // An answer the explorer generates and the engine refuses is the library's
-// error, "explore: …", after the command's own "error explore": the prefix
-// is doubled as in the reference implementation.
+// error, "explore: …"; the command prints it after its own "error explore"
+// without the library's prefix, so the word is not said twice.
 func TestSimulateExploreRefusedAnswer(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.CopyFS(dir, os.DirFS(filepath.Dir(fixture(t, "review-loop")))); err != nil {
@@ -355,8 +357,32 @@ func TestSimulateExploreRefusedAnswer(t *testing.T) {
 	file := writeTemp(t, dir, "pipeline.yaml", strings.Replace(string(yaml), old,
 		`fields: { type: object, properties: { pr_url: { type: string, minLength: 70000 } }, required: [pr_url] }`, 1))
 	r := cli(t, "simulate", file, "--explore")
-	want := file + ": error explore explore: a generated answer was refused: completion_refused: draft: fields"
-	if r.code != 1 || r.out != "" || !strings.HasPrefix(r.err, want) || strings.Count(r.err, "\n") != 1 {
+	want := file + ": error explore a generated answer was refused: completion_refused: draft: fields"
+	if r.code != 1 || r.out != "" || !strings.HasPrefix(r.err, want) || strings.Count(r.err, "\n") != 1 || strings.Contains(r.err, "explore explore:") {
 		t.Errorf("got %+v", r)
+	}
+}
+
+// The command strips one leading "explore: " from the library's error and
+// prints any other message as it is.
+func TestExploreErrorMessage(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"explore: refused", "refused"},
+		{"explore: explore: twice", "explore: twice"},
+		{"refused", "refused"},
+		{"exploring: refused", "exploring: refused"},
+		{"", ""},
+	} {
+		if got := exploreErrorMessage(errors.New(c.in)); got != c.want {
+			t.Errorf("%q: got %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// The library's own error keeps its prefix.
+func TestExploreLibraryErrorKeepsPrefix(t *testing.T) {
+	_, err := simulate.Explore(context.Background(), &format.Loaded{}, simulate.ExploreOptions{MaxDepth: -1})
+	if err == nil || !strings.HasPrefix(err.Error(), "explore: ") {
+		t.Errorf("got %v", err)
 	}
 }
