@@ -328,8 +328,11 @@ the run's whole history, the world line the project is named after.
 
 ## Checks before a run
 
-`checks.Run` runs every check before anything is dispatched, and `sekaisen check <file>` runs it
-from the command line. A host adds its own.
+`checks.Run` runs every check on a definition. The engine does not call it: a host runs it, with
+its registry and the harness's capabilities, before it accepts a definition (see [embedding the
+engine](embedding.md#the-definition-source)). `sekaisen check <file>` runs it from the command line
+with no registry, so it runs the built-in checks only and reports an unregistered name as a
+warning. A host adds checks of its own, which run only in its own call.
 
 | Check | What it verifies |
 |---|---|
@@ -340,7 +343,7 @@ from the command line. A host adds its own.
 | **Policy** | Every path from `start`, or from the `on_cancel` action, to a stage marked `deploys: true` passes a gate that a person resolves. It also reports the provider policy, and refuses a policy other than `fleet` on a harness that cannot report which provider ran a turn |
 | **Timing** | Each stage's turn cap fits within the harness's turn cap, each deadline leaves at least a minute for each turn a stage allows, and no gate reminds more often than once a minute, or later than its timeout |
 | **Failure** | Every stage that can fail without one of its outcomes has somewhere to go once its retries run out: its own `on_exhausted`, or a `failed` end. A retry that can never apply is a warning |
-| **Host checks** | Whatever the host adds, such as checking that each agent has every tool its stage needs |
+| **Host checks** | Whatever the host adds, such as checking that each agent has every tool its stage needs. They run where the host calls `checks.Run` with its registry, never in `sekaisen check` |
 
 ## Simulation
 
@@ -458,9 +461,11 @@ flags and exit codes.
 The host is the program that embeds the engine. It gives the engine:
 
 - **A definition source**, from which the engine loads pipelines by id.
-- **A registry** of checks, actions and polled facts by name, plus any extra checks it wants
-  `sekaisen check` to run. Names usually carry the host's prefix, such as `demo.notify`, which keeps
-  host-specific behaviour out of the definitions' format.
+- **A registry** of checks, actions and polled facts by name, plus any extra checks of its own,
+  which `checks.Run` runs when the host gives it the registry. `sekaisen check` has no registry: it
+  runs only the built-in checks and reports a name a host would register as a warning. Names
+  usually carry the host's prefix, such as `demo.notify`, which keeps host-specific behaviour out of
+  the definitions' format.
 - **The surfaces where people resolve gates.** The engine emits gate events. How they reach a person
   (a chat message with buttons, a web page) is the host's business, and so is checking that the person
   may resolve the gate.
