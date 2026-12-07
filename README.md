@@ -71,7 +71,7 @@ use it:
 ```sh
 gh attestation verify sekaisen_0.1.0_linux_amd64.tar.gz --repo d3vn0mi/sekaisen
 sha256sum --ignore-missing -c checksums.txt        # Linux
-shasum -a 256 --ignore-missing -c checksums.txt    # macOS
+grep ' sekaisen_0.1.0_darwin_arm64.tar.gz$' checksums.txt | shasum -a 256 -c    # macOS
 ```
 
 To try the commands on the pipelines in the repository:

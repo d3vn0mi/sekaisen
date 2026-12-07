@@ -44,8 +44,9 @@ Please include:
 
 ## Verifying a release
 
-Each release has one archive per platform holding both binaries, an SPDX SBOM for each archive,
-`checksums.txt` listing the archives and the SBOMs, and the schema `format-1.json`. The release
+Each release has one archive per platform holding both binaries, an SPDX SBOM
+`<archive>.sbom.json` for each archive, `checksums.txt` listing the archives and the SBOMs, and the
+schema `format-1.json`. The release
 workflow attests the build provenance of the archives, `checksums.txt` and `format-1.json` on GitHub
 Actions. Before you use a release, check the archive's attestation with the GitHub CLI, then the
 checksums:
@@ -54,7 +55,7 @@ checksums:
 gh attestation verify sekaisen_0.1.0_linux_amd64.tar.gz --repo d3vn0mi/sekaisen
 gh attestation verify checksums.txt --repo d3vn0mi/sekaisen
 sha256sum --ignore-missing -c checksums.txt        # Linux
-shasum -a 256 --ignore-missing -c checksums.txt    # macOS
+grep ' sekaisen_0.1.0_darwin_arm64.tar.gz$' checksums.txt | shasum -a 256 -c    # macOS
 ```
 
 A verified attestation says the file was built by this repository's release workflow from the
@@ -106,6 +107,8 @@ can choose among the outcomes its stage declares, and nothing more. In 0.1:
   engine's process, beyond the host-registered names.
 - **Token exposure.** A plaintext completion token written to the store, the transition log or a log
   line outside the brief it was rendered into.
+- **Credential exposure.** A database credential reaching an agent through sekaisen's output, logs,
+  briefs or environment handling.
 - **Checks that pass a violation.** A definition that `sekaisen check` accepts although a stage marked
   `deploys: true` is reachable without an operator gate.
 - **Resource exhaustion** from agent input beyond the documented limits, such as the cap on `fields`.
@@ -115,8 +118,13 @@ can choose among the outcomes its stage declares, and nothing more. In 0.1:
 - an agent that picks a declared outcome that is wrong: the engine guarantees the shape of a
   completion, not its truth;
 - prompt injection inside the harness, or the harness's own security;
-- anyone who can already write the definitions, the host's registered code or the store's
-  PostgreSQL schema (the role `sekaisen-mcp` connects as included): they are trusted by design;
+- anyone who can already write the definitions or the host's registered code, or who holds the
+  engine's (owner) database credential: they are trusted by design;
+- an agent that has been handed the credential of the database role `sekaisen-mcp` connects as on
+  purpose. That role can move or end any run with plain SQL, as
+  [roles and grants](docs/store.md#roles-and-grants) says, and the credential is meant to stay out
+  of the agents' reach. A way for an agent to obtain it through sekaisen (a password logged, echoed,
+  or accepted from an agent's environment) is in scope;
 - a vulnerability in a harness itself: please report it upstream, and tell us too if the way sekaisen
   calls it makes it reachable.
 

@@ -53,15 +53,16 @@ gofmt -l .                               # must print nothing
 go vet ./...
 golangci-lint run
 go generate ./... && git diff --exit-code   # generated code is up to date
-govulncheck ./...
+go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...   # as CI runs it
 go test ./format -fuzz=FuzzLoad -fuzztime=60s
 go test ./guard -fuzz=FuzzParse -fuzztime=60s
 ```
 
 Run the tests with `SEKAISEN_PG_REQUIRED=1` before you open a pull request, so that a missing Docker
-does not pass as a skip. CI also checks that changed lines are at least 80% covered, that `go.mod`
-and `go.sum` are tidy, and that the release configuration builds; [`CONSTRAINTS.md`](CONSTRAINTS.md)
-is the quality bar.
+does not pass as a skip. The tests use a recent PostgreSQL image; CI also runs the PostgreSQL store's
+tests on PostgreSQL 15, the oldest supported (set `SEKAISEN_PG_IMAGE` to do the same). CI also
+checks that changed lines are at least 80% covered, that `go.mod` and `go.sum` are tidy, and that
+the release configuration builds; [`CONSTRAINTS.md`](CONSTRAINTS.md) is the quality bar.
 
 ## The conformance suite is the contract
 
