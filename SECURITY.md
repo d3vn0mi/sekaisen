@@ -52,15 +52,18 @@ Actions. Before you use a release, check the archive's attestation with the GitH
 checksums:
 
 ```sh
-gh attestation verify sekaisen_0.1.0_linux_amd64.tar.gz --repo d3vn0mi/sekaisen
-gh attestation verify checksums.txt --repo d3vn0mi/sekaisen
+gh attestation verify sekaisen_0.1.0_linux_amd64.tar.gz --repo d3vn0mi/sekaisen \
+  --signer-workflow d3vn0mi/sekaisen/.github/workflows/release.yml
+gh attestation verify checksums.txt --repo d3vn0mi/sekaisen \
+  --signer-workflow d3vn0mi/sekaisen/.github/workflows/release.yml
 sha256sum --ignore-missing -c checksums.txt        # Linux
 grep ' sekaisen_0.1.0_darwin_arm64.tar.gz$' checksums.txt | shasum -a 256 -c    # macOS
 ```
 
-A verified attestation says the file was built by this repository's release workflow from the
-tagged commit. The SPDX SBOM of each archive is covered through `checksums.txt`. A release binary's
-`--version` prints its tag.
+A verified attestation says the file was built by this repository's release workflow, which runs
+only for a pushed version tag: `--signer-workflow` rejects an attestation that another workflow of
+the repository signed. The SPDX SBOM of each archive is covered through `checksums.txt`. A release
+binary's `--version` prints its tag.
 
 ## The model: agent output is untrusted input
 

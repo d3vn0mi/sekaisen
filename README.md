@@ -69,7 +69,8 @@ a build provenance attestation from the release workflow. Check one with the Git
 use it:
 
 ```sh
-gh attestation verify sekaisen_0.1.0_linux_amd64.tar.gz --repo d3vn0mi/sekaisen
+gh attestation verify sekaisen_0.1.0_linux_amd64.tar.gz --repo d3vn0mi/sekaisen \
+  --signer-workflow d3vn0mi/sekaisen/.github/workflows/release.yml
 sha256sum --ignore-missing -c checksums.txt        # Linux
 grep ' sekaisen_0.1.0_darwin_arm64.tar.gz$' checksums.txt | shasum -a 256 -c    # macOS
 ```
