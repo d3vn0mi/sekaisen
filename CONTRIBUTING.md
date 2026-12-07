@@ -39,7 +39,10 @@ Everyone who takes part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
   PostgreSQL container through testcontainers, and skip when Docker is not running, unless
   `SEKAISEN_PG_REQUIRED=1` is set: then a missing Docker fails them, as it does in CI.
 - [golangci-lint](https://golangci-lint.run/) v2, at the version CI pins (v2.15.0).
-- git.
+- git, and a git clone of the repository. The tests run from a clone, not from a release's source
+  archive or the module cache: `internal/docs` lists the tracked files with `git ls-files`, so it
+  fails outside a clone, and the module zip drops the symbolic link in the frozen test data, so
+  `internal/frozen` fails from the module cache too. See [`testdata/README.md`](testdata/README.md).
 
 The commands:
 
