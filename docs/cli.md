@@ -44,11 +44,11 @@ commands:
 
 ## `--version`
 
-`sekaisen --version` prints `sekaisen <version>` and exits 0, whatever follows it. A release binary
-reports its release tag. A binary built with `go install` reports the module version Go recorded,
-which for a build from a checkout is a pseudo-version (`v0.0.0-<date>-<commit>`). A build that
-records none reports `(devel)`. Only the first argument is read as `--version`, and there is no
-short form.
+`sekaisen --version` prints `sekaisen <version>` and exits 0, whatever follows it; it exits 1 when
+it cannot write the line. A release binary reports its release tag. A binary built with `go install`
+reports the module version Go recorded, which for a build from a checkout is a pseudo-version
+(`v0.0.0-<date>-<commit>`). A build that records none reports `(devel)`. Only the first argument is
+read as `--version`, and there is no short form.
 
 ## Arguments
 
