@@ -53,9 +53,11 @@ func runHost(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// The store: peer authentication over the local socket, no password.
-	// Open creates or migrates the schema and binds it to this harness.
-	pool, err := pgxpool.New(ctx, "host=/run/postgresql dbname=demo")
+	// The store, as the role that owns the schema: peer authentication over
+	// the local socket, with the host's operating-system user mapped to
+	// demo_owner, and no password. Open creates or migrates the schema and
+	// binds it to this harness.
+	pool, err := pgxpool.New(ctx, "host=/run/postgresql dbname=demo user=demo_owner")
 	if err != nil {
 		return err
 	}

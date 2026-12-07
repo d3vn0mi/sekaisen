@@ -9,7 +9,8 @@ interface this adapter implements, see [the harness adapter](adapter.md).
 ## What it needs from a gateway
 
 - **Protocol 4** of the gateway's WebSocket API. The adapter asks for exactly that version; a
-  gateway that speaks another stops `Run` with an error naming both versions.
+  gateway that speaks another stops `Run` with an error naming both versions when the gateway
+  states its own, and the gateway's message otherwise.
 - **The scopes `operator.read` and `operator.write`**, and no others. The adapter sends no model
   override, so it never needs `operator.admin`. A gateway that grants less is reported through
   `Options.OnError`, and the requests that need the missing scope are refused.
@@ -152,7 +153,8 @@ only for the gateway's acceptance, never for the turn.
 | `cancelled` | `ended`, `killed` |
 | an error that is the gateway's own restart, drain or lost-task text | `ended`, `lost` |
 
-A run this adapter aborted reads `killed`, whatever its row says. The error of an ended turn is the
+A run this adapter aborted reads `killed` once its row has ended, whatever the ending; while the row
+is `queued` or `running` it reads `running`. The error of an ended turn is the
 gateway's own error field, read again with `tasks.get` when the ledger cut it to 120 characters, and
 never the turn's summary: the summary carries the agent's output, and an agent writing a usage-limit
 line there must not be able to pause every pipeline on a provider. The runtime is read with
@@ -165,7 +167,8 @@ Add `sekaisen-mcp` to the gateway's MCP server list, so the pipeline agents can 
 `stage_complete` and `stage_progress`:
 
 ```text
-sekaisen-mcp --store "host=/run/postgresql dbname=demo user=demo_agent" --schema demo --harness openclaw@demo --owner demo_owner [--agent <id>]
+sekaisen-mcp --store "host=/run/postgresql dbname=demo user=demo_agent" \
+  --schema demo --harness openclaw@demo --owner demo_owner [--agent <id>]
 ```
 
 It attaches to the schema the engine opened, as the agent-facing role, which needs only `USAGE` on
@@ -176,12 +179,21 @@ credentials come from peer authentication or a passfile. `sekaisen-mcp` takes th
 `--agent` alone, so pass `--agent <id>` when a server entry serves one agent; without it, any agent
 that holds a stage's token may complete it.
 
+Through `sekaisen-mcp` an agent can only complete its own stage, or report progress on it, with
+that stage's token. The role itself is broader: with plain SQL it can change or insert rows of
+`runs`, `stage_runs` and `transitions`, and so move or end any run of the schema. An agent whose
+tools run a shell as the same operating-system user as `sekaisen-mcp` reaches that identity. So run
+`sekaisen-mcp` as a user the agents' own tools do not run as, and connect with peer authentication
+mapped to the role (`pg_ident.conf`) or a passfile only that user can read. How the gateway starts
+the server as that user is the host's configuration.
+
 ## `Run`, `Reconnected` and `Engine.Resettle`
 
 `Run` connects, keeps connected and reconnects with a backoff doubling from one second to 30 seconds
-(or after the delay a gateway that is starting asks for), until its `ctx` ends; it then returns nil. It returns an error only for what reconnecting cannot
-mend: an unusable credential file, a refused device token with no gateway token to pair again with,
-or a gateway that speaks another protocol version.
+(or after the delay a gateway that is starting asks for), until its `ctx` ends; it then returns nil.
+It returns an error only for what reconnecting cannot mend: an unusable credential file, a refused
+device token with no gateway token to pair again with, or a gateway that speaks another protocol
+version.
 
 The engine outlives the gateway. A turn the gateway cut by restarting or draining reads `lost`, so
 the engine ends the attempt `lost` on its next tick and the stage's retry policy applies. A turn the
@@ -196,7 +208,9 @@ the gateway's version and confirm that its task-ledger row shows up, carrying th
 key as its run id. If the row does not show, every read is `unknown`, and a reconnect would end
 every turn in flight `lost`. The read-only probe in the repository,
 `go run ./adapter/openclaw/internal/liveprobe --token-file PATH --state-dir DIR`, checks the
-pairing, the handshake, the task ledger and the session description without starting a turn.
+pairing, the handshake, the task ledger and the session description without starting a turn. It
+keeps its own device identity in `--state-dir`, so it pairs as a device of its own, which the owner
+approves separately from the host's.
 
 ## Provider policy
 
@@ -205,8 +219,10 @@ notice is active, which no check has yet shown for every fallback. So the adapte
 `ReportsRuntime: false`, until a live check shows that a fallback to another provider appears there.
 Until then a pipeline with `providers: subscription` or `providers: allow` is refused on this
 adapter: the checks report it as an error, and `Engine.StartRun` refuses it with a message saying
-why. `providers: fleet` pipelines run. A run already started under such a policy is not stopped, so
-do not move one to a schema bound to this adapter.
+why. `providers: fleet` pipelines run. A run already started under such a policy is not stopped:
+if a schema's harness name stays the same while the adapter behind it is swapped for this one, its
+pinned `subscription` or `allow` runs keep dispatching, and their policy goes unchecked. Finish or
+cancel such runs before the swap.
 
 ## Turn cap
 
@@ -220,7 +236,7 @@ the cap of every turn whose stage sets none, and the timing check compares each 
 `AbortTurn` sends `sessions.abort` with the run's session key and run id, so it stops that run only.
 It reports the turn aborted only when the gateway says it aborted it; a turn that was no longer
 running is not. A run this adapter aborted reads `killed` from then on, for the life of the
-process, whatever its ledger row says.
+process, once its ledger row has ended, whatever the ending.
 
 `Deliver` is not supported and returns an error: the gateway's transcript-only message needs
 `operator.admin`, which this adapter never asks for, and its other way to tell a session something
@@ -293,9 +309,11 @@ func runHost(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// The store: peer authentication over the local socket, no password.
-	// Open creates or migrates the schema and binds it to this harness.
-	pool, err := pgxpool.New(ctx, "host=/run/postgresql dbname=demo")
+	// The store, as the role that owns the schema: peer authentication over
+	// the local socket, with the host's operating-system user mapped to
+	// demo_owner, and no password. Open creates or migrates the schema and
+	// binds it to this harness.
+	pool, err := pgxpool.New(ctx, "host=/run/postgresql dbname=demo user=demo_owner")
 	if err != nil {
 		return err
 	}
