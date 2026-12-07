@@ -90,10 +90,20 @@ GRANT SELECT ON ALL TABLES IN SCHEMA demo TO demo_reader;
 
 - **The agent role** (`Attach`) needs only `USAGE` on the schema, `SELECT` on its tables, and
   `INSERT` and `UPDATE` on `stage_runs`, `runs` and `transitions`: enough to commit a completion or a
-  progress note. Without a write on `gates`, `limits`, `definitions`, `briefs` or `meta` it cannot
-  answer a gate, set or clear a limit, start a run or change the schema version.
+  progress note. It has no DDL, no `DELETE` anywhere and no sequence privilege, and it cannot write
+  `gates` (where a gate's answer is kept), `limits`, `definitions`, `briefs` or `meta` (the schema
+  version).
+- **What that does and does not protect.** Through `sekaisen-mcp`, an agent can only complete its
+  own stage, or report progress on it, with that stage's token. The role itself can do more: with
+  plain SQL it can change or insert rows of `runs`, `stage_runs` and `transitions`, and so move or
+  end any run of the schema, past a gate included. So keep the role's credential out of the agents'
+  reach. Run `sekaisen-mcp`, like the engine, as an operating-system user the agents' own tools do
+  not run as, and connect with peer authentication mapped to the role through `pg_ident.conf`, or
+  with a passfile only that user can read.
 - **The reader role** (`Inspect`) needs `USAGE` on the schema and `SELECT` on its tables, nothing
-  more.
+  more. It is not a member of the owner role, so name the owner: `Inspect` with `Options.Owner`, or
+  `sekaisen runs` and `sekaisen status` with `--owner demo_owner`. Without it, `Inspect` checks
+  membership as `Open` does and refuses the schema.
 
 `GRANT ... ON ALL TABLES` covers the tables that exist when it runs; grant again after an upgrade
 that adds a table.
@@ -113,14 +123,17 @@ so several `Open` calls at once apply them once. An engine already running keeps
 started with, and `Attach` and `Inspect` accept only a schema at exactly their own version. So to
 upgrade:
 
-1. stop every engine on the schema;
+1. stop every engine on the schema, the `sekaisen-mcp` processes the gateway or harness runs
+   included;
 2. install the new version of the engine, `sekaisen-mcp` and the `sekaisen` CLI together;
 3. start the dispatching engine, whose `Open` migrates the schema.
 
-When a release adds a migration, a new `sekaisen-mcp`, `sekaisen runs` or `sekaisen status` refuses
-the schema until it is migrated, and an old one refuses it once it is.
-`Open` refuses a schema written by a newer sekaisen, so going back needs a manual
-`schema_version` edit.
+When a release adds a migration, a newly started `sekaisen-mcp`, `sekaisen runs` or
+`sekaisen status` of the new version refuses the schema until it is migrated, and one of the old
+version refuses it once it is. `Attach` checks the version once, when it opens the schema, so a
+`sekaisen-mcp` started before the migration would go on writing to the migrated schema: stop it in
+step 1. There is no downgrade: `Open` refuses a schema written by a newer sekaisen, so to go back,
+restore the backup taken before the upgrade.
 
 ## The `NOTIFY` channel
 

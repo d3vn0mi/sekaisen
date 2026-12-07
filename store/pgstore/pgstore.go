@@ -52,9 +52,11 @@ type Options struct {
 	// Owner is the role that owns the schema and its tables; required by
 	// Attach, ignored by Open. A role that only commits completions or reads
 	// needs USAGE on the schema, SELECT on its tables, and INSERT and UPDATE
-	// on stage_runs, runs and transitions: nothing else. Without a write on
-	// gates, limits, definitions, briefs or meta it cannot answer a gate,
-	// set or clear a limit, start a run or change the schema version.
+	// on stage_runs, runs and transitions: nothing else. It then cannot write
+	// gates, limits, definitions, briefs or meta, and deletes nothing. It can
+	// still change runs, stage runs and transitions with plain SQL, and so
+	// move or end any run of the schema: keep its credential out of the
+	// agents' reach.
 	Owner string
 }
 
