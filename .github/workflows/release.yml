@@ -1,7 +1,7 @@
 name: release
 
-# A pushed v* tag runs the whole CI on the tagged commit, then builds, publishes and attests the
-# release. The workflow never creates a tag, a branch or a commit, and uses no secret but the job's
+# A pushed v* tag runs the whole CI on the tagged commit, then builds a draft release, attests it
+# and publishes it. The workflow never creates a tag, a branch or a commit, and uses no secret but the job's
 # own GITHUB_TOKEN.
 on:
   push:
@@ -68,3 +68,9 @@ jobs:
             dist/*.tar.gz
             dist/checksums.txt
             schema/format-1.json
+      # goreleaser leaves the release a draft; it is published only once its provenance exists, so
+      # a failure at the build, the upload or the attestation publishes nothing.
+      - name: publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

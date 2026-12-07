@@ -45,6 +45,8 @@ sboms:
   - artifacts: archive
 
 release:
+  # The release workflow publishes the draft once its provenance is attested.
+  draft: true
   # A tag such as v0.1.0-rc.1 is published as a pre-release.
   prerelease: auto
   extra_files:
