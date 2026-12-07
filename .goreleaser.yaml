@@ -6,8 +6,10 @@ project_name: sekaisen
 
 git:
   # ts-reference and ts-golden-final mark the TypeScript record, not releases: without this a
-  # snapshot takes ts-reference as its version.
-  ignore_tags: ["ts-*"]
+  # snapshot takes ts-reference as its version. goreleaser reads each entry as a pattern when it
+  # looks back with git describe, but as an exact name for the tags on the commit it builds, so
+  # the two tags are also listed by name. A new ts-* tag is added here too.
+  ignore_tags: ["ts-*", "ts-reference", "ts-golden-final"]
 
 builds:
   - id: sekaisen
