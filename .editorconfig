@@ -13,5 +13,9 @@ trim_trailing_whitespace = true
 # Two trailing spaces are a line break in Markdown.
 trim_trailing_whitespace = false
 
+[{*.go,go.mod}]
+# gofmt and the go command indent with tabs.
+indent_style = tab
+
 [Makefile]
 indent_style = tab
