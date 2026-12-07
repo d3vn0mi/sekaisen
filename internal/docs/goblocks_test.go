@@ -28,11 +28,20 @@ func TestGoBlocksMatchSource(t *testing.T) {
 		t.Error(p)
 	}
 	t.Logf("%d go blocks checked in %d files", blocks, len(docs))
+	if blocks < goBlockMinimum {
+		t.Errorf("%d go blocks checked, fewer than the %d the docs held: a block was dropped or is no "+
+			"longer read as Go", blocks, goBlockMinimum)
+	}
 }
 
 // goBlockFloor is fewer Markdown files than the README and docs/ hold today: a scope that
 // reads less has lost files, and its pass would mean nothing.
 const goBlockFloor = 4
+
+// goBlockMinimum is how many go blocks the README and docs/ held when it was last set. A docs
+// change that adds blocks raises it; only a change that removes a block on purpose lowers it,
+// and says why.
+const goBlockMinimum = 9
 
 // goBlockScope is the Markdown whose Go blocks are checked: the README and every tracked .md
 // file under docs/.
