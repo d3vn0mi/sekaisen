@@ -1,6 +1,6 @@
 # Builds sekaisen and sekaisen-mcp for linux and darwin on amd64 and arm64, one archive per
-# platform with both binaries, an SPDX SBOM per archive and a checksums file. A release is cut by
-# pushing a v* tag (.github/workflows/release.yml); CI builds a snapshot on every pull request.
+# platform with both binaries, an SPDX SBOM per archive and a checksums file listing both. A release
+# is cut by pushing a v* tag (.github/workflows/release.yml); CI builds a snapshot on every change.
 version: 2
 project_name: sekaisen
 
