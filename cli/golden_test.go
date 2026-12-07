@@ -206,6 +206,17 @@ const (
 `
 )
 
+// The main usage ends with its --help line. Go's usage adds a --version line
+// after it, which the reference has no such option for; that one line is the
+// only difference.
+const (
+	referenceHelpLine = `  --help                     show this text
+`
+	goHelpLines = `  --help                     show this text
+  --version                  print the version
+`
+)
+
 // The parts of a recorded output that Go writes in its own words. Each is
 // found in the recorded text and matched by a pattern in Go's; every other
 // byte is compared exactly.
@@ -240,6 +251,7 @@ type span struct {
 // replaced by the pattern of what Go writes there.
 func textPattern(want string) *regexp.Regexp {
 	want = strings.ReplaceAll(want, referenceStoreUsage, goStoreUsage)
+	want = strings.ReplaceAll(want, referenceHelpLine, goHelpLines)
 	var spans []span
 	for _, m := range readErrorTail.FindAllStringSubmatchIndex(want, -1) {
 		spans = append(spans, span{m[2], m[3], `[^\n]+`})
@@ -713,6 +725,9 @@ func TestGoldenRules(t *testing.T) {
 		{"value error", "--max-depth takes a whole number\nusage: u\n", "unknown option --max-depth\nusage: u\n", false},
 		{"store usage", "x\n" + referenceStoreUsage + "y\n", "x\n" + goStoreUsage + "y\n", true},
 		{"store usage, the reference's", "x\n" + referenceStoreUsage + "y\n", "x\n" + referenceStoreUsage + "y\n", false},
+		{"help line", "x\n" + referenceHelpLine, "x\n" + goHelpLines, true},
+		{"help line, the reference's", "x\n" + referenceHelpLine, "x\n" + referenceHelpLine, false},
+		{"help line, another version line", "x\n" + referenceHelpLine, "x\n" + referenceHelpLine + "  --version                  show it\n", false},
 	} {
 		if got := sameText(c.want, c.got); got != c.same {
 			t.Errorf("%s: sameText = %v", c.name, got)

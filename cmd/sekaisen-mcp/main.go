@@ -13,6 +13,9 @@
 // credentials come from peer authentication or a passfile, so an agent
 // process holds no database secret in its arguments or environment.
 //
+// sekaisen-mcp --version prints the version and exits 0, whatever else
+// follows and without the flags above.
+//
 // It exits 0 when its input ends or its output closes, 1 when the store
 // cannot be opened or serving fails, and 2 on a bad flag, a password in
 // --store or a PGPASSWORD.
@@ -26,6 +29,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -39,6 +43,21 @@ import (
 )
 
 const usage = "usage: sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]"
+
+// version is set at link time with -ldflags "-X main.version=<version>".
+var version string
+
+// resolveVersion is the linked version when there is one, else the main
+// module's version from the build information when it has one, else "(devel)".
+func resolveVersion(linked string, read func() (*debug.BuildInfo, bool)) string {
+	if linked != "" {
+		return linked
+	}
+	if info, ok := read(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "(devel)"
+}
 
 // attachTimeout bounds connecting and checking the schema.
 const attachTimeout = 30 * time.Second
@@ -56,6 +75,10 @@ func main() {
 // run is the command: it serves until the input ends and returns the exit
 // code.
 func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) int {
+	if len(args) > 0 && args[0] == "--version" {
+		say(out, "sekaisen-mcp %s\n", resolveVersion(version, debug.ReadBuildInfo))
+		return 0
+	}
 	fs := flag.NewFlagSet("sekaisen-mcp", flag.ContinueOnError)
 	fs.SetOutput(errw)
 	fs.Usage = func() { say(errw, "%s\n", usage) }

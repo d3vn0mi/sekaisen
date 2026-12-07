@@ -16,6 +16,8 @@
 // connection string; a connection error may name the host, the user and the
 // database.
 //
+// sekaisen --version prints the version and exits 0.
+//
 // It exits 0 on success, 1 for a finding, a failed run, a problem or a
 // failure, and 2 for a usage error.
 package main
@@ -23,10 +25,27 @@ package main
 import (
 	"context"
 	"os"
+	"runtime/debug"
 
 	"github.com/d3vn0mi/sekaisen/cli"
 )
 
+// version is set at link time with -ldflags "-X main.version=<version>".
+var version string
+
+// resolveVersion is the linked version when there is one, else the main
+// module's version from the build information when it has one, else "(devel)".
+func resolveVersion(linked string, read func() (*debug.BuildInfo, bool)) string {
+	if linked != "" {
+		return linked
+	}
+	if info, ok := read(); ok && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "(devel)"
+}
+
 func main() {
-	os.Exit(cli.Main(context.Background(), os.Args[1:], cli.IO{Out: os.Stdout, Err: os.Stderr}, cli.Options{}))
+	opts := cli.Options{Version: resolveVersion(version, debug.ReadBuildInfo)}
+	os.Exit(cli.Main(context.Background(), os.Args[1:], cli.IO{Out: os.Stdout, Err: os.Stderr}, opts))
 }

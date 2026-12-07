@@ -29,6 +29,9 @@ type Options struct {
 	// checks, the pool closed once the command has read. Tests pass one that
 	// returns a memstore.
 	OpenStore func(ctx context.Context, s StoreFlags) (store.Store, func(), error)
+	// Version is what --version prints after the program's name. Empty
+	// prints "(devel)".
+	Version string
 }
 
 // StoreFlags are the store flags of runs and status, as given.
@@ -54,6 +57,7 @@ commands:
                              show one run (read in a read-only transaction)
 
   --help                     show this text
+  --version                  print the version
 `
 
 // commands are the commands Main knows, by name.
@@ -73,7 +77,9 @@ var commands = map[string]func(ctx context.Context, args []string, std IO, o Opt
 
 // Main runs the command argv names (argv without the program name) and
 // returns the exit code. --help or -h as the first argument prints the usage
-// whatever follows; no command or an unknown one is a usage error.
+// whatever follows, and --version as the first argument prints the program's
+// name and version whatever follows; no command or an unknown one is a usage
+// error.
 func Main(ctx context.Context, argv []string, std IO, o Options) int {
 	if len(argv) == 0 {
 		return emit(std.Err, usage, 2)
@@ -81,6 +87,13 @@ func Main(ctx context.Context, argv []string, std IO, o Options) int {
 	name := argv[0]
 	if name == "--help" || name == "-h" {
 		return emit(std.Out, usage, 0)
+	}
+	if name == "--version" {
+		v := o.Version
+		if v == "" {
+			v = "(devel)"
+		}
+		return emit(std.Out, "sekaisen "+v+"\n", 0)
 	}
 	run, ok := commands[name]
 	if !ok {

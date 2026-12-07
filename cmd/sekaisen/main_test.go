@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -58,5 +59,42 @@ func TestBinary(t *testing.T) {
 				t.Errorf("exit %d\nstdout %q\nstderr %q", code, out.String(), errOut.String())
 			}
 		})
+	}
+}
+
+func TestResolveVersion(t *testing.T) {
+	info := func(v string) func() (*debug.BuildInfo, bool) {
+		return func() (*debug.BuildInfo, bool) { return &debug.BuildInfo{Main: debug.Module{Version: v}}, true }
+	}
+	none := func() (*debug.BuildInfo, bool) { return nil, false }
+	for _, c := range []struct {
+		name, linked string
+		read         func() (*debug.BuildInfo, bool)
+		want         string
+	}{
+		{"linked", "v0.0.0-test", info("v0.1.0"), "v0.0.0-test"},
+		{"build information", "", info("v0.1.0"), "v0.1.0"},
+		{"empty build information version", "", info(""), "(devel)"},
+		{"no build information", "", none, "(devel)"},
+	} {
+		if got := resolveVersion(c.linked, c.read); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestBinaryVersion: a binary built with a linked version prints it, and
+// whatever follows --version is ignored.
+func TestBinaryVersion(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "sekaisen")
+	out, err := exec.Command("go", "build", "-ldflags", "-X main.version=v0.0.0-test", "-o", bin, ".").CombinedOutput() //nolint:gosec // the go tool building this package into the test's folder
+	if err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	for _, argv := range [][]string{{"--version"}, {"--version", "check", "x"}} {
+		got, err := exec.Command(bin, argv...).Output() //nolint:gosec // the binary this test built
+		if err != nil || string(got) != "sekaisen v0.0.0-test\n" {
+			t.Errorf("%q: %q, %v", argv, got, err)
+		}
 	}
 }
