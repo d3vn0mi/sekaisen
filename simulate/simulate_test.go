@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	fixLoopDir    = "../test/fixtures/defs/fix-loop"
-	reviewLoopDir = "../test/fixtures/defs/review-loop"
+	fixLoopDir    = "../testdata/fixtures/defs/fix-loop"
+	reviewLoopDir = "../testdata/fixtures/defs/review-loop"
 )
 
 func load(t *testing.T, file string) *format.Loaded {

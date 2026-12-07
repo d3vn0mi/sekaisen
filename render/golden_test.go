@@ -14,7 +14,7 @@ func goldenSource(source, name string) string {
 	case "conformance":
 		return filepath.Join("..", "conformance", "cases", name, "pipeline.yaml")
 	case "fixtures":
-		return filepath.Join("..", "test", "fixtures", "defs", name, "pipeline.yaml")
+		return filepath.Join("..", "testdata", "fixtures", "defs", name, "pipeline.yaml")
 	}
 	return filepath.Join("..", "testdata", "ts-golden-src", name, "pipeline.yaml")
 }

@@ -17,7 +17,7 @@ import (
 )
 
 // reviewLoop is the reference's review-loop fixture.
-const reviewLoop = "../test/fixtures/defs/review-loop/pipeline.yaml"
+const reviewLoop = "../testdata/fixtures/defs/review-loop/pipeline.yaml"
 
 // loopVariant loads the review loop with each pair of old and new texts
 // of edits replaced in its pipeline file or briefs (keyed by path), as

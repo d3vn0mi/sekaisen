@@ -22,9 +22,18 @@ type exploreCall struct {
 	Stderr string   `json:"stderr"`
 }
 
+// The pipeline fixtures sat under recordedFixtureDefs when the CLI goldens
+// were recorded and sit under fixtureDefs now: the same pair as
+// recordedFixtureDefs and fixtureDefs in cli/golden_test.go.
+const (
+	recordedFixtureDefs = "test/fixtures/defs/"
+	fixtureDefs         = "testdata/fixtures/defs/"
+)
+
 // exploreArgs reads a recorded explore call's file and limits, at the
 // command's defaults where the call gives none, and whether it asked for
-// JSON.
+// JSON. A file under the recorded fixture prefix is opened where the
+// fixtures sit now.
 func exploreArgs(t *testing.T, argv []string) (string, ExploreOptions, bool) {
 	t.Helper()
 	if len(argv) < 3 || argv[0] != "simulate" || argv[2] != "--explore" {
@@ -56,7 +65,11 @@ func exploreArgs(t *testing.T, argv []string) (string, ExploreOptions, bool) {
 		}
 		i++
 	}
-	return filepath.Join("..", filepath.FromSlash(argv[1])), o, asJSON
+	file := argv[1]
+	if rest, ok := strings.CutPrefix(file, recordedFixtureDefs); ok {
+		file = fixtureDefs + rest
+	}
+	return filepath.Join("..", filepath.FromSlash(file)), o, asJSON
 }
 
 // exploreJSON is the result as the command prints it with --json.
@@ -166,7 +179,7 @@ func TestExploreNoPruneGoldens(t *testing.T) {
 	for _, name := range pruneFixtures {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			l := loadDefinition(t, filepath.Join("..", "test", "fixtures", "defs", name, "pipeline.yaml"))
+			l := loadDefinition(t, filepath.Join("..", "testdata", "fixtures", "defs", name, "pipeline.yaml"))
 			r, err := Explore(context.Background(), l, ExploreOptions{MaxDepth: 3, MaxPaths: 100_000, noPrune: true})
 			if err != nil {
 				t.Fatal(err)

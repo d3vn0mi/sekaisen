@@ -42,7 +42,7 @@ func goldenSims(t *testing.T) []goldenSim {
 		if err != nil {
 			t.Fatal(err)
 		}
-		dir := filepath.Join("..", "test", "fixtures", "defs", f.Name())
+		dir := filepath.Join("..", "testdata", "fixtures", "defs", f.Name())
 		for _, s := range scripts {
 			sims = append(sims, goldenSim{"fixtures/" + f.Name() + "/" + s.Name(), filepath.Join(dir, "pipeline.yaml"),
 				filepath.Join(dir, "scripts", s.Name()+".yaml")})
@@ -242,7 +242,7 @@ func TestGoldenSimulations(t *testing.T) {
 }
 
 func TestGoldenScriptProblems(t *testing.T) {
-	l, err := format.Load("../test/fixtures/defs/fix-loop/pipeline.yaml")
+	l, err := format.Load("../testdata/fixtures/defs/fix-loop/pipeline.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

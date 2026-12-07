@@ -17,7 +17,7 @@ import (
 
 func hosted(t *testing.T) *format.Loaded {
 	t.Helper()
-	return load(t, "../test/fixtures/defs/hosted/pipeline.yaml")
+	return load(t, "../testdata/fixtures/defs/hosted/pipeline.yaml")
 }
 
 // polled is a polling gate whose timeout leads back to it through a turn,

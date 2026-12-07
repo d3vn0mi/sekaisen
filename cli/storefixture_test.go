@@ -21,7 +21,7 @@ import (
 // fixLoop is the fix-loop fixture, found from the package's folder before
 // any test moves to the repository root.
 var fixLoop = func() string {
-	abs, err := filepath.Abs(filepath.Join("..", "test", "fixtures", "defs", "fix-loop", "pipeline.yaml"))
+	abs, err := filepath.Abs(filepath.Join("..", "testdata", "fixtures", "defs", "fix-loop", "pipeline.yaml"))
 	if err != nil {
 		panic(err)
 	}

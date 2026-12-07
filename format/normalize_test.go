@@ -20,7 +20,7 @@ func goldenSource(t testing.TB, source, name string) string {
 	case "conformance":
 		return filepath.Join("..", "conformance", "cases", name, "pipeline.yaml")
 	case "fixtures":
-		return filepath.Join("..", "test", "fixtures", "defs", name, "pipeline.yaml")
+		return filepath.Join("..", "testdata", "fixtures", "defs", name, "pipeline.yaml")
 	case "negative":
 		return filepath.Join("..", "testdata", "ts-golden-src", name, "pipeline.yaml")
 	}
@@ -155,7 +155,7 @@ func sameProblems(got, want []string) bool {
 	})
 }
 
-const reviewLoop = "../test/fixtures/defs/review-loop/pipeline.yaml"
+const reviewLoop = "../testdata/fixtures/defs/review-loop/pipeline.yaml"
 
 // loadText decodes and normalises a pipeline given as text, with every
 // schema accepted.

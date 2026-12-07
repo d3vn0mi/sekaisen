@@ -34,7 +34,7 @@ func cli(t *testing.T, argv ...string) result {
 // tests name them.
 func fixture(t *testing.T, name string) string {
 	t.Helper()
-	p, err := filepath.Abs(filepath.Join("..", "test", "fixtures", "defs", name, "pipeline.yaml"))
+	p, err := filepath.Abs(filepath.Join("..", "testdata", "fixtures", "defs", name, "pipeline.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,6 +31,29 @@ type goldenCall struct {
 // goldenRoot is where the CLI goldens sit, from the repository root.
 const goldenRoot = "testdata/ts-golden/cli"
 
+// The pipeline fixtures sat under recordedFixtureDefs when the goldens were
+// recorded and sit under fixtureDefs now. readGolden maps the one to the
+// other in each call's arguments, stdout and stderr.
+const (
+	recordedFixtureDefs = "test/fixtures/defs/"
+	fixtureDefs         = "testdata/fixtures/defs/"
+)
+
+// mapFixtures returns c with every from in its arguments, stdout and stderr
+// replaced by to.
+func mapFixtures(c goldenCall, from, to string) goldenCall {
+	argv := make([]string, len(c.Argv))
+	for i, a := range c.Argv {
+		argv[i] = strings.ReplaceAll(a, from, to)
+	}
+	return goldenCall{
+		Argv:   argv,
+		Code:   c.Code,
+		Stdout: strings.ReplaceAll(c.Stdout, from, to),
+		Stderr: strings.ReplaceAll(c.Stderr, from, to),
+	}
+}
+
 // toRoot makes the repository root the working directory for the rest of
 // the test, as the goldens were recorded there. Tests that call it cannot
 // run in parallel.
@@ -40,7 +63,8 @@ func toRoot(t *testing.T) {
 }
 
 // readGolden reads the recorded calls of one golden file, rel being its
-// path under goldenRoot.
+// path under goldenRoot, with the fixture prefix mapped to where the
+// fixtures sit now.
 func readGolden(t *testing.T, rel string) []goldenCall {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(goldenRoot, filepath.FromSlash(rel)))
@@ -53,6 +77,9 @@ func readGolden(t *testing.T, rel string) []goldenCall {
 	}
 	if len(calls) == 0 {
 		t.Fatalf("%s records no call", rel)
+	}
+	for i, c := range calls {
+		calls[i] = mapFixtures(c, recordedFixtureDefs, fixtureDefs)
 	}
 	return calls
 }
@@ -96,7 +123,7 @@ type difference struct {
 }
 
 const (
-	reviewLoop       = "test/fixtures/defs/review-loop/pipeline.yaml"
+	reviewLoop       = fixtureDefs + "review-loop/pipeline.yaml"
 	durationOverflow = "testdata/ts-golden-src/duration-overflow/pipeline.yaml"
 )
 
@@ -765,5 +792,70 @@ func TestGoldenCheckJSONRule(t *testing.T) {
 	}
 	if same(load, strings.Replace(load, `"file": "x"`, `"file": "y"`, 1)) {
 		t.Error("the file of a read error is not compared")
+	}
+}
+
+// sameCall reports whether two calls hold the same arguments, code and text.
+func sameCall(a, b goldenCall) bool {
+	return slices.Equal(a.Argv, b.Argv) && a.Code == b.Code && a.Stdout == b.Stdout && a.Stderr == b.Stderr
+}
+
+// TestFixturePrefixMapping: over every CLI golden, the new fixture prefix is
+// in no recorded byte, mapping a call there and back gives the recorded call
+// exactly, the calls change in exactly the 27 files that hold the recorded
+// prefix, and readGolden returns the mapped calls.
+func TestFixturePrefixMapping(t *testing.T) {
+	toRoot(t)
+	files, changed := 0, 0
+	err := filepath.WalkDir(goldenRoot, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".json") {
+			return err
+		}
+		files++
+		raw, err := os.ReadFile(path) //nolint:gosec // a golden file of this repository
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(raw, []byte(fixtureDefs)) {
+			t.Errorf("%s holds the new prefix %q", path, fixtureDefs)
+		}
+		var recorded []goldenCall
+		if err := json.Unmarshal(raw, &recorded); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		rel, err := filepath.Rel(goldenRoot, path)
+		if err != nil {
+			return err
+		}
+		read := readGolden(t, filepath.ToSlash(rel))
+		if len(read) != len(recorded) {
+			t.Fatalf("%s: readGolden returned %d calls, want %d", path, len(read), len(recorded))
+		}
+		differs := false
+		for i, c := range recorded {
+			mapped := mapFixtures(c, recordedFixtureDefs, fixtureDefs)
+			if !sameCall(read[i], mapped) {
+				t.Errorf("%s call %d: readGolden does not map the prefix", path, i)
+			}
+			if back := mapFixtures(mapped, fixtureDefs, recordedFixtureDefs); !sameCall(back, c) {
+				t.Errorf("%s call %d: mapped back, %+v, want %+v", path, i, back, c)
+			}
+			if !sameCall(mapped, c) {
+				differs = true
+			}
+		}
+		if holds := bytes.Contains(raw, []byte(recordedFixtureDefs)); differs != holds {
+			t.Errorf("%s: mapping changes it %v, holds the recorded prefix %v", path, differs, holds)
+		}
+		if differs {
+			changed++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files == 0 || changed != 27 {
+		t.Errorf("mapping changed %d of %d golden files, want 27", changed, files)
 	}
 }

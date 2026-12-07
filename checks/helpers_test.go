@@ -12,7 +12,7 @@ import (
 	"github.com/d3vn0mi/sekaisen/host"
 )
 
-const reviewLoop = "../test/fixtures/defs/review-loop/pipeline.yaml"
+const reviewLoop = "../testdata/fixtures/defs/review-loop/pipeline.yaml"
 
 func ptr[T any](v T) *T { return &v }
 

@@ -64,7 +64,7 @@ func TestQuote(t *testing.T) {
 }
 
 func TestTakenEdgeMarksAndCurrent(t *testing.T) {
-	l, err := format.Load("../test/fixtures/defs/review-loop/pipeline.yaml")
+	l, err := format.Load("../testdata/fixtures/defs/review-loop/pipeline.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

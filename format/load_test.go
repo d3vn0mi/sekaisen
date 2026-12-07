@@ -16,7 +16,7 @@ import (
 	"testing"
 )
 
-const reviewLoopDir = "../test/fixtures/defs/review-loop"
+const reviewLoopDir = "../testdata/fixtures/defs/review-loop"
 
 // workCopy copies the review-loop fixture into a fresh folder and returns
 // the pipeline file's path there.

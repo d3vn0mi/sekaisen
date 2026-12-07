@@ -20,7 +20,7 @@ var exploreLimits = ExploreOptions{MaxDepth: 40, MaxPaths: 2000}
 
 func exploreFixture(t *testing.T, name string) *format.Loaded {
 	t.Helper()
-	return load(t, filepath.Join("..", "test", "fixtures", "defs", name, "pipeline.yaml"))
+	return load(t, filepath.Join("..", "testdata", "fixtures", "defs", name, "pipeline.yaml"))
 }
 
 // handwritten is one of the definitions the reference's tests build by
