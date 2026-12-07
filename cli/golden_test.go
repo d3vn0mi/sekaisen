@@ -801,9 +801,10 @@ func sameCall(a, b goldenCall) bool {
 }
 
 // TestFixturePrefixMapping: over every CLI golden, the new fixture prefix is
-// in no recorded byte, mapping a call there and back gives the recorded call
-// exactly, the calls change in exactly the 27 files that hold the recorded
-// prefix, and readGolden returns the mapped calls.
+// in no recorded byte, a mapped call keeps the recorded prefix in none of its
+// arguments, stdout and stderr, mapping a call there and back gives the
+// recorded call exactly, the calls change in exactly the 27 files that hold
+// the recorded prefix, and readGolden returns the mapped calls.
 func TestFixturePrefixMapping(t *testing.T) {
 	toRoot(t)
 	files, changed := 0, 0
@@ -834,6 +835,11 @@ func TestFixturePrefixMapping(t *testing.T) {
 		differs := false
 		for i, c := range recorded {
 			mapped := mapFixtures(c, recordedFixtureDefs, fixtureDefs)
+			for _, text := range append([]string{mapped.Stdout, mapped.Stderr}, mapped.Argv...) {
+				if strings.Contains(text, recordedFixtureDefs) {
+					t.Errorf("%s call %d: the recorded prefix is left in %q", path, i, text)
+				}
+			}
 			if !sameCall(read[i], mapped) {
 				t.Errorf("%s call %d: readGolden does not map the prefix", path, i)
 			}
