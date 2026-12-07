@@ -12,6 +12,11 @@ file in either tree changes, and the test in `internal/frozen` fails when one do
   fixture script, and what it answered for the broken scripts, reset phrases and JSON texts. The Go
   tests compare their output with these files word for word.
 
+The tests run from a git clone. The Go module zip, which the module cache holds, drops the
+symbolic link, so `internal/frozen` fails there ("in the manifest but not in the tree").
+`internal/docs` lists the tracked files with `git ls-files`, so it fails outside a clone. Both fail
+rather than skip, by design.
+
 `ts-golden/README.md` is generator output like the rest of its tree, and is frozen with it. It
 describes the tree at the freeze tag: its "regenerate" instructions and its `src/` paths refer to
 that commit, not to this one.
