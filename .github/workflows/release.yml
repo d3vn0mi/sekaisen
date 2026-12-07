@@ -1,0 +1,86 @@
+name: release
+
+# A pushed v* tag runs the whole CI on the tagged commit, then builds, publishes and attests the
+# release. The workflow never creates a tag, a branch or a commit, and uses no secret but the job's
+# own GITHUB_TOKEN.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub release and upload its assets
+      id-token: write # the OIDC token the attestation is signed with
+      attestations: write # store the attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # The release builds with the Go of go.mod's toolchain line. setup-go reads that line only
+      # while GOTOOLCHAIN is not "local", so this job never sets GOTOOLCHAIN; the next step proves
+      # which Go it got. No module cache: a release builds from nothing a branch could have written.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: the Go of go.mod's toolchain line
+        run: |
+          want="$(awk '$1 == "toolchain" { print $2 }' go.mod)"
+          got="$(go env GOVERSION)"
+          if [ -z "$want" ] || [ "$got" != "$want" ]; then
+            echo "go.mod's toolchain line says '$want', the Go here is '$got'"
+            exit 1
+          fi
+      # A standard-library vulnerability reachable from the code stops the release; the fix is a
+      # toolchain bump by pull request.
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.57.2
+      # The notes are the tag's section of CHANGELOG.md: the lines after the heading that starts
+      # with "## [<version>]" (a fixed-string match, so 0.1.0 never matches 0.1.0-rc.1) up to the
+      # next "## [". A tag with no section, or an empty one, fails here, before anything is built.
+      - name: the release notes from CHANGELOG.md
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          notes="$RUNNER_TEMP/release-notes.md"
+          if ! awk -v head="## [$version]" '
+            index($0, head) == 1 { found = 1; inside = 1; next }
+            inside && index($0, "## [") == 1 { exit }
+            inside { print }
+            END { if (!found) exit 1 }
+          ' CHANGELOG.md >"$notes"; then
+            echo "CHANGELOG.md has no section starting with '## [$version]'"
+            exit 1
+          fi
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "CHANGELOG.md's section '## [$version]' is empty"
+            exit 1
+          fi
+          cat "$notes"
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.5
+          args: release --clean --release-notes ${{ runner.temp }}/release-notes.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The pushed tag, so goreleaser never picks another tag on the same commit.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+            schema/format-1.json

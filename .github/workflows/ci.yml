@@ -1,8 +1,13 @@
 name: ci
 
 on:
+  # A v* tag runs CI once, through release.yml, which calls this workflow before it builds.
+  # A push filter with only tags-ignore would stop matching branch pushes, hence branches.
   push:
+    branches: ["**"]
+    tags-ignore: ["v*"]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -75,3 +80,71 @@ jobs:
         run: |
           go test -list '^FuzzParse$' ./guard | grep -qx 'FuzzParse'
           go test ./guard -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
+
+  # A broken release configuration fails the pull request that breaks it, not the tag.
+  release-config:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # setup-go reads the toolchain line only while GOTOOLCHAIN is not "local", so this job
+      # never sets GOTOOLCHAIN; the next step proves which Go it got.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: the Go of go.mod's toolchain line
+        run: |
+          want="$(awk '$1 == "toolchain" { print $2 }' go.mod)"
+          got="$(go env GOVERSION)"
+          if [ -z "$want" ] || [ "$got" != "$want" ]; then
+            echo "go.mod's toolchain line says '$want', the Go here is '$got'"
+            exit 1
+          fi
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.57.2
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.5
+          install-only: true
+      - run: goreleaser check
+      - run: goreleaser release --snapshot --clean
+      - name: the snapshot holds what a release ships
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(dist/*.tar.gz)
+          if [ "${#archives[@]}" -ne 4 ]; then
+            echo "want 4 archives, got ${#archives[@]}: ${archives[*]}"
+            exit 1
+          fi
+          sboms=(dist/*.tar.gz.sbom.json)
+          if [ "${#sboms[@]}" -ne 4 ]; then
+            echo "want 4 SBOMs, got ${#sboms[@]}: ${sboms[*]}"
+            exit 1
+          fi
+          want="$(printf '%s\n' CHANGELOG.md LICENSE README.md sekaisen sekaisen-mcp)"
+          for a in "${archives[@]}"; do
+            got="$(tar -tzf "$a" | LC_ALL=C sort)"
+            if [ "$got" != "$want" ]; then
+              printf '%s holds:\n%s\n' "$a" "$got"
+              exit 1
+            fi
+            jq -e '.spdxVersion | startswith("SPDX-")' "$a.sbom.json" >/dev/null
+          done
+          (cd dist && sha256sum -c checksums.txt)
+          linux=(dist/*_linux_amd64.tar.gz)
+          bin="$(mktemp -d)"
+          tar -xzf "${linux[0]}" -C "$bin" sekaisen sekaisen-mcp
+          for b in sekaisen sekaisen-mcp; do
+            out="$("$bin/$b" --version)"
+            echo "$out"
+            if ! [[ "$out" =~ ^$b\ v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+              echo "$b --version printed '$out'"
+              exit 1
+            fi
+          done
