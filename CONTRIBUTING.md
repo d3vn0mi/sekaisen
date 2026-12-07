@@ -137,8 +137,9 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.
 
 - **Types:** `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci` and `chore`.
 - **Scopes** name the package or area: `format`, `guard`, `checks`, `render`, `store`, `pgstore`,
-  `engine`, `scheduler`, `simulate`, `conformance`, `completion`, `adapter`, `openclaw`, `cli` or
-  `release`.
+  `engine`, `scheduler`, `simulate`, `conformance`, `completion`, `adapter`, `openclaw`, `cli`,
+  `sekaisen-mcp`, `schema`, `testdata`, `docs`, `deps` or `release`, or another package or area the
+  change is about.
 - **Breaking changes** add `!` after the scope, and a `BREAKING CHANGE:` footer. A change is breaking
   when it alters the format, the transition-log shape, the adapter interface, the store schema without
   a migration, or the CLI.
