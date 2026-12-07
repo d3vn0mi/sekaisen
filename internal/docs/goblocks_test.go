@@ -19,10 +19,20 @@ import (
 
 func TestGoBlocksMatchSource(t *testing.T) {
 	root, tracked := repository(t)
-	for _, p := range checkGoBlocks(root, goBlockScope(tracked)) {
+	docs := goBlockScope(tracked)
+	if err := checkScope(docs, []string{"README.md", "docs/adapter.md", "docs/format.md"}, goBlockFloor); err != nil {
+		t.Fatal(err)
+	}
+	problems, blocks := checkGoBlocks(root, docs)
+	for _, p := range problems {
 		t.Error(p)
 	}
+	t.Logf("%d go blocks checked in %d files", blocks, len(docs))
 }
+
+// goBlockFloor is fewer Markdown files than the README and docs/ hold today: a scope that
+// reads less has lost files, and its pass would mean nothing.
+const goBlockFloor = 4
 
 // goBlockScope is the Markdown whose Go blocks are checked: the README and every tracked .md
 // file under docs/.
@@ -38,13 +48,15 @@ func goBlockScope(tracked []string) []string {
 
 var blockMarker = regexp.MustCompile(`^<!--[ \t]*(example|declaration):[ \t]*(\S+)[ \t]*-->$`)
 
-// checkGoBlocks checks every fenced go block in docs, files named from root. The line above
-// each block says what it is: <!-- example: <file> --> for a copy of that whole file, byte for
-// byte, or <!-- declaration: <package directory> --> for a listing of declarations that must
-// match the package's own, by name, as syntax with comments and layout ignored. Paths are
-// from root. A go block with neither marker is a problem.
-func checkGoBlocks(root string, docs []string) []problem {
-	var problems []problem
+// checkGoBlocks checks every fenced go block in docs, files named from root, and returns its
+// problems and how many go blocks it read. The line above each block says what it is:
+// <!-- example: <file> --> for a copy of that whole file, byte for byte, or
+// <!-- declaration: <package directory> --> for a listing of declarations that must match the
+// package's own, by name, as syntax with comments and layout ignored. Paths are from root. A
+// go block with neither marker is a problem, and so is a go fence the parser does not read as
+// one (in a blockquote, a list item or indented four spaces or more), so that no go block
+// goes unchecked.
+func checkGoBlocks(root string, docs []string) (problems []problem, blocks int) {
 	for _, doc := range docs {
 		src, ok, err := readDoc(root, doc)
 		if err != nil {
@@ -54,11 +66,18 @@ func checkGoBlocks(root string, docs []string) []problem {
 		if !ok {
 			continue
 		}
-		_, blocks := parseMarkdown(src)
-		for _, b := range blocks {
-			if b.info != "go" {
+		text, fenced := parseMarkdown(src)
+		for _, l := range text {
+			if nestedGoFence.MatchString(l.text) {
+				problems = append(problems, problem{doc, l.n, "a go block in a blockquote, a list item or " +
+					"indented four spaces or more cannot be checked; put it at the start of a line"})
+			}
+		}
+		for _, b := range fenced {
+			if !goInfo(b.info) {
 				continue
 			}
+			blocks++
 			m := blockMarker.FindStringSubmatch(strings.TrimSpace(b.above))
 			var found []problem
 			switch {
@@ -73,7 +92,19 @@ func checkGoBlocks(root string, docs []string) []problem {
 			problems = append(problems, found...)
 		}
 	}
-	return problems
+	return problems, blocks
+}
+
+// nestedGoFence is a go fence behind a blockquote or list marker or deep indentation, on a
+// line the parser keeps as text.
+var nestedGoFence = regexp.MustCompile(`(?i)^[ \t>*+\-0-9.)]*(?:` + "`{3,}|~{3,})" + `[ \t]*(?:go|golang)(?:[^a-z0-9_]|$)`)
+
+// goInfo reports whether a fence's info word names Go: go or golang in any case, before any
+// attributes written after a comma or brace.
+func goInfo(word string) bool {
+	lang, _, _ := strings.Cut(strings.ToLower(word), ",")
+	lang, _, _ = strings.Cut(lang, "{")
+	return lang == "go" || lang == "golang"
 }
 
 // inRoot returns rel as a clean path from the root, and false when it is absolute or leads
@@ -421,7 +452,8 @@ func TestGoBlockFailures(t *testing.T) {
 		"p/p_test.go":        "package p\n\ntype Gone struct{}\n",
 		"ex/example_test.go": exampleFile,
 	})
-	got := problemStrings(checkGoBlocks(root, []string{"README.md"}))
+	problems, _ := checkGoBlocks(root, []string{"README.md"})
+	got := problemStrings(problems)
 	want := []string{
 		"README.md:12: the block is not a copy of ex/example_test.go: they differ from its line 3",
 		"README.md:35: Options differs from its declaration in p",
@@ -439,5 +471,69 @@ func TestGoBlockFailures(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestGoBlockInfoStrings(t *testing.T) {
+	doc := strings.Join([]string{
+		"```Go",             // 1
+		"```",               // 2
+		"```golang",         // 3
+		"```",               // 4
+		"```GOLANG title=x", // 5
+		"```",               // 6
+		"```go,linenos",     // 7
+		"```",               // 8
+		"```go{1,3}",        // 9
+		"```",               // 10
+		"```gomod",          // 11
+		"```",               // 12
+		"```gotemplate",     // 13
+		"```",               // 14
+		"```text go",        // 15
+		"```",               // 16
+	}, "\n") + "\n"
+	root, _ := writeTree(t, map[string]string{"README.md": doc})
+	problems, blocks := checkGoBlocks(root, []string{"README.md"})
+	var lines []int
+	for _, p := range problems {
+		lines = append(lines, p.line)
+	}
+	if want := []int{1, 3, 5, 7, 9}; !slices.Equal(lines, want) || blocks != 5 {
+		t.Errorf("unmarked go blocks at lines %v of %d read, want %v of 5:\n%s", lines, blocks, want,
+			strings.Join(problemStrings(problems), "\n"))
+	}
+}
+
+func TestGoBlockNestedFences(t *testing.T) {
+	doc := strings.Join([]string{
+		"> ```go",           // 1
+		"> x := 1",          // 2
+		"> ```",             // 3
+		"- item",            // 4
+		"",                  // 5
+		"    ```go",         // 6
+		"    x := 1",        // 7
+		"    ```",           // 8
+		"> ~~~go title=x",   // 9
+		"> ~~~",             // 10
+		"> ```gomod",        // 11
+		"> ```",             // 12
+		"text ```go inline", // 13
+		"1. ```Golang",      // 14: its indented closer opens a fence the parser runs to the end
+		"   ```",            // 15
+		"```go",             // 16
+	}, "\n") + "\n"
+	root, _ := writeTree(t, map[string]string{"README.md": doc})
+	problems, blocks := checkGoBlocks(root, []string{"README.md"})
+	var lines []int
+	for _, p := range problems {
+		if !strings.Contains(p.msg, "cannot be checked") {
+			t.Errorf("unexpected problem %s", p)
+		}
+		lines = append(lines, p.line)
+	}
+	if want := []int{1, 6, 9, 14}; !slices.Equal(lines, want) || blocks != 0 {
+		t.Errorf("nested go fences at lines %v (%d blocks read), want %v (0)", lines, blocks, want)
 	}
 }

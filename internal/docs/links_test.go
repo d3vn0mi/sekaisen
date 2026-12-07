@@ -15,8 +15,48 @@ import (
 
 func TestLinksResolve(t *testing.T) {
 	root, tracked := repository(t)
-	for _, p := range checkLinks(root, tracked, linkScope(tracked)) {
+	docs := linkScope(tracked)
+	if err := checkScope(docs, []string{"README.md", "docs/format.md", "testdata/ts-golden/README.md"}, linkFloor); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range checkLinks(root, tracked, docs) {
 		t.Error(p)
+	}
+}
+
+// linkFloor is well below the tracked Markdown files outside .github/ today (79): a scope that
+// reads fewer has lost files, and its pass would mean nothing.
+const linkFloor = 60
+
+// checkScope fails a repository run whose scope lacks a file it must hold or reads fewer
+// files than floor.
+func checkScope(docs, must []string, floor int) error {
+	for _, f := range must {
+		if !slices.Contains(docs, f) {
+			return fmt.Errorf("the scope lacks %s; it reads %d files", f, len(docs))
+		}
+	}
+	if len(docs) < floor {
+		return fmt.Errorf("the scope reads %d Markdown files, fewer than the floor of %d", len(docs), floor)
+	}
+	return nil
+}
+
+func TestCheckScope(t *testing.T) {
+	docs := []string{"README.md", "docs/a.md", "docs/b.md"}
+	for _, tc := range []struct {
+		must  []string
+		floor int
+		want  string
+	}{
+		{[]string{"README.md"}, 3, ""},
+		{[]string{"README.md", "docs/c.md"}, 3, "the scope lacks docs/c.md; it reads 3 files"},
+		{nil, 4, "the scope reads 3 Markdown files, fewer than the floor of 4"},
+	} {
+		err := checkScope(docs, tc.must, tc.floor)
+		if got := fmt.Sprint(err); (err == nil) != (tc.want == "") || (err != nil && got != tc.want) {
+			t.Errorf("checkScope(%q, %d) = %v, want %q", tc.must, tc.floor, err, tc.want)
+		}
 	}
 }
 
