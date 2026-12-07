@@ -9,8 +9,8 @@ body:
         Thank you for taking the time to report a bug.
 
         - **A security problem?** Do not open an issue. Report it privately, as [SECURITY.md](https://github.com/d3vn0mi/sekaisen/blob/main/SECURITY.md) describes.
-        - **No private data.** Reproduce with the smallest pipeline definition you can write, using neutral roles such as `drafter`, `checker` and `publisher`, and host names with a `demo.` prefix. Never paste real prompts or briefs, transcripts, secrets, host names or state databases (`*.sqlite`).
-        - sekaisen is **pre-0.1**, so some things are not built yet.
+        - **No private data.** Reproduce with the smallest pipeline definition you can write, using neutral roles such as `drafter`, `checker` and `publisher`, and host names with a `demo.` prefix. Never paste real prompts or briefs, transcripts, secrets, host names or database dumps.
+        - sekaisen is **0.x**: the format and the adapter interface may still change between minor versions.
 
   - type: dropdown
     id: area
@@ -35,7 +35,7 @@ body:
     id: version
     attributes:
       label: sekaisen version or commit
-      placeholder: "0.1.0, or a commit SHA"
+      placeholder: "v0.1.0, or a commit SHA"
     validations:
       required: true
 
@@ -79,7 +79,7 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: Your OS and Node.js version, and the adapter and harness in use, if any.
+      description: Your OS; the Go version you built with, or the release you used; your PostgreSQL version, if the store is involved; and the adapter and harness in use, if any.
       render: text
     validations:
       required: true
@@ -91,7 +91,7 @@ body:
       options:
         - label: I reproduced this with a minimal definition, or I described the adapter calls with every private value removed.
           required: true
-        - label: This report holds no private prompts, transcripts, secrets, host names or state databases.
+        - label: This report holds no private prompts, transcripts, secrets, host names or database dumps.
           required: true
         - label: I searched the existing issues, and this one is new.
           required: true

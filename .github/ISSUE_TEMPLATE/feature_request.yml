@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for the idea. sekaisen is **pre-0.1**, and it aims to stay small: a core a stranger can read in an afternoon.
+        Thank you for the idea. sekaisen is **0.x**, and it aims to stay small: a core a stranger can read in an afternoon.
 
         - **Does it change the format**, the stage-run states or the transition log? Use the **Format change proposal** form instead.
         - Larger or open-ended ideas fit better in [Discussions](https://github.com/d3vn0mi/sekaisen/discussions), where the design can be talked through before anyone writes code.
