@@ -57,6 +57,6 @@ release:
   extra_files:
     - glob: schema/format-1.json
 
-changelog:
-  # The release notes are the tag's section of CHANGELOG.md, passed with --release-notes.
-  disable: true
+# The release notes are the tag's section of CHANGELOG.md, passed with --release-notes, and
+# goreleaser writes them to dist/CHANGELOG.md. The changelog is not disabled: disabling it drops
+# the notes file too, and the release is published with an empty body.

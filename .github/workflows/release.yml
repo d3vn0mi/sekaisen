@@ -79,7 +79,8 @@ jobs:
             schema/format-1.json
       # goreleaser leaves the release a draft; it is published only once its provenance exists, so
       # a failure at the build, the upload or the attestation publishes nothing. The draft is found
-      # by its tag, and anything but exactly one draft for the tag fails instead of guessing.
+      # by its tag, and anything but exactly one draft for the tag fails instead of guessing. A draft
+      # whose body is not the release notes fails too: a published release cannot be replaced.
       - name: publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -92,5 +93,7 @@ jobs:
             echo "want exactly one draft release for $GITHUB_REF_NAME, found $count: $ids"
             exit 1
           fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/$ids" --jq .body >"$RUNNER_TEMP/release-body.md"
+          .github/scripts/release-body-check.sh "$RUNNER_TEMP/release-notes.md" "$RUNNER_TEMP/release-body.md"
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ids" -F draft=false >/dev/null
           echo "published release $ids for $GITHUB_REF_NAME"

@@ -9,6 +9,12 @@ a new `format` number.
 
 ## [Unreleased]
 
+### Fixed
+
+- The release workflow publishes the tag's CHANGELOG.md section as the release notes. 0.1.0-rc.1 was
+  published with an empty body, because a disabled goreleaser changelog also drops the notes file;
+  its notes were set afterwards. A draft whose body is not its notes is no longer published.
+
 ## [0.1.0-rc.1] - 2026-12-09
 
 The first release candidate of the Go module `github.com/d3vn0mi/sekaisen`. It builds with Go 1.26 or later; a

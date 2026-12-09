@@ -113,6 +113,16 @@ jobs:
           install-only: true
       - name: the release notes script
         run: .github/scripts/release-notes-test.sh
+      - name: the release body check
+        run: .github/scripts/release-body-check-test.sh
+      # A disabled changelog drops the --release-notes file too, and the release is published with an
+      # empty body. A snapshot skips the changelog, so only the configuration shows it.
+      - name: the changelog is not disabled
+        run: |
+          if awk '/^changelog:/ { inside = 1; next } /^[^ #]/ { inside = 0 } inside && /^ +disable:/ { found = 1 } END { exit !found }' .goreleaser.yaml; then
+            echo ".goreleaser.yaml disables the changelog, which drops the release notes"
+            exit 1
+          fi
       - run: goreleaser check
       - run: goreleaser release --snapshot --clean
       - name: the snapshot holds what a release ships
