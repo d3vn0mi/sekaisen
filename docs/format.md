@@ -22,6 +22,7 @@ runtime in any language must reproduce.
 - [Completion](#completion)
 - [The stage-run lifecycle](#the-stage-run-lifecycle)
 - [Endings, retries and exhaustion](#endings-retries-and-exhaustion)
+- [The supervisor](#the-supervisor)
 - [Deadlines](#deadlines)
 - [Turns and continuations](#turns-and-continuations)
 - [Gates](#gates)
@@ -56,6 +57,7 @@ unknown key, at any level, is an error.
 | `defaults` | no | mapping | `deadline`, `retry` and `priority` for the stages and runs that give none, below |
 | `providers` | no | `fleet`, `subscription` or `{ allow: [string, …] }` (at least one) | Which providers the pipeline's turns may run on; `fleet` by default. See [usage limits](#usage-limits-and-provider-policy) |
 | `start` | yes | stage id | The stage a run enters first |
+| `supervisor` | no | stage id of an `agent` stage, or `{ stage, max? }` | The stage that handles the pipeline's failures and hand-offs. `max` (an integer ≥ 1, 5 when absent) is how many hand-offs one run may make. See [the supervisor](#the-supervisor) |
 | `stages` | yes | mapping of stage id ([identifier](#identifiers)) to stage | The stages |
 | `on_cancel` | no | stage id of an `action` stage | An action run once when the run is canceled. See [cancellation](#cancellation) |
 
@@ -93,7 +95,7 @@ report one of the stage's outcomes.
 | `deadline` | no | duration | `defaults.deadline`, else none | The wall-clock budget of one attempt. See [deadlines](#deadlines) |
 | `turns` | no | `{ max?, cap? }` | `{ max: 1 }` | `max`: turns one attempt may take (integer ≥ 1). `cap`: the longest one turn may run, passed to the harness; the harness's own cap when absent |
 | `retry` | no | `{ max, on? }` | see [defaults](#defaults) | Which engine-classified endings start a new attempt |
-| `on_exhausted` | no | stage id | the first `failed` end | Where the stage goes once an attempt fails with no retry left |
+| `on_exhausted` | no | target | the supervisor, else the first `failed` end | Where the stage goes once an attempt fails with no retry left |
 | `requires` | no | `{ tools: [string] }` | | Tools the agent needs; read by checks the host adds |
 | `deploys` | no | boolean | `false` | Marks a stage that must be reached only through an operator gate. See [policy](#checks-before-a-run) |
 
@@ -131,7 +133,7 @@ outcomes at once.
 |---|---|---|---|
 | `type` | yes | `check` | |
 | `check` | yes | string | The host-registered check name |
-| `outcomes` | yes | mapping of outcome ([identifier](#identifiers)) to stage id | Each outcome leads straight to a stage; no fields, no branches |
+| `outcomes` | yes | mapping of outcome ([identifier](#identifiers)) to target | Each outcome leads straight to a stage; no fields, no branches |
 
 ### action
 
@@ -142,9 +144,9 @@ completes when the call returns and fails when it throws.
 |---|---|---|---|---|
 | `type` | yes | `action` | | |
 | `action` | yes | string | | The host-registered action name |
-| `next` | yes | stage id | | Where the stage goes once the action succeeds |
+| `next` | yes | target | | Where the stage goes once the action succeeds |
 | `retry` | no | `{ max, on? }` | see [defaults](#defaults) | Which failed calls start a new attempt |
-| `on_exhausted` | no | stage id | the first `failed` end | Where the stage goes once an attempt fails with no retry left |
+| `on_exhausted` | no | target | the supervisor, else the first `failed` end | Where the stage goes once an attempt fails with no retry left |
 
 ### wait
 
@@ -155,7 +157,7 @@ Waits for a duration or until an instant.
 | `type` | yes | `wait` | |
 | `for` | one of `for`, `until` | duration | How long after the stage is entered |
 | `until` | one of `for`, `until` | string with placeholders | Renders to an ISO 8601 date and time with a UTC offset, such as `2026-03-01T09:00:00Z` |
-| `next` | yes | stage id | Where the stage goes once the wait is over |
+| `next` | yes | target | Where the stage goes once the wait is over |
 
 A wait has exactly one of `for` and `until`; the checker refuses one with neither or both.
 
@@ -187,10 +189,24 @@ outcomes:
 | Key | Required | Meaning |
 |---|---|---|
 | `fields` | no | What the agent sends with the outcome: the [shorthand](#fields-and-the-schema-validator) or a JSON Schema of type `object`. Without it, the outcome takes no fields |
-| `next` | yes | A stage id, or a list of branches |
+| `next` | yes | A target, or a list of branches |
 
-A branch is `{ if: <guard>, to: <stage id> }`, or `{ to: <stage id> }` without a guard. Branches are
+A branch is `{ if: <guard>, to: <target> }`, or `{ to: <target> }` without a guard. Branches are
 tried in order and the first whose guard holds is taken. The last branch must have no guard.
+
+A target is a stage id or one of two names that start with `$`:
+
+| Target | Leads to |
+|---|---|
+| a stage id | That stage |
+| `$supervisor` | The pipeline's [supervisor](#the-supervisor) stage: a hand-off |
+| `$resume` | The stage that handed off to the supervisor most recently, as a new visit. Only on an outcome of the supervisor, or of a stage the run reaches from the supervisor without passing another stage that hands off |
+
+A target is every outcome's `next` and branch `to`, a check stage's outcome, an action's or a
+wait's `next`, `on_exhausted`, and a gate's `on_timeout.next`. Any other string that starts with
+`$` is not a target. The schema refuses one everywhere but in a check stage's outcomes, whose values
+it reads as any non-empty string; there the references check refuses it. `start` and `on_cancel`
+are stage ids, never `$` names.
 
 ## Defaults
 
@@ -206,7 +222,8 @@ What the engine fills in when the definition leaves a key out:
 | `agent.retry` | `defaults.retry`, else `{ max: 1, on: [lost] }`: a turn lost to a restart is tried again once |
 | `action.retry` | `defaults.retry`, else `{ max: 0 }`: no retry |
 | `retry.on`, when a `retry` (the stage's own or `defaults.retry`) leaves it out | `[lost]` for an agent stage, `[turn_error, timeout]` for an action stage |
-| `on_exhausted` | the first `end` stage with `status: failed`, in definition order |
+| `on_exhausted` | `$supervisor` when the pipeline has a `supervisor` (except on the supervisor stage itself), else the first `end` stage with `status: failed`, in definition order |
+| `supervisor.max` | 5 |
 | `gate.on_timeout` | `{ remind: <timeout> }` |
 | `gate.on_timeout.remind`, when `on_timeout: {}` | the gate's `timeout` |
 | run priority | `defaults.priority`, else 0 |
@@ -228,7 +245,8 @@ not identifiers: they usually carry the host's prefix, as in `demo.notify`.
 
 | Kind | Reserved | Why |
 |---|---|---|
-| Stage ids | `run`, `stage`, `inputs` | Placeholders read these as engine values (`{{run.id}}`, `{{stage.outcomes}}`, `{{inputs.x}}`) |
+| Stage ids | `run`, `stage`, `inputs`, `handoff` | Placeholders read these as engine values (`{{run.id}}`, `{{stage.outcomes}}`, `{{inputs.x}}`, `{{handoff.stage}}`) |
+| Targets | `$supervisor`, `$resume` | They name the supervisor and the stage that handed off; no other `$` name is a target |
 | Outcome names | `on_timeout`, `on_exhausted`, `on_cancel`, `next` | They name the edges the format itself adds |
 | Stage types | `subpipeline`, `parallel` | Kept for a later format |
 
@@ -336,6 +354,7 @@ placeholders, trims trailing whitespace, adds a blank line and appends the foote
 | `{{stage.outcomes}}` | The stage's outcomes, one line each, as in the footer |
 | `{{inputs.a.b}}` | Input `a.b` of the run |
 | `{{s.a.b}}` | Field `a.b` of the latest completed attempt of stage `s` |
+| `{{handoff.stage}}`, `{{handoff.ending}}`, `{{handoff.outcome}}`, `{{handoff.reason}}`, `{{handoff.attempts}}`, `{{handoff.fields}}` | The run's latest hand-off to the supervisor. See [the hand-off](#the-hand-off) |
 
 A string is inserted as it is; any other value as JSON. A value that is not set reads
 `(unset: <name>)`. A path names keys of objects only, as in guards: an array is inserted whole,
@@ -491,13 +510,170 @@ agent-declared outcome never retries; it follows its `next`.
 
 Otherwise the stage is exhausted. An agent or action stage takes its `on_exhausted` edge when it
 names one; every other stage that can fail, and an agent or action stage without `on_exhausted`,
-goes to the first `end` stage with `status: failed`. These stages can fail: every agent, check and
-action stage, and a wait with `until`. So a pipeline with a check, a wait with `until`, or an agent
-or action stage without `on_exhausted` needs a `failed` end; the checker requires it.
+goes to the pipeline's [supervisor](#the-supervisor) when it declares one, and otherwise to the
+first `end` stage with `status: failed`. The supervisor stage itself never defaults to itself: its
+own exhaustion goes to its `on_exhausted` or the first `failed` end. These stages can fail: every
+agent, check and action stage, and a wait with `until`. So a pipeline without a supervisor that has
+a check, a wait with `until`, or an agent or action stage without `on_exhausted` needs a `failed`
+end; the checker requires it. With a supervisor, only the supervisor needs one, or an
+`on_exhausted` of its own.
 
 A check never retries: one that throws ends `turn_error` (or `timeout`), and one that returns an
 outcome it does not declare ends with `check_invalid_outcome`, both straight to exhaustion. A wait
 whose `until` does not render to a valid instant ends with `wait_invalid_until`, the same way.
+
+## The supervisor
+
+A pipeline may name one `agent` stage as its supervisor. The run enters it when a stage fails and
+the stage's own definition says nothing more specific, or when a target hands off to it with
+`$supervisor`. The supervisor decides what happens next, among the moves its own outcomes declare:
+send the run back into the stage that handed off (`$resume`), send it to an earlier stage, cancel,
+or ask a person. It needs no knowledge of the work inside each stage: the engine hands it the
+failing stage, the reason, the outcome and its fields, and the attempt history.
+
+```yaml
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: build
+stages:
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    outcomes:
+      built:   { next: test }
+      blocked: { next: $supervisor }
+  test:
+    type: agent
+    agent: verifier
+    brief: briefs/test.md
+    outcomes:
+      pass: { next: done }
+      fail:
+        next:
+          - { if: "count(test.fail) < 3", to: build }
+          - { to: $supervisor }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    outcomes:
+      retry:
+        fields: { note: string }
+        next:
+          - { if: "count(operate.retry) < 3", to: $resume }
+          - { to: ask }
+      rewind:   { fields: { note: string }, next: build }
+      cancel:   { next: canceled }
+      escalate: { next: ask }
+  ask:
+    type: gate
+    who: operator
+    prompt: "{{handoff.stage}} needs a decision: {{operate.note}}"
+    timeout: 24h
+    outcomes:
+      retry:   { next: $resume }
+      abandon: { next: failed }
+  done:     { type: end, status: completed }
+  canceled: { type: end, status: canceled }
+  failed:   { type: end, status: failed }
+```
+
+`build` has no `on_exhausted`, so when its retries run out the run goes to `operate`. `test` hands
+off once its own loop is spent. `operate` retries the stage that handed off at most three times,
+then asks a person; the gate `ask` can resume that stage too.
+
+`supervisor: operate` is short for `supervisor: { stage: operate, max: 5 }`. The stage must be an
+`agent` stage of the definition. Everything in this section applies only to a pipeline that
+declares a `supervisor`; one that does not behaves as if this section did not exist, and may not use
+`$supervisor` or `$resume`.
+
+### Where the supervisor is entered
+
+1. **The default failure target.** Every stage that can fail (agent, check, action, and a wait
+   with `until`) and names no `on_exhausted` goes to the supervisor when it is exhausted, where it
+   would otherwise go to the first `failed` end. A stage's own `on_exhausted` still wins. The
+   supervisor stage is the exception: its exhaustion goes to its own `on_exhausted` or the first
+   `failed` end, never to itself.
+2. **An explicit hand-off.** Any [target](#outcomes-and-next) may be `$supervisor`: an outcome's
+   `next`, a branch's `to`, a check's outcome, an action's or a wait's `next`, `on_exhausted`, and
+   a gate's `on_timeout.next`. An outcome of the supervisor itself may not target `$supervisor`.
+3. **Gates are unchanged.** A gate without `on_timeout.next` keeps reminding. A gate times out to
+   the supervisor only when it says `on_timeout: { next: $supervisor }`.
+
+### The hand-off
+
+When the run enters the supervisor from a stage S, the transition that enters the supervisor
+records the hand-off in its detail: `handoff: { stage, stage_run, ending, outcome }`, where `stage`
+is S's id, `stage_run` the id of S's stage run, `ending` the ending of S's last attempt (`null` for
+an outcome) and `outcome` the outcome S reported (`null` for an exhaustion). That transition is the
+one the engine already writes for the move: the exhaustion ending (`timeout`, `lost`, …), the
+outcome's `stage_completed`, or `gate_timeout`.
+
+Any brief or gate prompt can read the latest hand-off:
+
+| Placeholder | Value |
+|---|---|
+| `{{handoff.stage}}` | S's id |
+| `{{handoff.ending}}` | The ending of S's last attempt (`timeout`, `lost`, `no_result`, `turn_error`, …); empty after an outcome |
+| `{{handoff.outcome}}` | The outcome S reported; empty after an exhaustion |
+| `{{handoff.reason}}` | The outcome's `reason` field when it has one, else the attempt's error text, else empty |
+| `{{handoff.attempts}}` | One line per attempt of S's current visit: the attempt number, its ending or outcome, and its time |
+| `{{handoff.fields}}` | S's reported fields as JSON, `{}` when there are none |
+
+They render under the rules of [placeholders](#placeholders): a value that is not set, such as any
+of them in a run with no hand-off, reads `(unset: handoff.<name>)`, and text that came from an agent
+is data, not template.
+
+### Resuming
+
+`$resume` enters the stage of the run's most recent hand-off as a **new visit**: a fresh attempt
+with a retry index of 0 and its retry budget renewed, exactly as an edge to that stage would. The
+engine finds the stage from the latest transition into the supervisor that carries `handoff`.
+
+`$resume` is valid only on an outcome of the supervisor stage, or of a stage the run reaches from
+the supervisor without passing another stage that hands off, such as a gate the supervisor
+escalates to. A run with no hand-off recorded cannot reach `$resume`; the checker makes that
+unreachable, and if it happens anyway the run fails with `unknown_stage`.
+
+### The supervisor's note
+
+A stage entered from the supervisor, or from a gate the run reached from the supervisor without
+passing another agent or action stage, carries a note: the `note` field of the supervisor's
+outcome, or the `note` of the gate's answer. The note applies to `$resume` and to an ordinary edge
+alike, so a rewind carries its reason too. It is placed above the brief, on every attempt of that
+visit, as:
+
+```text
+The pipeline's supervisor sent this stage back with a note:
+<note>
+```
+
+When the attempt is also a retry, the supervisor's note comes first, then the retry note. An
+outcome without a `note` field, or a gate answered without a note, carries none.
+
+### The hand-off budget
+
+Every entry into the supervisor counts as one hand-off, and a run gets `max` of them (5 by
+default). The hand-off after the last one does not enter the supervisor: the run goes where the
+stage would have gone without a supervisor, its own `on_exhausted` or the first `failed` end, and
+the transition's detail says `handoff_limit: true`. So every cycle through the supervisor, whether
+it comes back by `$resume` or by an ordinary edge such as a rewind, is bounded by the run's budget,
+and the [termination check](#checks-before-a-run) accepts such cycles without a guard. Guards such
+as `count(operate.retry) < 3` still work and may be tighter.
+
+### The supervisor's own failure
+
+The supervisor is an agent stage like any other, with its own deadline, retries and turns. When it
+is exhausted, the run goes to its `on_exhausted` or the first `failed` end.
+
+### Render and simulation
+
+`sekaisen render` draws the default failure edges to the supervisor dashed and `$resume` edges
+dotted. `sekaisen simulate`, with or without `--explore`, follows the same edges as the checks, and
+a script answers the supervisor like any agent stage.
 
 ## Deadlines
 
@@ -546,9 +722,10 @@ first failure in a row, and again only when the error text changes.
 
 Every gate has a `timeout`, counted from when it is entered:
 
-- With `on_timeout: { next: <stage> }`, the gate times out once the timeout passes: its stage run
-  ends `failed` with the ending `timeout` and the run enters `<stage>`. This is an edge of the
-  pipeline, not an exhaustion.
+- With `on_timeout: { next: <target> }`, the gate times out once the timeout passes: its stage run
+  ends `failed` with the ending `timeout` and the run enters the target. This is an edge of the
+  pipeline, not an exhaustion. `on_timeout: { next: $supervisor }` hands the gate's silence to the
+  [supervisor](#the-supervisor); a gate never goes there by default.
 - With `on_timeout: { remind: <duration> }` (or no `on_timeout`, which reminds every `timeout`), the
   first reminder is due when the timeout passes and the next ones every `remind` after; each
   writes a `gate_reminder` transition (an operator gate also tells the host again), and the gate
@@ -658,13 +835,13 @@ finding is an error, a warning or information.
 
 | Check | Verifies |
 |---|---|
-| Schema | The file is YAML and matches the format's JSON Schema; durations parse; field shorthand and schemas are valid; the pipeline id, stage ids, outcome names and agents are [identifiers](#identifiers); stage ids and outcome names are not [reserved](#reserved-names); a gate has exactly one of `who: operator` and `poll`, and a poll gate exactly one outcome; a wait has exactly one of `for` and `until`; an `allow` list names at least one provider; no reserved stage type |
-| References | `start`, `on_cancel` and every `next`, `on_exhausted` and `on_timeout` target exist; every guard parses, names existing stages, counts only declared outcomes and takes `attempts` only of agent or action stages; every check, action and fact is registered by the host; every brief exists; every placeholder names `inputs.<x>`, `run.id`, `stage.outcomes` or a field of an existing stage (a warning when that stage is not on every path to the one that reads it) |
-| Graph | Every stage is reachable from `start` (or from `on_cancel`); an end is reachable from every stage; every agent and gate stage has an outcome; every outcome has a `next`; the last branch has no guard. A stage that can fail counts as leading to its `on_exhausted` or the first `failed` end |
-| Termination | Every cycle in the graph is broken by an answered operator gate (one of its declared outcomes; a timeout edge does not count), or by an edge whose guard bounds a `count` or `attempts` term against an integer literal, where every way round the cycle passes what the term counts. Only bounds in the guard's top-level `and` count; under `or` or `not` a term bounds nothing |
-| Policy | Reports the provider policy. A stage with `deploys: true` cannot be reached from `start` or `on_cancel` without passing an operator gate's answered outcome |
+| Schema | The file is YAML and matches the format's JSON Schema; durations parse; field shorthand and schemas are valid; the pipeline id, stage ids, outcome names and agents are [identifiers](#identifiers); stage ids and outcome names are not [reserved](#reserved-names); a gate has exactly one of `who: operator` and `poll`, and a poll gate exactly one outcome; a wait has exactly one of `for` and `until`; an `allow` list names at least one provider; no reserved stage type; `supervisor` is a stage id or `{ stage, max? }` with `max` at least 1; no [target](#outcomes-and-next) but a check stage's outcome is a `$` name other than `$supervisor` and `$resume` |
+| References | `start`, `on_cancel` and every `next`, `on_exhausted` and `on_timeout` target exist (no other `$` name is a target, in a check stage's outcomes too); `supervisor` names an `agent` stage of the definition; `$supervisor` and `$resume` appear only in a pipeline with a `supervisor`, `$resume` only on an outcome of the supervisor or of a stage reached from it without passing another stage that hands off, and no outcome of the supervisor targets `$supervisor`; every guard parses, names existing stages, counts only declared outcomes and takes `attempts` only of agent or action stages; every check, action and fact is registered by the host; every brief exists; every placeholder names `inputs.<x>`, `run.id`, `stage.outcomes`, `handoff.<name>` (one of the [hand-off placeholders](#the-hand-off)) or a field of an existing stage (a warning when that stage is not on every path to the one that reads it; `$resume` edges are not followed for this) |
+| Graph | Every stage is reachable from `start` (or from `on_cancel`); an end is reachable from every stage; every agent and gate stage has an outcome; every outcome has a `next`; the last branch has no guard. A stage that can fail counts as leading to its `on_exhausted`, else the supervisor, else the first `failed` end. `$supervisor` counts as an edge to the supervisor stage and `$resume` as an edge to every stage that can hand off; these checks, termination and timing all see those edges |
+| Termination | Every cycle in the graph is broken by an answered operator gate (one of its declared outcomes; a timeout edge does not count), or by an edge whose guard bounds a `count` or `attempts` term against an integer literal, where every way round the cycle passes what the term counts. Only bounds in the guard's top-level `and` count; under `or` or `not` a term bounds nothing. A cycle that passes through the supervisor needs no guard: the [hand-off budget](#the-hand-off-budget) bounds it |
+| Policy | Reports the provider policy. A stage with `deploys: true` cannot be reached from `start` or `on_cancel` without passing an operator gate's answered outcome. `$resume` returns only to a stage the run has already reached, so this check does not follow `$resume` edges; ordinary edges out of the supervisor, such as a rewind, are followed |
 | Timing | An agent stage's `turns.cap` is at most the harness's turn cap (when the harness's capabilities are known); its deadline is at least `turns.max` × 60 seconds; a gate's `remind` is at least 60 seconds and at most its `timeout` |
-| Failure | A stage that can fail has somewhere to go when it is exhausted: its `on_exhausted` (agent and action stages only) or the pipeline's `failed` end (an error otherwise); a `retry` with `max` above 0 whose `on` is empty, or lists only endings the stage type never has, such as an action stage retrying `no_result` (a warning) |
+| Failure | A stage that can fail has somewhere to go when it is exhausted: its `on_exhausted` (agent and action stages only), the pipeline's supervisor (for every stage but the supervisor itself), or the pipeline's `failed` end (an error otherwise); a `retry` with `max` above 0 whose `on` is empty, or lists only endings the stage type never has, such as an action stage retrying `no_result` (a warning) |
 
 ## The transition log
 
@@ -764,6 +941,17 @@ Stage events:
 | `turn_start_superseded` | state → state | `engine` | The stage run moved on while its turn was being started |
 | `token_rederived` | state → state | `engine` | The token secret changed, so the attempt is resent under a new turn key |
 | `host_result_dropped` | state → state | `engine` | A host function answered after its stage run had moved on |
+
+### Transition detail
+
+A transition also carries a detail object, which the log lines above leave out. Three of its keys
+belong to the [supervisor](#the-supervisor); none of them adds an event:
+
+| Key | On | Value |
+|---|---|---|
+| `handoff` | The transition that enters the supervisor: the ending of an exhausted attempt, the transition of the outcome or `next` that targets `$supervisor`, or a `gate_timeout` | `{ stage, stage_run, ending, outcome }`: the stage that handed off, its stage run's id, its last attempt's ending or `null`, and its outcome or `null`. See [the hand-off](#the-hand-off) |
+| `handoff_limit` | The transition of a hand-off past the run's budget | `true`; the run went where the stage would have gone without a supervisor. See [the hand-off budget](#the-hand-off-budget) |
+| `resume` | The outcome transition that takes `$resume` | `true`, with `next` set to the stage id `$resume` resolved to |
 
 ### Order
 
