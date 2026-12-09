@@ -515,8 +515,9 @@ first `end` stage with `status: failed`. The supervisor stage itself never defau
 own exhaustion goes to its `on_exhausted` or the first `failed` end. These stages can fail: every
 agent, check and action stage, and a wait with `until`. So a pipeline without a supervisor that has
 a check, a wait with `until`, or an agent or action stage without `on_exhausted` needs a `failed`
-end; the checker requires it. With a supervisor, only the supervisor needs one, or an
-`on_exhausted` of its own.
+end; the checker requires it. A pipeline with a supervisor needs one too, whatever its stages
+name: it is where the supervisor's own exhaustion and every hand-off past the
+[hand-off budget](#the-hand-off-budget) go when the stage names no `on_exhausted`.
 
 A check never retries: one that throws ends `turn_error` (or `timeout`), and one that returns an
 outcome it does not declare ends with `check_invalid_outcome`, both straight to exhaustion. A wait
@@ -607,18 +608,29 @@ declares a `supervisor`; one that does not behaves as if this section did not ex
 
 When the run enters the supervisor from a stage S, the transition that enters the supervisor
 records the hand-off in its detail: `handoff: { stage, stage_run, ending, outcome }`, where `stage`
-is S's id, `stage_run` the id of S's stage run, `ending` the ending of S's last attempt (`null` for
-an outcome) and `outcome` the outcome S reported (`null` for an exhaustion). That transition is the
-one the engine already writes for the move: the exhaustion ending (`timeout`, `lost`, …), the
-outcome's `stage_completed`, or `gate_timeout`.
+is S's id and `stage_run` the id of S's stage run. That transition is the one the engine already
+writes for the move that targets the supervisor; no event is added:
+
+| S moved by | Transition that enters the supervisor | `ending` | `outcome` |
+|---|---|---|---|
+| Exhaustion: its last attempt failed with no retry left | The attempt's ending: `no_result`, `turn_error`, `timeout`, `lost`, `check_invalid_outcome` or `wait_invalid_until` | That ending | `null` |
+| An agent's or a check's outcome | `stage_completed`, with the `outcome` | `null` | The outcome |
+| An operator gate's answer | `gate_resolved`, with the `outcome` | `null` | The outcome |
+| A poll gate's fact | `gate_passed`, with the `outcome` | `null` | The outcome |
+| A gate's timeout, with `on_timeout: { next: $supervisor }` | `gate_timeout` | `timeout` | `null` |
+| An action's `next`, once the action succeeds | `stage_completed`, with no outcome | `null` | `null` |
+| A wait's `next`, once the wait is over | `wait_elapsed` | `null` | `null` |
+
+So a hand-off from an action's or a wait's `next` records neither an ending nor an outcome, and
+`{{handoff.ending}}` and `{{handoff.outcome}}` both render empty for it.
 
 Any brief or gate prompt can read the latest hand-off:
 
 | Placeholder | Value |
 |---|---|
 | `{{handoff.stage}}` | S's id |
-| `{{handoff.ending}}` | The ending of S's last attempt (`timeout`, `lost`, `no_result`, `turn_error`, …); empty after an outcome |
-| `{{handoff.outcome}}` | The outcome S reported; empty after an exhaustion |
+| `{{handoff.ending}}` | The hand-off's `ending` (`timeout`, `lost`, `no_result`, `turn_error`, …); empty when it is `null` |
+| `{{handoff.outcome}}` | The hand-off's `outcome`; empty when it is `null` |
 | `{{handoff.reason}}` | The outcome's `reason` field when it has one, else the attempt's error text, else empty |
 | `{{handoff.attempts}}` | One line per attempt of S's current visit: the attempt number, its ending or outcome, and its time |
 | `{{handoff.fields}}` | S's reported fields as JSON, `{}` when there are none |
@@ -657,9 +669,12 @@ outcome without a `note` field, or a gate answered without a note, carries none.
 ### The hand-off budget
 
 Every entry into the supervisor counts as one hand-off, and a run gets `max` of them (5 by
-default). The hand-off after the last one does not enter the supervisor: the run goes where the
-stage would have gone without a supervisor, its own `on_exhausted` or the first `failed` end, and
-the transition's detail says `handoff_limit: true`. So every cycle through the supervisor, whether
+default). The hand-off after the last one does not enter the supervisor, whatever made it: a
+default failure edge, or a `$supervisor` target of an outcome, a branch, `on_exhausted`, a gate's
+`on_timeout.next`, or an action's or a wait's `next`. The run goes to the stage's own
+`on_exhausted` when it names a stage, else to the first `end` stage with `status: failed`, and the
+transition's detail says `handoff_limit: true`. That is why a pipeline with a supervisor must have a
+`failed` end; the checker requires one. So every cycle through the supervisor, whether
 it comes back by `$resume` or by an ordinary edge such as a rewind, is bounded by the run's budget,
 and the [termination check](#checks-before-a-run) accepts such cycles without a guard. Guards such
 as `count(operate.retry) < 3` still work and may be tighter.
@@ -841,7 +856,7 @@ finding is an error, a warning or information.
 | Termination | Every cycle in the graph is broken by an answered operator gate (one of its declared outcomes; a timeout edge does not count), or by an edge whose guard bounds a `count` or `attempts` term against an integer literal, where every way round the cycle passes what the term counts. Only bounds in the guard's top-level `and` count; under `or` or `not` a term bounds nothing. A cycle that passes through the supervisor needs no guard: the [hand-off budget](#the-hand-off-budget) bounds it |
 | Policy | Reports the provider policy. A stage with `deploys: true` cannot be reached from `start` or `on_cancel` without passing an operator gate's answered outcome. `$resume` returns only to a stage the run has already reached, so this check does not follow `$resume` edges; ordinary edges out of the supervisor, such as a rewind, are followed |
 | Timing | An agent stage's `turns.cap` is at most the harness's turn cap (when the harness's capabilities are known); its deadline is at least `turns.max` × 60 seconds; a gate's `remind` is at least 60 seconds and at most its `timeout` |
-| Failure | A stage that can fail has somewhere to go when it is exhausted: its `on_exhausted` (agent and action stages only), the pipeline's supervisor (for every stage but the supervisor itself), or the pipeline's `failed` end (an error otherwise); a `retry` with `max` above 0 whose `on` is empty, or lists only endings the stage type never has, such as an action stage retrying `no_result` (a warning) |
+| Failure | A stage that can fail has somewhere to go when it is exhausted: its `on_exhausted` (agent and action stages only), the pipeline's supervisor (for every stage but the supervisor itself), or the pipeline's `failed` end (an error otherwise); a pipeline with a supervisor has at least one `end` with `status: failed`, where a hand-off past the [budget](#the-hand-off-budget) goes (an error otherwise); a `retry` with `max` above 0 whose `on` is empty, or lists only endings the stage type never has, such as an action stage retrying `no_result` (a warning) |
 
 ## The transition log
 
@@ -949,7 +964,7 @@ belong to the [supervisor](#the-supervisor); none of them adds an event:
 
 | Key | On | Value |
 |---|---|---|
-| `handoff` | The transition that enters the supervisor: the ending of an exhausted attempt, the transition of the outcome or `next` that targets `$supervisor`, or a `gate_timeout` | `{ stage, stage_run, ending, outcome }`: the stage that handed off, its stage run's id, its last attempt's ending or `null`, and its outcome or `null`. See [the hand-off](#the-hand-off) |
+| `handoff` | The transition that enters the supervisor: an exhausted attempt's ending, or the `stage_completed`, `gate_resolved`, `gate_passed`, `gate_timeout` or `wait_elapsed` of a move that targets `$supervisor` | `{ stage, stage_run, ending, outcome }`: the stage that handed off, its stage run's id, the ending (`timeout` for a `gate_timeout`) or `null`, and the outcome or `null`; both are `null` after an action's or a wait's `next`. See [the hand-off](#the-hand-off) |
 | `handoff_limit` | The transition of a hand-off past the run's budget | `true`; the run went where the stage would have gone without a supervisor. See [the hand-off budget](#the-hand-off-budget) |
 | `resume` | The outcome transition that takes `$resume` | `true`, with `next` set to the stage id `$resume` resolved to |
 
