@@ -6,12 +6,13 @@ supported, how to report a vulnerability, how to verify a release, and what coun
 
 ## Supported versions
 
-sekaisen is 0.x, and 0.1.0 has not been released yet, so no release is supported yet. Until 0.1.0,
-report against the default branch, built with `go install`.
+sekaisen is 0.x. Its first release candidate, 0.1.0-rc.1, is out; 0.1.0 is not. Until 0.1.0,
+report against the latest release candidate or the default branch.
 
 | Version | Supported |
 |---|---|
 | The default branch | Reports about a flaw in the design or in the code are welcome now |
+| 0.1.0-rc.1 | Reports are welcome; fixes go into the next release candidate or 0.1.0 |
 | 0.x, once released | The latest minor release receives security fixes; earlier ones do not |
 
 ## Reporting a vulnerability

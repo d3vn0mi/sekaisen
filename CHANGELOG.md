@@ -9,7 +9,9 @@ a new `format` number.
 
 ## [Unreleased]
 
-The first release of the Go module `github.com/d3vn0mi/sekaisen`. It builds with Go 1.26 or later; a
+## [0.1.0-rc.1] - 2026-12-09
+
+The first release candidate of the Go module `github.com/d3vn0mi/sekaisen`. It builds with Go 1.26 or later; a
 persistent store needs PostgreSQL 15 or later.
 
 ### Added
@@ -80,4 +82,5 @@ persistent store needs PostgreSQL 15 or later.
   buttons, the in-gateway plugin with its trusted caller id and tool guard, model pins on OpenClaw,
   and `loadDefinitionSync`.
 
-[Unreleased]: https://github.com/d3vn0mi/sekaisen/commits/main
+[Unreleased]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.1...HEAD
+[0.1.0-rc.1]: https://github.com/d3vn0mi/sekaisen/releases/tag/v0.1.0-rc.1
