@@ -77,9 +77,10 @@ func emptyDefinition(parsed any) *Definition {
 func normalize(doc, ext *Object, checkSchema func(*Schema) error) (*Definition, []string) {
 	n := &normalizer{checkSchema: checkSchema}
 	var top raw.Format1Json
-	n.decode(doc, "", &top, "inputs", "providers", "stages")
+	n.decode(doc, "", &top, "inputs", "providers", "stages", "supervisor")
 
 	d := &Definition{Format: 1, ID: string(top.ID), Version: top.Version, Start: top.Start, Extensions: ext}
+	d.Supervisor = n.supervisor(doc.at("supervisor"))
 	if inputs, ok := doc.at("inputs").(*Object); ok {
 		d.Inputs = inputs
 		if err := n.checkSchema(inputs); err != nil {
@@ -237,7 +238,7 @@ func (n *normalizer) action(where string, o *Object) Stage {
 	n.decode(o, where, &r)
 	return &ActionStage{
 		Action:      r.Action,
-		Next:        r.Next,
+		Next:        string(r.Next),
 		Retry:       n.retry(r.Retry, "action"),
 		OnExhausted: r.OnExhausted,
 	}
@@ -246,7 +247,7 @@ func (n *normalizer) action(where string, o *Object) Stage {
 func (n *normalizer) wait(where string, o *Object) Stage {
 	var r raw.WaitStage
 	n.decode(o, where, &r)
-	s := &WaitStage{Next: r.Next, For: n.durationPtr(r.For)}
+	s := &WaitStage{Next: string(r.Next), For: n.durationPtr(r.For)}
 	if r.Until != nil {
 		s.Until = *r.Until
 	}
@@ -257,6 +258,27 @@ func (n *normalizer) end(where string, o *Object) Stage {
 	var r raw.EndStage
 	n.decode(o, where, &r)
 	return &EndStage{Status: EndStatus(r.Status)}
+}
+
+// supervisor reads the supervisor key, which the schema has admitted as an
+// identifier or as { stage, max? }; nil when the file gives none.
+func (n *normalizer) supervisor(v any) *Supervisor {
+	switch v := v.(type) {
+	case string:
+		return &Supervisor{Stage: v, Max: DefaultSupervisorMax}
+	case *Object:
+		var r struct {
+			Stage string `json:"stage"`
+			Max   *int   `json:"max"`
+		}
+		n.decode(v, "/supervisor", &r)
+		s := &Supervisor{Stage: r.Stage, Max: DefaultSupervisorMax}
+		if r.Max != nil {
+			s.Max = *r.Max
+		}
+		return s
+	}
+	return nil
 }
 
 // retry is the stage's own retry, else the defaults' one, else the type's

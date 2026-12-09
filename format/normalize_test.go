@@ -637,3 +637,41 @@ func TestDefinitionJSONEscaping(t *testing.T) {
 		t.Fatalf("MarshalJSON is not JSON: %v", err)
 	}
 }
+
+// TestNormalizeGoldensUnchanged holds the goldens to a definition without a
+// supervisor: none of them declares one, so each loads with a nil
+// Supervisor and writes no supervisor key, and TestNormalizeGoldens and
+// TestLoadGoldens compare them byte for byte as before. A supervisor, once
+// declared, adds one member right after start and changes nothing else.
+func TestNormalizeGoldensUnchanged(t *testing.T) {
+	for _, g := range readGoldens(t) {
+		t.Run(g.source+"/"+g.name, func(t *testing.T) {
+			if bytes.Contains(g.definition, []byte(`"supervisor"`)) {
+				t.Fatal("a golden definition names a supervisor")
+			}
+			l, err := Load(g.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if l.Def.Supervisor != nil {
+				t.Fatalf("supervisor %+v", l.Def.Supervisor)
+			}
+		})
+	}
+
+	without := mustLoad(t, reviewLoopWith(t))
+	with := mustLoad(t, reviewLoopWith(t, "start: draft", "supervisor: { stage: check, max: 3 }\nstart: draft"))
+	a, err := without.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := with.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const member = "\n  \"supervisor\": {\n    \"stage\": \"check\",\n    \"max\": 3\n  },"
+	const after = "\"start\": \"draft\","
+	if want := strings.Replace(string(a), after, after+member, 1); string(b) != want {
+		t.Errorf("with a supervisor:\n%s\nwant:\n%s", b, want)
+	}
+}

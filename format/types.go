@@ -31,12 +31,43 @@ type Definition struct {
 	// Providers is the provider policy; "fleet" when the file gives none.
 	Providers Providers
 	Start     string
+	// Supervisor is the stage failures and hand-offs go to; nil when the
+	// file names none.
+	Supervisor *Supervisor
 	// Stages in the order the file lists them.
 	Stages   Map[Stage]
 	OnCancel *string
 	// Extensions holds the file's x- keys, which the core ignores.
 	Extensions *Object
 }
+
+// Supervisor is a pipeline's supervisor: the agent stage the run enters
+// when a stage fails and its own definition says nothing more specific, or
+// when a target hands off to it.
+type Supervisor struct {
+	Stage string
+	// Max is how many hand-offs one run may make; 5 when not written.
+	Max int
+}
+
+// DefaultSupervisorMax is a supervisor's Max when the file gives none.
+const DefaultSupervisorMax = 5
+
+// The two targets that name no stage of their own. Every other target is a
+// stage id.
+const (
+	// TargetSupervisor leads to the pipeline's supervisor stage.
+	TargetSupervisor = "$supervisor"
+	// TargetResume leads back to the stage that handed off to the
+	// supervisor most recently.
+	TargetResume = "$resume"
+)
+
+// IsSupervisorTarget reports whether the target s is $supervisor.
+func IsSupervisorTarget(s string) bool { return s == TargetSupervisor }
+
+// IsResumeTarget reports whether the target s is $resume.
+func IsResumeTarget(s string) bool { return s == TargetResume }
 
 // Defaults are the pipeline's defaults as written.
 type Defaults struct {
@@ -347,6 +378,13 @@ func (d *Definition) appendJSON(b []byte) ([]byte, error) {
 		w.b = appendString(w.b, string(d.Providers.Policy))
 	}
 	w.string("start", d.Start)
+	if d.Supervisor != nil {
+		w.key("supervisor")
+		sv := objectWriter{b: w.b}
+		sv.string("stage", d.Supervisor.Stage)
+		sv.number("max", float64(d.Supervisor.Max))
+		w.b, w.err = sv.end(w.err)
+	}
 	w.key("stages")
 	{
 		s := objectWriter{b: w.b}

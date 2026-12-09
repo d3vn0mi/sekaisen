@@ -28,7 +28,7 @@ var ErrBriefOutside = errors.New("brief resolves outside the pipeline's folder")
 var reservedTypes = []string{"subpipeline", "parallel"}
 
 // Names a placeholder reads as engine values, so no stage may use them.
-var reservedStageIDs = []string{"run", "stage", "inputs"}
+var reservedStageIDs = []string{"run", "stage", "inputs", "handoff"}
 
 var reservedOutcomes = []string{"on_timeout", "on_exhausted", "on_cancel", "next"}
 

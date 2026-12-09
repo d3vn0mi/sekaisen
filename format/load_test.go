@@ -768,3 +768,220 @@ func TestLoadSource(t *testing.T) {
 		}
 	}
 }
+
+// withSupervisor is the review-loop fixture, copied, with a supervisor
+// line written before start.
+func withSupervisor(t *testing.T, line string) string {
+	t.Helper()
+	file := workCopy(t)
+	rewrite(t, file, "start: draft", line+"\nstart: draft")
+	return file
+}
+
+func TestLoadSupervisorString(t *testing.T) {
+	l := mustLoadFile(t, withSupervisor(t, "supervisor: check"))
+	wantLoadProblems(t, l)
+	if got := l.Def.Supervisor; got == nil || *got != (Supervisor{Stage: "check", Max: 5}) {
+		t.Fatalf("supervisor %+v", got)
+	}
+	b, err := l.Def.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "\"start\": \"draft\",\n  \"supervisor\": {\n    \"stage\": \"check\",\n    \"max\": 5\n  },\n  \"stages\""; !strings.Contains(string(b), want) {
+		t.Errorf("definition has no %q after start:\n%s", want, b)
+	}
+}
+
+func TestLoadSupervisorObject(t *testing.T) {
+	l := mustLoadFile(t, withSupervisor(t, "supervisor: { stage: check, max: 2 }"))
+	wantLoadProblems(t, l)
+	if got := l.Def.Supervisor; got == nil || *got != (Supervisor{Stage: "check", Max: 2}) {
+		t.Fatalf("supervisor %+v", got)
+	}
+	l = mustLoadFile(t, withSupervisor(t, "supervisor: { stage: check }"))
+	wantLoadProblems(t, l)
+	if got := l.Def.Supervisor; got == nil || *got != (Supervisor{Stage: "check", Max: 5}) {
+		t.Fatalf("supervisor without max %+v", got)
+	}
+}
+
+func TestLoadSupervisorMaxZeroRefused(t *testing.T) {
+	const oneOf = "/supervisor: must match exactly one of oneOf (matched 0)"
+	for _, line := range []string{
+		"supervisor: { stage: check, max: 0 }",
+		"supervisor: { stage: check, max: -1 }",
+		"supervisor: { stage: check, max: 1.5 }",
+		"supervisor: { max: 2 }",
+		"supervisor: { stage: check, max: 2, every: 1h }",
+		"supervisor: { stage: Check }",
+		"supervisor: Check",
+		"supervisor: $supervisor",
+		"supervisor: 3",
+	} {
+		t.Run(line, func(t *testing.T) {
+			l := mustLoadFile(t, withSupervisor(t, line))
+			wantLoadProblems(t, l, oneOf)
+			if l.Def.Supervisor != nil || l.Def.Stages.Len() != 0 {
+				t.Error("a definition that fails the schema must be empty")
+			}
+		})
+	}
+}
+
+// A max the schema accepts as an integer but a Go int cannot hold is a
+// problem, never a wrapped number.
+func TestLoadSupervisorMaxOutOfRange(t *testing.T) {
+	l := mustLoadFile(t, withSupervisor(t, "supervisor: { stage: check, max: 100000000000000000000 }"))
+	wantLoadProblems(t, l, "/supervisor/max: number 100000000000000000000 is out of range")
+}
+
+func TestLoadHandoffStageReserved(t *testing.T) {
+	file := workCopy(t)
+	rewrite(t, file, "  done: { type: end, status: completed }", "  handoff: { type: end, status: failed }\n  done: { type: end, status: completed }")
+	l := mustLoadFile(t, file)
+	wantLoadProblems(t, l, "stage id handoff is reserved")
+	if l.Def.Stages.Len() != 0 {
+		t.Error("a definition that fails the schema must be empty")
+	}
+}
+
+// dollarTargets is the review-loop fixture with a supervisor and the target
+// target written at every place a target can stand: an outcome's next, a
+// branch's to, on_exhausted, a gate's on_timeout.next, an action's and a
+// wait's next, and a check's outcome.
+func dollarTargets(t *testing.T, target string) string {
+	t.Helper()
+	file := withSupervisor(t, "supervisor: check")
+	rewrite(t, file,
+		"        fields: { reason: string }\n        next: failed", "        fields: { reason: string }\n        next: "+target,
+		"    brief: briefs/draft.md\n", "    brief: briefs/draft.md\n    on_exhausted: "+target+"\n",
+		"          - { to: failed }", "          - { to: "+target+" }",
+		"    on_timeout: { remind: 24h }", "    on_timeout: { next: "+target+" }",
+		"  done: { type: end, status: completed }", "  notify: { type: action, action: demo.notify, next: "+target+", on_exhausted: "+target+" }\n"+
+			"  pause: { type: wait, for: 1h, next: "+target+" }\n"+
+			"  probe: { type: check, check: demo.ready, outcomes: { ready: "+target+", waiting: done } }\n"+
+			"  done: { type: end, status: completed }",
+	)
+	return file
+}
+
+func TestLoadDollarTargetsPassSchema(t *testing.T) {
+	for _, target := range []string{TargetSupervisor, TargetResume} {
+		t.Run(target, func(t *testing.T) {
+			l := mustLoadFile(t, dollarTargets(t, target))
+			wantLoadProblems(t, l)
+			d := l.Def
+			draft := mustStage[*AgentStage](t, d, "draft")
+			blocked, _ := draft.Outcomes.Get("blocked")
+			check := mustStage[*AgentStage](t, d, "check")
+			fail, _ := check.Outcomes.Get("fail")
+			probe := mustStage[*CheckStage](t, d, "probe")
+			ready, _ := probe.Outcomes.Get("ready")
+			action := mustStage[*ActionStage](t, d, "notify")
+			got := []string{
+				blocked.Next.Stage,
+				*draft.OnExhausted,
+				fail.Next.Branches[1].To,
+				mustStage[*GateStage](t, d, "publish").OnTimeout.Next,
+				action.Next,
+				*action.OnExhausted,
+				mustStage[*WaitStage](t, d, "pause").Next,
+				ready,
+			}
+			for i, g := range got {
+				if g != target {
+					t.Errorf("target %d is %q, want %q", i, g, target)
+				}
+			}
+		})
+	}
+}
+
+func mustStage[S Stage](t *testing.T, d *Definition, id string) S {
+	t.Helper()
+	st, ok := d.Stages.Get(id)
+	if !ok {
+		t.Fatalf("no stage %s", id)
+	}
+	s, ok := st.(S)
+	if !ok {
+		t.Fatalf("stage %s is %T", id, st)
+	}
+	return s
+}
+
+// A $ name other than the two is refused at every target the schema
+// patterns; nothing else that loaded before is. A check stage's outcomes keep their own rule, any non-empty
+// string, so the problem of an empty one stays as it was; a $ name there is
+// left to the references check.
+func TestLoadOtherDollarRefused(t *testing.T) {
+	const pattern = `^(\$supervisor|\$resume|[^$][\s\S]*)?$`
+	const oneOf = "must match exactly one of oneOf (matched 0)"
+	for _, target := range []string{"$foo", "$Supervisor", "$supervisors", "$", "$$resume"} {
+		t.Run(target, func(t *testing.T) {
+			l := mustLoadFile(t, dollarTargets(t, `"`+target+`"`))
+			wantLoadProblems(t, l,
+				"/stages/draft/on_exhausted: must match pattern "+pattern,
+				"/stages/draft/outcomes/blocked/next: "+oneOf,
+				"/stages/check/outcomes/fail/next: "+oneOf,
+				"/stages/publish/on_timeout: "+oneOf,
+				"/stages/notify/next: must match pattern "+pattern,
+				"/stages/notify/on_exhausted: must match pattern "+pattern,
+				"/stages/pause/next: must match pattern "+pattern,
+			)
+			if l.Def.Stages.Len() != 0 {
+				t.Error("a definition that fails the schema must be empty")
+			}
+		})
+	}
+}
+
+func TestTargetNames(t *testing.T) {
+	cases := []struct {
+		s                  string
+		supervisor, resume bool
+	}{
+		{"$supervisor", true, false},
+		{"$resume", false, true},
+		{"supervisor", false, false},
+		{"resume", false, false},
+		{"$foo", false, false},
+		{"", false, false},
+	}
+	for _, c := range cases {
+		if got := IsSupervisorTarget(c.s); got != c.supervisor {
+			t.Errorf("IsSupervisorTarget(%q) = %v", c.s, got)
+		}
+		if got := IsResumeTarget(c.s); got != c.resume {
+			t.Errorf("IsResumeTarget(%q) = %v", c.s, got)
+		}
+	}
+}
+
+// The target pattern refuses only the other $ names: a target that loaded
+// before still loads, and an empty one gets the problems it got before.
+func TestLoadTargetsValidBeforeStillLoad(t *testing.T) {
+	file := dollarTargets(t, `"Gone.Stage"`)
+	wantLoadProblems(t, mustLoadFile(t, file))
+
+	file = workCopy(t)
+	rewrite(t, file, "    brief: briefs/draft.md\n", "    brief: briefs/draft.md\n    on_exhausted: \"\"\n")
+	l := mustLoadFile(t, file)
+	wantLoadProblems(t, l)
+	if got := mustStage[*AgentStage](t, l.Def, "draft").OnExhausted; got == nil || *got != "" {
+		t.Errorf("on_exhausted %v", got)
+	}
+
+	const empty = `""`
+	l = mustLoadFile(t, dollarTargets(t, empty))
+	const oneOf = "must match exactly one of oneOf (matched 0)"
+	wantLoadProblems(t, l,
+		"/stages/draft/outcomes/blocked/next: "+oneOf,
+		"/stages/check/outcomes/fail/next: "+oneOf,
+		"/stages/publish/on_timeout: "+oneOf,
+		"/stages/notify/next: must have at least 1 characters",
+		"/stages/pause/next: must have at least 1 characters",
+		"/stages/probe/outcomes/ready: must have at least 1 characters",
+	)
+}

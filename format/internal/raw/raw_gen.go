@@ -7,7 +7,7 @@ type ActionStage struct {
 	Action string `json:"action"`
 
 	// Next corresponds to the JSON schema field "next".
-	Next string `json:"next"`
+	Next Target `json:"next"`
 
 	// OnExhausted corresponds to the JSON schema field "on_exhausted".
 	OnExhausted *string `json:"on_exhausted,omitempty,omitzero"`
@@ -126,6 +126,10 @@ type Format1Json struct {
 	// Start corresponds to the JSON schema field "start".
 	Start string `json:"start"`
 
+	// The pipeline's supervisor: the id of an agent stage, or { stage, max } where
+	// max (default 5) bounds the hand-offs one run may make.
+	Supervisor interface{} `json:"supervisor,omitempty,omitzero"`
+
 	// Title corresponds to the JSON schema field "title".
 	Title *string `json:"title,omitempty,omitzero"`
 
@@ -212,12 +216,17 @@ const RetryOnElemTurnError RetryOnElem = "turn_error"
 
 type Stage interface{}
 
+// Where an edge leads: a stage id, $supervisor (the pipeline's supervisor stage)
+// or $resume (the stage that handed off to the supervisor most recently). No other
+// string that starts with $ is a target.
+type Target string
+
 type WaitStage struct {
 	// For corresponds to the JSON schema field "for".
 	For *Duration `json:"for,omitempty,omitzero"`
 
 	// Next corresponds to the JSON schema field "next".
-	Next string `json:"next"`
+	Next Target `json:"next"`
 
 	// Type corresponds to the JSON schema field "type".
 	Type interface{} `json:"type"`
