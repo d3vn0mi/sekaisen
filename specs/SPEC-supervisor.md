@@ -188,6 +188,9 @@ that targets `$supervisor` is a references problem.
   such as a rewind, are followed as usual.
 - The failure check no longer requires a `failed` end for a stage that defaults to the supervisor;
   the supervisor itself still needs one or an `on_exhausted`.
+- A definition with a supervisor has at least one end with status `failed`: the hand-off after the
+  budget, and any `$supervisor` target past it, goes there when the stage names no `on_exhausted`.
+  The check is an error otherwise.
 - `render` draws the default failure edges to the supervisor dashed, and `$resume` edges dotted.
 - `simulate` and `simulate --explore` follow the same edges; scripts can answer the supervisor like
   any agent stage.
