@@ -11,9 +11,10 @@ import (
 	"github.com/d3vn0mi/sekaisen/schema"
 )
 
-// format1SHA256 is the SHA-256 of format-1.json. It was the digest the TypeScript reference's copy
-// had when it was removed until the supervisor key and its targets were added. A change to the schema is a format change: it changes this constant in the
-// same commit, and the commit message says why.
+// format1SHA256 is the SHA-256 of format-1.json. Until the supervisor key and its targets were
+// added, it was the digest the TypeScript reference's copy had when that copy was removed. A change
+// to the schema is a format change: it changes this constant in the same commit, and the commit
+// message says why.
 const format1SHA256 = "761c25b59bf4db8c4287249771aa9be6acef307d9a9c9d09f85cb612489000d2"
 
 // checkDigest reports an error naming both digests when the SHA-256 of b is not want.

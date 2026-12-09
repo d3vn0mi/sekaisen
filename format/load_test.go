@@ -912,9 +912,9 @@ func mustStage[S Stage](t *testing.T, d *Definition, id string) S {
 }
 
 // A $ name other than the two is refused at every target the schema
-// patterns; nothing else that loaded before is. A check stage's outcomes keep their own rule, any non-empty
-// string, so the problem of an empty one stays as it was; a $ name there is
-// left to the references check.
+// patterns; nothing else that loaded before is. A check stage's outcomes
+// keep their own rule, any non-empty string, so the problem of an empty one
+// stays as it was; a $ name there is left to the references check.
 func TestLoadOtherDollarRefused(t *testing.T) {
 	const pattern = `^(\$supervisor|\$resume|[^$][\s\S]*)?$`
 	const oneOf = "must match exactly one of oneOf (matched 0)"
