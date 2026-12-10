@@ -1,0 +1,22 @@
+format: 1
+id: supervisor-budget
+title: A hand-off past the supervisor's budget goes to the first failed end
+version: 1
+supervisor: { stage: operate, max: 1 }
+start: build
+stages:
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    outcomes:
+      built: { next: done }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    outcomes:
+      retry: { fields: { note: string }, next: $resume }
+      give_up: { next: failed }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }

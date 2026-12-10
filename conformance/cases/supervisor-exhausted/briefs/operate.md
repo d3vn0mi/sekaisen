@@ -1,1 +1,1 @@
-{{handoff.stage}} handed off ({{handoff.ending}}). Retry it or give up.
+{{handoff.stage}} handed off: {{handoff.reason}}. Retry it or give up.

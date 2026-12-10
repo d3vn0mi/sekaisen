@@ -31,7 +31,7 @@ a change pass; a change to this file is reviewed like any other change.
 | Lint | Zero findings from `.golangci.yml` | `golangci-lint run` | task end, CI |
 | Tests | All pass under the race detector | `go test -race ./...` | task end, CI |
 | Parity | Every frozen golden in `testdata/ts-golden/` reproduces, and the trees match their manifest | `go test ./...` (the golden tests and `internal/frozen`) | task end, CI |
-| Conformance | 9/9 cases | `go test -race ./conformance/...` | task end, CI |
+| Conformance | 13/13 cases | `go test -race ./conformance/...` | task end, CI |
 | Fuzz | No crash in 30 s per target | `go test ./format -run '^$' -fuzz '^FuzzLoad$' -fuzztime 30s`, `go test ./guard -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s` | CI |
 | Generated code | Up to date | `go generate ./... && git diff --exit-code` | CI |
 | Coverage | Changed lines at least 80% covered | `go test -coverprofile=cover.out ./...` + `git diff -U0 <base>...HEAD -- '*.go' \| go run ./internal/covergate -profile cover.out -min 80` | CI |

@@ -44,7 +44,8 @@ order, values and the order of the lines do.
 | [`cancel-at-gate`](cases/cancel-at-gate) | A cancel while an operator gate is open: the run goes from `input_required` straight to `canceled` |
 | [`continuation`](cases/continuation) | Two checkpoints and continuation turns sharing the attempt's deadline, the timeout of the third turn, and a retry with a fresh deadline |
 | [`poll-gate`](cases/poll-gate) | An action that fails once and is retried, then a poll gate that passes on its third poll |
-| [`supervisor-exhausted`](cases/supervisor-exhausted) | A supervisor with a budget of one hand-off: the first exhaustion enters it and it resumes the stage, and the second exhaustion, past the budget, goes to the first `failed` end without entering the supervisor |
+| [`supervisor-budget`](cases/supervisor-budget) | A supervisor with a budget of one hand-off: the first exhaustion enters it and it resumes the stage, and the second exhaustion, past the budget, goes to the first `failed` end without entering the supervisor |
+| [`supervisor-exhausted`](cases/supervisor-exhausted) | An outcome that targets `$supervisor` hands off, and the supervisor's own attempts run out: its exhaustion goes to the first `failed` end, never back into the supervisor, and the run fails |
 | [`supervisor-resume`](cases/supervisor-resume) | A stage whose retries run out is handed to the supervisor, which resumes it as a new visit with its retry budget renewed: a retry, then the stage passes, to a `completed` end |
 | [`supervisor-rewind`](cases/supervisor-rewind) | An outcome that targets `$supervisor` hands off, and the supervisor rewinds the run to an earlier stage; on the second pass the stage that handed off completes, to a `completed` end |
 
