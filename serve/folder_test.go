@@ -81,7 +81,7 @@ func TestFolderLoadsTwoPipelines(t *testing.T) {
 		t.Fatal(err)
 	}
 	states := f.States()
-	if len(states) != 2 || states[0].ID != "demo" || states[1].ID != "review" {
+	if len(states) != 2 || states[0].ID != "approval" || states[1].ID != "demo" {
 		t.Fatalf("states = %+v", states)
 	}
 	for _, s := range states {
@@ -103,16 +103,16 @@ func TestFolderLoadsTwoPipelines(t *testing.T) {
 func TestFolderRefusesOneWithAnErrorFinding(t *testing.T) {
 	dir := pipelinesCopy(t)
 	// the gate's outcome goes to a stage that does not exist
-	write(t, filepath.Join(dir, "review", "pipeline.yaml"), strings.Replace(mustRead(t, filepath.Join(dir, "review", "pipeline.yaml")), "next: done", "next: nowhere", 1))
+	write(t, filepath.Join(dir, "approval", "pipeline.yaml"), strings.Replace(mustRead(t, filepath.Join(dir, "approval", "pipeline.yaml")), "next: done", "next: nowhere", 1))
 	f, err := OpenFolder(dir, nil, testCaps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bad := state(t, f, "review")
+	bad := state(t, f, "approval")
 	if bad.Ready || bad.Version != 0 || bad.Hash != "" || !diag.HasErrors(bad.Findings) {
-		t.Errorf("review: %+v", bad)
+		t.Errorf("approval: %+v", bad)
 	}
-	if _, ok := f.Current("review"); ok {
+	if _, ok := f.Current("approval"); ok {
 		t.Error("a refused pipeline is current")
 	}
 	if !state(t, f, "demo").Ready {
@@ -184,7 +184,7 @@ func TestFolderRefusesLinkLeadingOutside(t *testing.T) {
 		t.Fatal(err)
 	}
 	// a link to a folder inside the pipelines folder is fine
-	if err := os.Symlink(filepath.Join(dir, "review"), filepath.Join(dir, "alias")); err != nil {
+	if err := os.Symlink(filepath.Join(dir, "approval"), filepath.Join(dir, "alias")); err != nil {
 		t.Fatal(err)
 	}
 	// and so is a link to the pipelines folder itself, but not as a pipeline
@@ -201,9 +201,23 @@ func TestFolderRefusesLinkLeadingOutside(t *testing.T) {
 	if s := state(t, f, "self"); s.Ready {
 		t.Errorf("self: %+v", s)
 	}
-	// the alias holds the id "review", not "alias"
+	// the alias holds the id "approval", not "alias"
 	if s := state(t, f, "alias"); s.Ready || !hasFinding(s.Findings, "must equal its folder name") {
 		t.Errorf("alias: %+v", s)
+	}
+}
+
+func TestOpenFolderRefusesUnreadable(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o300); err != nil { //nolint:gosec // a folder that can be entered but not listed
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // so the scratch folder can be removed
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any folder")
+	}
+	if _, err := OpenFolder(dir, nil, testCaps); err == nil {
+		t.Error("an unreadable folder was opened")
 	}
 }
 
@@ -222,8 +236,8 @@ func TestFolderReloadVersions(t *testing.T) {
 	dir := pipelinesCopy(t)
 	f, _ := OpenFolder(dir, nil, testCaps)
 	before := state(t, f, "demo")
-	if s := f.Reload(); s[0].Version != 1 || s[0].Hash != before.Hash {
-		t.Errorf("an unchanged reload moved the version: %+v", s[0])
+	if f.Reload(); state(t, f, "demo").Version != 1 || state(t, f, "demo").Hash != before.Hash {
+		t.Errorf("an unchanged reload moved the version: %+v", state(t, f, "demo"))
 	}
 	write(t, filepath.Join(dir, "demo", "briefs", "build.md"), "Build it differently.\n")
 	f.Reload()
@@ -232,13 +246,13 @@ func TestFolderReloadVersions(t *testing.T) {
 		t.Errorf("after a changed brief: %+v", after)
 	}
 	// a new folder appears, an old one goes
-	copyTree(t, filepath.Join(dir, "review"), filepath.Join(dir, "extra"))
-	write(t, filepath.Join(dir, "extra", "pipeline.yaml"), strings.Replace(mustRead(t, filepath.Join(dir, "extra", "pipeline.yaml")), "id: review", "id: extra", 1))
-	if err := os.RemoveAll(filepath.Join(dir, "review")); err != nil {
+	copyTree(t, filepath.Join(dir, "approval"), filepath.Join(dir, "extra"))
+	write(t, filepath.Join(dir, "extra", "pipeline.yaml"), strings.Replace(mustRead(t, filepath.Join(dir, "extra", "pipeline.yaml")), "id: approval", "id: extra", 1))
+	if err := os.RemoveAll(filepath.Join(dir, "approval")); err != nil {
 		t.Fatal(err)
 	}
 	f.Reload()
-	if _, ok := f.Current("review"); ok {
+	if _, ok := f.Current("approval"); ok {
 		t.Error("a removed folder is still current")
 	}
 	if !state(t, f, "extra").Ready {
@@ -246,60 +260,87 @@ func TestFolderReloadVersions(t *testing.T) {
 	}
 }
 
-// A reload never changes what an earlier Current returned, and a run
-// started before it keeps the version it started on while a run started
-// after it gets the new one.
+// pinPipeline waits an hour, then opens a gate with the given prompt.
+func pinPipeline(prompt string) string {
+	return `format: 1
+id: pin
+version: 1
+start: pause
+stages:
+  pause:
+    type: wait
+    for: 1h
+    next: ask
+  ask:
+    type: gate
+    who: operator
+    prompt: "` + prompt + `"
+    timeout: 24h
+    outcomes:
+      approve: { next: done }
+      reject: { next: failed }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+}
+
+// A reload never changes what an earlier Current returned. A run started
+// before it reaches its gate with the prompt it started on, while a run
+// started after it gets the new one.
 func TestFolderReloadKeepsPin(t *testing.T) {
-	dir := pipelinesCopy(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "pin", "pipeline.yaml")
+	write(t, file, pinPipeline("Ship v1?"))
 	f, err := OpenFolder(dir, nil, testCaps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := memstore.New()
-	e, err := engine.New(engine.Options{Store: st, Harness: fakeharness.New(), Definitions: f})
+	clock := engine.NewManualClock(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	e, err := engine.New(engine.Options{Store: memstore.New(), Harness: fakeharness.New(), Definitions: f, Clock: clock})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	oldLoaded, _ := f.Current("demo")
+	oldLoaded, _ := f.Current("pin")
 	oldHash, oldSource := oldLoaded.Hash, string(oldLoaded.Source)
 
-	first, err := e.StartRun(ctx, "demo", nil, engine.StartOptions{Actor: "operator"})
+	first, err := e.StartRun(ctx, "pin", nil, engine.StartOptions{Actor: "operator"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Tick(ctx); err != nil {
+	if err := e.Tick(ctx); err != nil { // the first run is waiting
 		t.Fatal(err)
 	}
 
-	write(t, filepath.Join(dir, "demo", "briefs", "build.md"), "A new brief.\n")
-	write(t, filepath.Join(dir, "demo", "pipeline.yaml"), strings.Replace(mustRead(t, filepath.Join(dir, "demo", "pipeline.yaml")), "deadline: 30m", "deadline: 45m", 1))
+	write(t, file, pinPipeline("Ship v2?"))
 	f.Reload()
-
+	newLoaded, _ := f.Current("pin")
+	if newLoaded.Hash == oldHash {
+		t.Fatal("the reload did not change the version")
+	}
 	if oldLoaded.Hash != oldHash || string(oldLoaded.Source) != oldSource {
 		t.Error("a reload changed a definition already handed out")
 	}
-	if err := e.Tick(ctx); err != nil {
-		t.Fatal(err)
-	}
-	second, err := e.StartRun(ctx, "demo", nil, engine.StartOptions{Actor: "operator"})
+	second, err := e.StartRun(ctx, "pin", nil, engine.StartOptions{Actor: "operator"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := e.Status(ctx, first)
-	if err != nil {
+	if err := clock.Advance(2 * time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	b, err := e.Status(ctx, second)
-	if err != nil {
-		t.Fatal(err)
+	for range 3 {
+		if err := e.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
-	newLoaded, _ := f.Current("demo")
-	if a.Run.DefHash != oldHash {
-		t.Errorf("the running run moved to %s", a.Run.DefHash)
-	}
-	if b.Run.DefHash != newLoaded.Hash || newLoaded.Hash == oldHash {
-		t.Errorf("the new run is on %s, the folder holds %s, the old was %s", b.Run.DefHash, newLoaded.Hash, oldHash)
+	for run, want := range map[string]string{first: "Ship v1?", second: "Ship v2?"} {
+		v, err := e.Status(ctx, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Gate == nil || v.Gate.Prompt == nil || *v.Gate.Prompt != want {
+			t.Errorf("run %s: gate = %+v, want prompt %q", run, v.Gate, want)
+		}
 	}
 }
 
@@ -308,18 +349,18 @@ func TestFolderReloadKeepsPin(t *testing.T) {
 func TestFolderReloadKeepsLastGood(t *testing.T) {
 	dir := pipelinesCopy(t)
 	f, _ := OpenFolder(dir, nil, testCaps)
-	good, _ := f.Current("review")
-	file := filepath.Join(dir, "review", "pipeline.yaml")
+	good, _ := f.Current("approval")
+	file := filepath.Join(dir, "approval", "pipeline.yaml")
 	orig := mustRead(t, file)
 
 	write(t, file, strings.Replace(orig, "next: approve", "next: nowhere", 1))
 	states := f.Reload()
-	cur, ok := f.Current("review")
+	cur, ok := f.Current("approval")
 	if !ok || cur != good {
 		t.Fatal("the last good version is not current")
 	}
-	s := states[1]
-	if s.ID != "review" || !s.Ready || s.Version != 1 || s.Hash != good.Hash {
+	s := states[0]
+	if s.ID != "approval" || !s.Ready || s.Version != 1 || s.Hash != good.Hash {
 		t.Errorf("state = %+v", s)
 	}
 	if !hasFinding(s.Findings, "a newer version was refused; version 1 stays in place") || !diag.HasErrors(s.Findings) || len(s.Findings) < 2 {
@@ -329,18 +370,18 @@ func TestFolderReloadKeepsLastGood(t *testing.T) {
 	// an unparsable file too
 	write(t, file, "format: 1\nid: [\n")
 	f.Reload()
-	if cur, _ := f.Current("review"); cur != good {
+	if cur, _ := f.Current("approval"); cur != good {
 		t.Error("a broken file replaced the last good version")
 	}
 
 	// a good one again
 	write(t, file, strings.Replace(orig, "Ship it?", "Ship it now?", 1))
 	f.Reload()
-	cur, _ = f.Current("review")
+	cur, _ = f.Current("approval")
 	if cur == good || cur.Hash == good.Hash {
 		t.Error("a good version did not replace the last good one")
 	}
-	if s := state(t, f, "review"); s.Version != 2 || s.Hash != cur.Hash || hasFinding(s.Findings, "refused") {
+	if s := state(t, f, "approval"); s.Version != 2 || s.Hash != cur.Hash || hasFinding(s.Findings, "refused") {
 		t.Errorf("state = %+v", s)
 	}
 }
@@ -356,7 +397,7 @@ func TestFolderReloadWhenTheFolderVanishes(t *testing.T) {
 		t.Fatalf("states = %+v", states)
 	}
 	for _, s := range states {
-		if !s.Ready || !hasFinding(s.Findings, "cannot be read") {
+		if !s.Ready || len(s.Findings) == 0 || !strings.Contains(s.Findings[0].Message, "cannot be read") {
 			t.Errorf("%+v", s)
 		}
 		if _, ok := f.Current(s.ID); !ok {

@@ -412,3 +412,18 @@ func TestCompletionToolsErrorOrderFixed(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckCompletionTools(t *testing.T) {
+	if err := CheckCompletionTools(CompletionTools{}); err != nil {
+		t.Errorf("defaults: %v", err)
+	}
+	if err := CheckCompletionTools(CompletionTools{Complete: "a", Progress: "b"}); err != nil {
+		t.Errorf("valid: %v", err)
+	}
+	if err := CheckCompletionTools(CompletionTools{Complete: "x", Progress: "x"}); err == nil {
+		t.Error("equal names accepted")
+	}
+	if err := CheckCompletionTools(CompletionTools{Complete: "bad name"}); err == nil {
+		t.Error("bad name accepted")
+	}
+}

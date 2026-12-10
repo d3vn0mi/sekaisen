@@ -167,7 +167,7 @@ func TestConfigRefusals(t *testing.T) {
 		env              func(string) string
 	}{
 		{"unknown key", base + "extra: 1\n", "extra", nil},
-		{"unknown nested key", strings.Replace(base, "  agents: [planner]\n", "  agents: [planner]\n  agent: x\n", 1), "agent", nil},
+		{"unknown nested key", strings.Replace(base, "  agents: [planner]\n", "  agents: [planner]\n  agent: x\n", 1), "field agent not found", nil},
 		{"two documents", base + "---\nstore: {}\n", "more than one document", nil},
 		{"relative token secret", strings.Replace(base, "token_secret_file: "+e.secret, "token_secret_file: token-secret", 1), "token_secret_file must be an absolute path", nil},
 		{"relative pipelines dir", strings.Replace(base, "pipelines_dir: "+e.pipelines, "pipelines_dir: pipelines", 1), "pipelines_dir must be an absolute path", nil},
@@ -195,6 +195,9 @@ func TestConfigRefusals(t *testing.T) {
 		{"wip below 1", base + "scheduler:\n  wip: { builder: 0 }\n", `scheduler.wip for "builder"`, nil},
 		{"notify without command", base + "notify:\n  timeout: 5s\n", "notify.command must name a program", nil},
 		{"negative notify timeout", base + "notify:\n  command: [" + e.notify + "]\n  timeout: -5s\n", "notify.timeout", nil},
+		{"bad completion tool", strings.Replace(base, "  agents: [planner]\n", "  agents: [planner]\n  completion_tool: has space\n", 1), "gateway.completion_tool: Complete must match", nil},
+		{"equal completion tools", strings.Replace(base, "  agents: [planner]\n", "  agents: [planner]\n  completion_tool: done\n  completion_progress_tool: done\n", 1), "must differ", nil},
+		{"a default as the other's name", strings.Replace(base, "  agents: [planner]\n", "  agents: [planner]\n  completion_tool: stage_progress\n", 1), "must differ", nil},
 		{"empty file", "", "empty", nil},
 		{"wrong type", strings.Replace(base, "agents: [planner]", "agents: planner", 1), "into []string", nil},
 		{"a value of the wrong type is not repeated", base + "scheduler:\n  wip: { builder: hunter2 }\n", "into int", nil},
@@ -228,6 +231,24 @@ func TestConfigRefusesCredentialFilesOpenToOthers(t *testing.T) {
 				t.Errorf("%s at %04o: err = %v", which, mode, err)
 			}
 		}
+	}
+}
+
+func TestConfigRefusesCredentialLinkToOpenFile(t *testing.T) {
+	e := newCfgEnv(t)
+	target := filepath.Join(e.dir, "shared-secret")
+	write(t, target, strings.Repeat("k", 40))
+	if err := os.Chmod(target, 0o644); err != nil { //nolint:gosec // the test needs a readable file to link to
+		t.Fatal(err)
+	}
+	if err := os.Remove(e.secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, e.secret); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(t, e.minimal(), nil); err == nil || !strings.Contains(err.Error(), "open to group or others") {
+		t.Errorf("err = %v", err)
 	}
 }
 
@@ -275,13 +296,62 @@ func TestConfigRefusesSharedSocketDir(t *testing.T) {
 	if _, err := load(t, e.minimal(), nil); err == nil || !strings.Contains(err.Error(), "not a folder") {
 		t.Errorf("file as parent: %v", err)
 	}
-	// a private folder is fine, and so is 0500
+	// a private folder is fine
 	e = newCfgEnv(t)
 	if _, err := load(t, e.minimal(), nil); err != nil {
 		t.Errorf("private folder: %v", err)
 	}
+	// a link is refused, even to a private folder of ours
+	e = newCfgEnv(t)
+	link := filepath.Join(e.dir, "runlink")
+	if err := os.Symlink(e.socketDir, link); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(e.minimal(), "socket: "+e.socket, "socket: "+filepath.Join(link, "control.sock"), 1)
+	if _, err := load(t, text, nil); err == nil || !strings.Contains(err.Error(), "is a link") {
+		t.Errorf("link as parent: %v", err)
+	}
 }
 
+func TestConfigCompletionTools(t *testing.T) {
+	e := newCfgEnv(t)
+	c, err := load(t, e.minimal(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.CompletionTools(); got.Complete != "" || got.Progress != "" {
+		t.Errorf("defaults stay empty for the engine: %+v", got)
+	}
+	text := strings.Replace(e.minimal(), "  agents: [planner]\n", "  agents: [planner]\n  completion_tool: mcp__sk__done\n  completion_progress_tool: mcp__sk__note\n", 1)
+	if c, err = load(t, text, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.CompletionTools(); got.Complete != "mcp__sk__done" || got.Progress != "mcp__sk__note" {
+		t.Errorf("custom = %+v", got)
+	}
+}
+
+func TestConfigErrorOrderIsFixed(t *testing.T) {
+	e := newCfgEnv(t)
+	text := e.minimal() + "scheduler:\n  wip: { b: 0, a: 0, c: 0 }\n"
+	for range 20 {
+		_, err := load(t, text, nil)
+		if err == nil || !strings.Contains(err.Error(), `"a" must be at least 1; scheduler.wip for "b" must be at least 1; scheduler.wip for "c"`) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+}
+
+func TestConfigScrubsBacktickValues(t *testing.T) {
+	e := newCfgEnv(t)
+	_, err := load(t, e.minimal()+"scheduler:\n  wip: { builder: 'a`b`hunter2' }\n", nil)
+	if err == nil || strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "b`") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// The owner check is tested on the function: a folder of another user cannot
+// be made without root.
 func TestSocketDirOfAnotherUserIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // a folder, not a credential file

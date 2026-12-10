@@ -9,15 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/internal/pgdsn"
 )
 
@@ -114,13 +117,22 @@ func LoadConfig(path string, env func(string) string) (*Config, error) {
 	return &c, nil
 }
 
-// quotedValue is a value the YAML decoder quotes in a type error.
-var quotedValue = regexp.MustCompile("`[^`]*`")
+// quotedValue is what the YAML decoder quotes in a type error: from the
+// first backtick of a line to the last, so a value that holds a backtick is
+// still cut whole.
+var quotedValue = regexp.MustCompile("`.*`")
 
 // scrub is a decoding error without the values it quotes: a value of the
 // wrong type could be a secret.
 func scrub(err error) string {
 	return quotedValue.ReplaceAllString(strings.TrimPrefix(err.Error(), "yaml: "), "a value")
+}
+
+// CompletionTools is the pair of names the engine writes for the completion
+// tools, as Options.CompletionTools takes them: an empty name stays empty, and
+// the engine fills in its default.
+func (c *Config) CompletionTools() engine.CompletionTools {
+	return engine.CompletionTools{Complete: c.Gateway.CompletionTool, Progress: c.Gateway.CompletionProgressTool}
 }
 
 func (c *Config) validate(env func(string) string) error {
@@ -174,16 +186,16 @@ func (c *Config) validate(env func(string) string) error {
 	}
 
 	required("gateway.url", c.Gateway.URL)
-	for key, p := range map[string]string{
-		"gateway.identity":        c.Gateway.Identity,
-		"gateway.device_token":    c.Gateway.DeviceToken,
-		"gateway.bootstrap_token": c.Gateway.BootstrapToken,
+	// Written by the adapter on first run, or only needed before pairing:
+	// they are checked when they exist.
+	for _, f := range []struct{ key, path string }{
+		{"gateway.identity", c.Gateway.Identity},
+		{"gateway.device_token", c.Gateway.DeviceToken},
+		{"gateway.bootstrap_token", c.Gateway.BootstrapToken},
 	} {
-		// Written by the adapter on first run, or only needed before
-		// pairing: they are checked when they exist.
-		if absolute(key, p) {
-			if msg := checkCredential(p, false); msg != "" {
-				bad("%s: %s", key, msg)
+		if absolute(f.key, f.path) {
+			if msg := checkCredential(f.path, false); msg != "" {
+				bad("%s: %s", f.key, msg)
 			}
 		}
 	}
@@ -199,10 +211,13 @@ func (c *Config) validate(env func(string) string) error {
 	if c.Gateway.TurnCap < 0 {
 		bad("gateway.turn_cap must not be negative")
 	}
-	for agent, n := range c.Scheduler.WIP {
-		if n < 1 {
+	for _, agent := range slices.Sorted(maps.Keys(c.Scheduler.WIP)) {
+		if c.Scheduler.WIP[agent] < 1 {
 			bad("scheduler.wip for %q must be at least 1", agent)
 		}
+	}
+	if err := engine.CheckCompletionTools(c.CompletionTools()); err != nil {
+		bad("gateway.completion_tool: %s", strings.TrimPrefix(err.Error(), "engine: Options.CompletionTools."))
 	}
 
 	if absolute("control.socket", c.Control.Socket) {
@@ -260,12 +275,16 @@ func checkCredential(path string, mustExist bool) string {
 // to a user other than uid. A folder that does not exist is made 0700 when the socket
 // is opened. It is never changed here.
 func checkSocketDir(dir string, uid int) string {
-	info, err := os.Stat(dir)
+	// Lstat: a link is refused, whoever owns it and wherever it leads, since
+	// its owner can repoint it before the socket is bound.
+	info, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return ""
 	case err != nil:
 		return "the socket's folder cannot be read"
+	case info.Mode()&os.ModeSymlink != 0:
+		return "the socket's folder is a link; name the folder itself"
 	case !info.IsDir():
 		return "the socket's parent is not a folder"
 	case info.Mode().Perm()&0o077 != 0:

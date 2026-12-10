@@ -67,6 +67,9 @@ func OpenFolder(dir string, reg *host.Registry, caps adapter.Capabilities) (*Fol
 	if !info.IsDir() {
 		return nil, fmt.Errorf("serve: pipelines folder %s is not a folder", dir)
 	}
+	if _, err := os.ReadDir(dir); err != nil {
+		return nil, fmt.Errorf("serve: pipelines folder: %w", err)
+	}
 	f := &Folder{dir: dir, reg: reg, caps: caps, entries: map[string]*entry{}}
 	f.Reload()
 	return f, nil
@@ -130,7 +133,7 @@ func (f *Folder) Reload() []PipelineState {
 	if err != nil {
 		f.mu.Lock()
 		for _, e := range f.entries {
-			e.state.Findings = []diag.Finding{folderError("the pipelines folder cannot be read: " + err.Error())}
+			e.state.Findings = append([]diag.Finding{folderError("the pipelines folder cannot be read: " + err.Error())}, e.state.Findings...)
 		}
 		f.mu.Unlock()
 		return f.States()

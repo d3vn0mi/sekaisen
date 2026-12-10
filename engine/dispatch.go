@@ -57,6 +57,15 @@ const (
 
 var toolNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
 
+// CheckCompletionTools reports whether t is acceptable as
+// Options.CompletionTools: each name, once the defaults fill the empty ones,
+// matches the tool-name pattern, and the two differ. New applies the same
+// check.
+func CheckCompletionTools(t CompletionTools) error {
+	_, err := checkCompletionTools(t)
+	return err
+}
+
 // checkCompletionTools fills the defaults into t and checks both names.
 func checkCompletionTools(t CompletionTools) (brief.Tools, error) {
 	if t.Complete == "" {
