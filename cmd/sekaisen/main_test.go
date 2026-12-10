@@ -194,3 +194,17 @@ func TestSecondSignalEnds(t *testing.T) {
 		}
 	}
 }
+
+// TestStopContextEndsOnSignal: SIGINT ends the context, in process.
+func TestStopContextEndsOnSignal(t *testing.T) {
+	ctx, stop := stopContext()
+	defer stop()
+	if err := syscall.Kill(syscall.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("SIGINT did not end the context")
+	}
+}
