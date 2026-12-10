@@ -113,13 +113,6 @@ func appendOnCancel(edges []Edge, d *format.Definition) []Edge {
 	return edges
 }
 
-// defaultsToSupervisor reports whether a stage goes to the supervisor when
-// it is exhausted: it can fail, names no on_exhausted, and is not the
-// supervisor. An empty on_exhausted is one it names.
-func defaultsToSupervisor(sup, id string, stage format.Stage) bool {
-	return id != sup && canFail(stage) && onExhausted(stage) == nil
-}
-
 // handoffStages lists, in definition order, the stages that can hand off to
 // the supervisor: by a $supervisor target or one that names the supervisor
 // stage, since every entry into it is a hand-off, or by the default failure
@@ -135,7 +128,7 @@ func handoffStages(d *format.Definition) []string {
 		if id == sup {
 			continue
 		}
-		if defaultsToSupervisor(sup, id, stage) || slices.ContainsFunc(stageEdges(id, stage), func(e Edge) bool {
+		if format.DefaultsToSupervisor(d, id) || slices.ContainsFunc(stageEdges(id, stage), func(e Edge) bool {
 			return format.IsSupervisorTarget(e.To) || e.To == sup
 		}) {
 			out = append(out, id)
@@ -177,7 +170,7 @@ func Edges(d *format.Definition) []Edge {
 				edges = append(edges, e)
 			}
 		}
-		if defaultsToSupervisor(sup, id, stage) {
+		if format.DefaultsToSupervisor(d, id) {
 			edges = append(edges, Edge{From: id, Outcome: "on_exhausted", Synthetic: true, Branch: NoBranch, To: sup, Default: true})
 		}
 	}

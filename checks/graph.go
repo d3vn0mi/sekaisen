@@ -55,7 +55,7 @@ func graphFindings(l *format.Loaded) []diag.Finding {
 	if failed, ok := format.FailedEnd(d); ok {
 		for id, stage := range d.Stages.All() {
 			// A stage that defaults to the supervisor has its Default edge.
-			if canFail(stage) && onExhausted(stage) == nil && (d.Supervisor == nil || id == d.Supervisor.Stage) {
+			if format.CanFail(stage) && format.OnExhausted(stage) == nil && (d.Supervisor == nil || id == d.Supervisor.Stage) {
 				links = append(links, link{id, failed, false})
 			}
 		}

@@ -21,6 +21,46 @@ func FailedEnd(d *Definition) (string, bool) {
 	return "", false
 }
 
+// CanFail reports whether an attempt of the stage can end without one of its
+// outcomes: an agent (an engine-classified ending), a check (an error or an
+// undeclared outcome), an action (an error), and a wait until a rendered
+// instant (one that does not parse). Once its retries are used up such a
+// stage takes its on_exhausted, else the definition's supervisor, else its
+// first failed end.
+func CanFail(stage Stage) bool {
+	switch s := stage.(type) {
+	case *AgentStage, *CheckStage, *ActionStage:
+		return true
+	case *WaitStage:
+		return s.Until != ""
+	}
+	return false
+}
+
+// OnExhausted is the stage's own on_exhausted, nil for a stage type that has
+// none.
+func OnExhausted(stage Stage) *string {
+	switch s := stage.(type) {
+	case *AgentStage:
+		return s.OnExhausted
+	case *ActionStage:
+		return s.OnExhausted
+	}
+	return nil
+}
+
+// DefaultsToSupervisor reports whether the stage id of d goes to d's
+// supervisor once it is exhausted: d has a supervisor, the stage is not it,
+// it can fail, and it names no on_exhausted. An empty on_exhausted is one it
+// names.
+func DefaultsToSupervisor(d *Definition, id string) bool {
+	if d.Supervisor == nil || id == d.Supervisor.Stage {
+		return false
+	}
+	stage, ok := d.Stages.Get(id)
+	return ok && CanFail(stage) && OnExhausted(stage) == nil
+}
+
 // Placeholder is one `{{ name }}` placeholder in a brief, a gate prompt or
 // a wait's until.
 type Placeholder struct {
