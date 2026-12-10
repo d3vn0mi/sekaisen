@@ -13,11 +13,12 @@ import (
 // dominators maps each stage reachable from start to the stages that lie on
 // every path from start to it, itself excluded. A stage that cannot be
 // reached has no entry. Only declared edges count, and the run's cancel
-// path is not a path from start.
+// path is not a path from start. A $resume edge does not count either: it
+// returns only to a stage the run has already reached.
 func dominators(d *format.Definition) map[string]map[string]bool {
 	adj := map[string][]string{}
 	for _, e := range Edges(d) {
-		if _, ok := d.Stages.Get(e.To); e.From == "*" || !ok {
+		if _, ok := d.Stages.Get(e.To); e.From == "*" || e.Resume || !ok {
 			continue
 		}
 		adj[e.From] = append(adj[e.From], e.To)
@@ -76,8 +77,10 @@ func (r *references) exists(id string) bool {
 	return ok
 }
 
-// referenceFindings reports, in this order: a missing start and on_cancel;
-// for each edge, a missing target and then what its guard gets wrong; then,
+// referenceFindings reports, in this order: a missing start and on_cancel,
+// and a supervisor that names no agent stage; for each edge as written, a
+// missing target or a misplaced $supervisor or $resume, and then what its
+// guard gets wrong; then,
 // stage by stage, an unregistered check, action or fact, a missing brief,
 // and the placeholders of briefs and gate prompts.
 func referenceFindings(l *format.Loaded, reg *host.Registry, unregisteredAs diag.Severity) []diag.Finding {
@@ -89,24 +92,25 @@ func referenceFindings(l *format.Loaded, reg *host.Registry, unregisteredAs diag
 	if d.OnCancel != nil && !r.exists(*d.OnCancel) {
 		r.report(diag.Error, "", "onCancel: target "+*d.OnCancel+" does not exist")
 	}
+	if d.Supervisor != nil {
+		st, ok := d.Stages.Get(d.Supervisor.Stage)
+		if !ok {
+			r.report(diag.Error, "", "supervisor: stage "+d.Supervisor.Stage+" does not exist")
+		} else if _, agent := st.(*format.AgentStage); !agent {
+			r.report(diag.Error, "", "supervisor: stage "+d.Supervisor.Stage+" is not an agent stage")
+		}
+	}
 
-	for _, e := range Edges(d) {
+	reach, measured := supervisorReach(d)
+	for _, e := range declaredEdges(d) {
 		if e.From == "*" {
 			continue
 		}
-		if !r.exists(e.To) {
-			var label string
-			switch {
-			case e.Outcome == "on_timeout":
-				label = "onTimeout"
-			case e.Outcome == "on_exhausted":
-				label = "onExhausted"
-			case e.Branch == NoBranch:
-				label = "outcome " + e.Outcome
-			default:
-				label = "outcome " + e.Outcome + " branch " + strconv.Itoa(e.Branch)
-			}
-			r.report(diag.Error, e.From, "stage "+e.From+" "+label+": next target "+e.To+" does not exist")
+		switch {
+		case format.IsSupervisorTarget(e.To), format.IsResumeTarget(e.To):
+			r.dollar(e, reach, measured)
+		case !r.exists(e.To):
+			r.report(diag.Error, e.From, "stage "+e.From+" "+edgeLabel(e)+": next target "+e.To+" does not exist")
 		}
 		if e.Guard != nil {
 			r.guard(e)
@@ -140,6 +144,87 @@ func referenceFindings(l *format.Loaded, reg *host.Registry, unregisteredAs diag
 		}
 	}
 	return r.out
+}
+
+// edgeLabel names an edge in a message: onTimeout, onExhausted, outcome x,
+// or outcome x branch n.
+func edgeLabel(e Edge) string {
+	switch {
+	case e.Outcome == "on_timeout":
+		return "onTimeout"
+	case e.Outcome == "on_exhausted":
+		return "onExhausted"
+	case e.Branch == NoBranch:
+		return "outcome " + e.Outcome
+	}
+	return "outcome " + e.Outcome + " branch " + strconv.Itoa(e.Branch)
+}
+
+// supervisorReach is the supervisor's reach, where $resume may stand: the
+// supervisor and every stage reached from it by edges other than $resume
+// without passing an agent, check, action or wait stage, which in practice
+// are the gates and ends after it. measured is false when the definition
+// has no supervisor or it names no agent stage; nothing is measured against
+// the reach then.
+func supervisorReach(d *format.Definition) (reach map[string]bool, measured bool) {
+	if d.Supervisor == nil {
+		return nil, false
+	}
+	sup := d.Supervisor.Stage
+	if st, ok := d.Stages.Get(sup); !ok {
+		return nil, false
+	} else if _, agent := st.(*format.AgentStage); !agent {
+		return nil, false
+	}
+	adj := map[string][]string{}
+	for _, e := range Edges(d) {
+		if !e.Resume {
+			adj[e.From] = append(adj[e.From], e.To)
+		}
+	}
+	reach = map[string]bool{}
+	stack := []string{sup}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if reach[n] {
+			continue
+		}
+		st, ok := d.Stages.Get(n)
+		if !ok {
+			continue
+		}
+		if n != sup {
+			switch st.(type) {
+			case *format.GateStage, *format.EndStage:
+			default:
+				continue
+			}
+		}
+		reach[n] = true
+		stack = append(stack, adj[n]...)
+	}
+	return reach, true
+}
+
+// dollar reports a $supervisor or $resume target that cannot stand where
+// it is: either one in a definition without a supervisor; $supervisor on an
+// edge of the supervisor itself; $resume on an edge that is not an outcome,
+// or on a stage outside the supervisor's reach.
+func (r *references) dollar(e Edge, reach map[string]bool, measured bool) {
+	where := "stage " + e.From + " " + edgeLabel(e) + ": next target " + e.To
+	switch {
+	case r.d.Supervisor == nil:
+		r.report(diag.Error, e.From, where+", but the pipeline has no supervisor")
+	case format.IsSupervisorTarget(e.To):
+		if e.From == r.d.Supervisor.Stage {
+			r.report(diag.Error, e.From, where+" is the supervisor itself")
+		}
+	case e.Synthetic:
+		r.report(diag.Error, e.From, where+" is allowed only on an outcome")
+	case measured && !reach[e.From]:
+		r.report(diag.Error, e.From, where+" is outside the supervisor's reach")
+	}
 }
 
 // guard reports a guard that does not parse; else each count of an
@@ -207,9 +292,15 @@ func (r *references) registered(known bool, kind, name, id string) {
 	r.report(sev, id, kind+" "+name+" is not registered by the host")
 }
 
+// handoffValues are the names a handoff placeholder may read.
+var handoffValues = map[string]bool{
+	"stage": true, "ending": true, "outcome": true, "reason": true, "attempts": true, "fields": true,
+}
+
 // scan checks each distinct placeholder of a text rendered at run time for
-// stage id: it must name an input, a value the engine fills in, or a field
-// of an existing stage, which should lie on every path to id.
+// stage id: it must name an input, a value the engine fills in (the
+// hand-off's only in a pipeline with a supervisor), or a field of an
+// existing stage, which should lie on every path to id.
 func (r *references) scan(text, label, id string, doms map[string]map[string]bool) {
 	seen := map[string]bool{}
 	for _, p := range format.Placeholders(text) {
@@ -222,9 +313,16 @@ func (r *references) scan(text, label, id string, doms map[string]map[string]boo
 		if name == "run.id" || name == "stage.outcomes" {
 			continue
 		}
-		head, _, dotted := strings.Cut(name, ".")
+		head, rest, dotted := strings.Cut(name, ".")
 		shown := label + ": placeholder {{" + name + "}}"
 		if head == "inputs" && dotted {
+			continue
+		}
+		// The latest hand-off, which only a pipeline with a supervisor has.
+		if head == "handoff" && dotted && r.d.Supervisor != nil {
+			if !handoffValues[rest] {
+				r.report(diag.Error, id, shown+" is not a hand-off value")
+			}
 			continue
 		}
 		if !dotted || !r.exists(head) {

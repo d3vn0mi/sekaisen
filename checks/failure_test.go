@@ -107,3 +107,81 @@ func TestFailureFindingsInStageOrder(t *testing.T) {
 		noFailedEnd("b"),
 	)
 }
+
+var noFailedEndForSupervisor = diag.Finding{Check: "failure", Severity: diag.Error,
+	Message: "the pipeline has a supervisor but no failed end"}
+
+func TestStagesDefaultToTheSupervisor(t *testing.T) {
+	// No stage but the supervisor needs a failed end of its own: build and
+	// ready go to operate, which names its on_exhausted. The pipeline still
+	// needs a failed end for hand-offs past the budget.
+	src := `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: ready
+stages:
+  ready:
+    type: check
+    check: demo.ready
+    outcomes: { yes: build }
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    outcomes:
+      built: { next: done }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    on_exhausted: done
+    outcomes:
+      retry: { next: $resume }
+  done: { type: end, status: completed }
+`
+	wantEqual(t, only(run(t, loadYAML(t, src), demoRegistry(t)), "failure"), noFailedEndForSupervisor)
+
+	// With a failed end nothing is missing.
+	src += "  failed: { type: end, status: failed }\n"
+	wantEqual(t, only(run(t, loadYAML(t, src), demoRegistry(t)), "failure"))
+}
+
+func TestSupervisorItselfStillNeedsAFailedEnd(t *testing.T) {
+	src := `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: build
+stages:
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    outcomes:
+      built: { next: done }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    outcomes:
+      retry: { next: $resume }
+  done: { type: end, status: completed }
+`
+	wantEqual(t, only(run(t, loadYAML(t, src)), "failure"), noFailedEndForSupervisor, noFailedEnd("operate"))
+}
+
+func TestEmptyOnExhaustedKeepsItsMeaningUnderASupervisor(t *testing.T) {
+	a := agent("briefs/a.md", "ok", to("z"))
+	a.OnExhausted = ptr("")
+	l := loaded(stages("a", a, "s", agent("briefs/a.md", "ok", to("z")), "z", end("completed"), "f", end("failed")),
+		withSupervisor("s"))
+	for _, e := range Edges(l.Def) {
+		if e.From == "a" && e.Default {
+			t.Errorf("a has a default edge %+v", e)
+		}
+	}
+	wantEqual(t, only(run(t, l), "failure"))
+}

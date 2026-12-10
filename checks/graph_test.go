@@ -2,6 +2,7 @@ package checks
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,5 +162,131 @@ func TestEdges(t *testing.T) {
 	}
 	if Edges(&format.Definition{}) != nil {
 		t.Error("an empty definition has edges")
+	}
+}
+
+func TestDefaultFailureEdgesReachTheSupervisor(t *testing.T) {
+	// operate is reached only when build fails; its own failure goes to the
+	// failed end.
+	src := `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: build
+stages:
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    outcomes:
+      built: { next: done }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    outcomes:
+      loop: { next: operate }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+	wantEqual(t, only(run(t, loadYAML(t, src)), "graph"))
+
+	// Without the default edge operate is out of reach.
+	src = strings.Replace(src, "supervisor: operate\n", "", 1)
+	wantEqual(t, only(run(t, loadYAML(t, src)), "graph"), graphErr("operate", "stage operate is not reachable from start"))
+}
+
+func TestSupervisorsFailureLeadsToTheFailedEndOnly(t *testing.T) {
+	// operate's only outcome loops; its failure, not a default edge to
+	// itself, is the way to an end.
+	l := loaded(stages(
+		"a", agent("briefs/a.md", "ok", to("z")),
+		"s", agent("briefs/a.md", "loop", to("s")),
+		"z", end("completed"),
+		"f", end("failed"),
+	), withSupervisor("s"))
+	wantEqual(t, only(run(t, l), "graph"))
+	for _, e := range Edges(l.Def) {
+		if e.From == "s" && e.Default {
+			t.Errorf("the supervisor defaults to itself: %+v", e)
+		}
+	}
+}
+
+func TestEdgesExpandTheSupervisor(t *testing.T) {
+	g := gate(nil, "back", to(format.TargetResume), "stop", to("f"))
+	g.OnTimeout.Next = format.TargetSupervisor
+	c := &format.CheckStage{Check: "k"}
+	c.Outcomes.Set("yes", "z")
+	s := agent("briefs/a.md", "retry", branches(when("count(s.retry) < 2", format.TargetResume), always("g")))
+	l := loaded(stages(
+		"a", agent("briefs/a.md", "ok", to("c"), "stuck", to(format.TargetSupervisor)),
+		"c", c,
+		"x", &format.ActionStage{Action: "n", Next: "w", OnExhausted: ptr("f")},
+		"w", &format.WaitStage{Until: "{{inputs.at}}", Next: "z"},
+		"v", &format.WaitStage{For: ptr(time.Millisecond), Next: "z"},
+		"s", s,
+		"g", g,
+		"z", end("completed"),
+		"f", end("failed"),
+	), withSupervisor("s"), withOnCancel("z"))
+
+	if got, want := handoffStages(l.Def), []string{"a", "c", "w", "g"}; !slices.Equal(got, want) {
+		t.Fatalf("handoffStages %q, want %q", got, want)
+	}
+	type row struct {
+		id, to        string
+		resume, deflt bool
+	}
+	var got []row
+	for _, e := range Edges(l.Def) {
+		got = append(got, row{e.ID(), e.To, e.Resume, e.Default})
+	}
+	want := []row{
+		{"a.ok", "c", false, false},
+		{"a.stuck", "s", false, false},
+		{"a.on_exhausted", "s", false, true},
+		{"c.yes", "z", false, false},
+		{"c.on_exhausted", "s", false, true},
+		{"x.next", "w", false, false},
+		{"x.on_exhausted", "f", false, false},
+		{"w.next", "z", false, false},
+		{"w.on_exhausted", "s", false, true},
+		{"v.next", "z", false, false},
+		{"s.retry[0]", "a", true, false},
+		{"s.retry[0]", "c", true, false},
+		{"s.retry[0]", "w", true, false},
+		{"s.retry[0]", "g", true, false},
+		{"s.retry[1]", "g", false, false},
+		{"g.back", "a", true, false},
+		{"g.back", "c", true, false},
+		{"g.back", "w", true, false},
+		{"g.back", "g", true, false},
+		{"g.stop", "f", false, false},
+		{"g.on_timeout", "s", false, false},
+		{"*.on_cancel", "z", false, false},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("edges\n%v\nwant\n%v", got, want)
+	}
+	for _, e := range Edges(l.Def) {
+		if e.ID() == "s.retry[0]" && (e.Guard == nil || *e.Guard != "count(s.retry) < 2") {
+			t.Errorf("expanded edge lost its guard: %+v", e)
+		}
+		if e.Default && (!e.Synthetic || e.Outcome != "on_exhausted" || e.Branch != NoBranch) {
+			t.Errorf("default edge %+v", e)
+		}
+	}
+
+	// Without a supervisor nothing is expanded or added.
+	l.Def.Supervisor = nil
+	if got := handoffStages(l.Def); got != nil {
+		t.Errorf("handoffStages without a supervisor: %q", got)
+	}
+	for _, e := range Edges(l.Def) {
+		if e.Resume || e.Default || e.To == "s" {
+			t.Errorf("edge %+v without a supervisor", e)
+		}
 	}
 }

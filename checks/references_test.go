@@ -3,6 +3,7 @@ package checks
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -316,4 +317,258 @@ func TestGuardCountsAGateOutcome(t *testing.T) {
 	))
 	wantEqual(t, only(run(t, l), "references"),
 		refErr("g", "stage g outcome yes branch 0: guard counts undeclared outcome g.no"))
+}
+
+// supervised is a pipeline whose supervisor, operate, can resume the stage
+// that handed off, rewind to build or escalate to the gate ask, which can
+// resume too.
+const supervised = `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: build
+stages:
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    outcomes:
+      built: { next: test }
+      blocked: { next: $supervisor }
+  test:
+    type: agent
+    agent: verifier
+    brief: briefs/test.md
+    outcomes:
+      pass: { next: done }
+      fail:
+        next:
+          - { if: "count(test.fail) < 3", to: build }
+          - { to: $supervisor }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    outcomes:
+      retry:
+        fields: { note: string }
+        next:
+          - { if: "count(operate.retry) < 3", to: $resume }
+          - { to: ask }
+      rewind: { fields: { note: string }, next: build }
+      cancel: { next: canceled }
+      escalate: { next: ask }
+  ask:
+    type: gate
+    who: operator
+    prompt: "{{handoff.stage}} needs a decision: {{operate.note}}"
+    timeout: 24h
+    outcomes:
+      retry: { next: $resume }
+      abandon: { next: failed }
+  done: { type: end, status: completed }
+  canceled: { type: end, status: canceled }
+  failed: { type: end, status: failed }
+`
+
+func TestSupervisedPipelineIsClean(t *testing.T) {
+	l := loadYAML(t, supervised, "briefs/operate.md",
+		"{{handoff.stage}} {{handoff.ending}} {{handoff.outcome}} {{handoff.reason}} {{handoff.attempts}} {{handoff.fields}}")
+	var noisy []diag.Finding
+	for _, f := range run(t, l) {
+		if f.Severity != diag.Info {
+			noisy = append(noisy, f)
+		}
+	}
+	wantEqual(t, noisy)
+}
+
+// A supervisor that names no agent stage is reported once: no $resume is
+// measured against its reach.
+func TestSupervisorMustBeAnAgentStageOfTheDefinition(t *testing.T) {
+	missing := strings.Replace(supervised, "supervisor: operate", "supervisor: ghost", 1)
+	wantEqual(t, only(run(t, loadYAML(t, missing)), "references"),
+		refErr("", "supervisor: stage ghost does not exist"))
+	gated := strings.Replace(supervised, "supervisor: operate", "supervisor: { stage: ask, max: 2 }", 1)
+	wantEqual(t, only(run(t, loadYAML(t, gated)), "references"),
+		refErr("", "supervisor: stage ask is not an agent stage"),
+		refWarn("ask", "gate prompt: placeholder {{operate.note}} names stage operate, which is not on every path to ask"))
+}
+
+func TestDollarTargetsNeedASupervisor(t *testing.T) {
+	src := strings.Replace(supervised, "supervisor: operate\n", "", 1)
+	src = strings.Replace(src, "{{handoff.stage}} needs", "it needs", 1)
+	wantEqual(t, only(run(t, loadYAML(t, src)), "references"),
+		refErr("build", "stage build outcome blocked: next target $supervisor, but the pipeline has no supervisor"),
+		refErr("test", "stage test outcome fail branch 1: next target $supervisor, but the pipeline has no supervisor"),
+		refErr("operate", "stage operate outcome retry branch 0: next target $resume, but the pipeline has no supervisor"),
+		refErr("ask", "stage ask outcome retry: next target $resume, but the pipeline has no supervisor"))
+}
+
+func TestResumeOnlyWithinTheSupervisorsReach(t *testing.T) {
+	// fix is an agent after the supervisor, so its gate review is outside
+	// the reach; build's own $resume is too.
+	src := `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: build
+stages:
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    outcomes:
+      built: { next: done }
+      again: { next: $resume }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    outcomes:
+      fix: { next: fix }
+      ask: { next: ask }
+      lost: { next: ghost }
+  fix:
+    type: agent
+    agent: builder
+    brief: briefs/fix.md
+    outcomes:
+      fixed: { next: review }
+  review:
+    type: gate
+    who: operator
+    timeout: 1h
+    outcomes:
+      again: { next: $resume }
+  ask:
+    type: gate
+    who: operator
+    timeout: 1h
+    on_timeout: { next: $resume }
+    outcomes:
+      again: { next: $resume }
+      more: { next: wait }
+  wait:
+    type: gate
+    who: operator
+    timeout: 1h
+    outcomes:
+      again: { next: $resume }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+	wantEqual(t, only(run(t, loadYAML(t, src)), "references"),
+		refErr("build", "stage build outcome again: next target $resume is outside the supervisor's reach"),
+		refErr("operate", "stage operate outcome lost: next target ghost does not exist"),
+		refErr("review", "stage review outcome again: next target $resume is outside the supervisor's reach"),
+		refErr("ask", "stage ask onTimeout: next target $resume is allowed only on an outcome"))
+}
+
+func TestSupervisorCannotHandOffToItself(t *testing.T) {
+	src := strings.Replace(supervised, "cancel: { next: canceled }", "cancel: { next: $supervisor }", 1)
+	src = strings.Replace(src, "agent: operator\n", "agent: operator\n    on_exhausted: $supervisor\n", 1)
+	wantEqual(t, only(run(t, loadYAML(t, src)), "references"),
+		refErr("operate", "stage operate outcome cancel: next target $supervisor is the supervisor itself"),
+		refErr("operate", "stage operate onExhausted: next target $supervisor is the supervisor itself"))
+}
+
+func TestHandoffPlaceholders(t *testing.T) {
+	brief := "{{handoff.stage}} {{ handoff.ending }} {{handoff.outcome}} {{handoff.reason}} {{handoff.attempts}} {{handoff.fields}} {{handoff.nope}} {{handoff}}"
+	wantEqual(t, only(run(t, loadYAML(t, supervised, "briefs/build.md", brief)), "references"),
+		refErr("build", "brief briefs/build.md: placeholder {{handoff.nope}} is not a hand-off value"),
+		refErr("build", "brief briefs/build.md: placeholder {{handoff}} names neither inputs nor a stage"))
+
+	// Without a supervisor there is no hand-off to read.
+	src := strings.Replace(supervised, "supervisor: operate\n", "", 1)
+	src = strings.ReplaceAll(src, "$supervisor", "operate")
+	src = strings.ReplaceAll(src, "$resume", "build")
+	wantEqual(t, only(run(t, loadYAML(t, src, "briefs/build.md", "{{handoff.stage}}")), "references"),
+		refErr("build", "brief briefs/build.md: placeholder {{handoff.stage}} names neither inputs nor a stage"),
+		refErr("ask", "gate prompt: placeholder {{handoff.stage}} names neither inputs nor a stage"))
+}
+
+func TestDollarNamesInCheckOutcomes(t *testing.T) {
+	src := `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: ready
+stages:
+  ready:
+    type: check
+    check: demo.ready
+    outcomes: { yes: done, no: $supervisor, later: $resume, odd: $foo }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    outcomes:
+      retry: { next: $resume }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+	wantEqual(t, only(run(t, loadYAML(t, src), demoRegistry(t)), "references"),
+		refErr("ready", "stage ready outcome later: next target $resume is outside the supervisor's reach"),
+		refErr("ready", "stage ready outcome odd: next target $foo does not exist"))
+}
+
+func TestStartAndOnCancelAreNeverDollarNames(t *testing.T) {
+	l := loaded(stages(
+		"a", agent("briefs/a.md", "ok", to("z")),
+		"z", end("completed"),
+		"f", end("failed"),
+	), withSupervisor("a"), withStart(format.TargetSupervisor), withOnCancel(format.TargetResume))
+	wantEqual(t, only(run(t, l), "references"),
+		refErr("", "start: stage $supervisor does not exist"),
+		refErr("", "onCancel: target $resume does not exist"))
+}
+
+func TestFieldAvailabilityIgnoresResume(t *testing.T) {
+	// build reads a field of check; the only way to build that misses check
+	// is operate's $resume, which returns only to a stage already reached.
+	src := `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: plan
+stages:
+  plan:
+    type: agent
+    agent: planner
+    brief: briefs/plan.md
+    outcomes:
+      planned: { next: check }
+  check:
+    type: agent
+    agent: verifier
+    brief: briefs/check.md
+    outcomes:
+      ok: { fields: { x: string }, next: build }
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    outcomes:
+      built: { next: done }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    outcomes:
+      retry: { next: $resume }
+      rewind: { next: plan }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+	wantEqual(t, only(run(t, loadYAML(t, src, "briefs/build.md", "{{check.x}}")), "references"))
+
+	// An ordinary edge out of the supervisor is followed.
+	src = strings.Replace(src, "rewind: { next: plan }", "rewind: { next: build }", 1)
+	wantEqual(t, only(run(t, loadYAML(t, src, "briefs/build.md", "{{check.x}}")), "references"),
+		refWarn("build", "brief briefs/build.md: placeholder {{check.x}} names stage check, which is not on every path to build"))
 }

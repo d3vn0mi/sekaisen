@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,4 +161,53 @@ func TestPolicyNeedsRuntime(t *testing.T) {
 			wantEqual(t, only(fs, "policy"), c.want...)
 		})
 	}
+}
+
+func TestPolicyIgnoresResume(t *testing.T) {
+	// ship deploys behind the gate approve. A failing build or ship goes to
+	// operate, whose $resume could return to ship; it only returns to a
+	// stage the run has reached, so it is not a way round the gate.
+	src := `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: build
+stages:
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    outcomes:
+      built: { next: approve }
+  approve:
+    type: gate
+    who: operator
+    timeout: 1h
+    outcomes:
+      yes: { next: ship }
+      no: { next: failed }
+  ship:
+    type: agent
+    agent: builder
+    brief: briefs/ship.md
+    deploys: true
+    outcomes:
+      shipped: { next: done }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    outcomes:
+      retry: { next: $resume }
+      rewind: { next: build }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+	wantEqual(t, only(run(t, loadYAML(t, src)), "policy"), fleetInfo)
+
+	// An ordinary edge out of the supervisor is followed.
+	src = strings.Replace(src, "rewind: { next: build }", "rewind: { next: ship }", 1)
+	wantEqual(t, only(run(t, loadYAML(t, src)), "policy"), fleetInfo,
+		policyErr("ship", "stage ship deploys but can be reached without an operator gate: build → operate → ship"))
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,6 +102,33 @@ func withStart(id string) func(*format.Loaded) {
 
 func withOnCancel(id string) func(*format.Loaded) {
 	return func(l *format.Loaded) { l.Def.OnCancel = &id }
+}
+
+func withSupervisor(id string) func(*format.Loaded) {
+	return func(l *format.Loaded) {
+		l.Def.Supervisor = &format.Supervisor{Stage: id, Max: format.DefaultSupervisorMax}
+	}
+}
+
+// loadYAML loads a pipeline file written in the test. Every brief it names
+// exists: the text given for it as path, text pairs, else empty. A file the
+// loader has a problem with fails the test.
+func loadYAML(t *testing.T, src string, briefs ...string) *format.Loaded {
+	t.Helper()
+	text := map[string]string{}
+	for i := 0; i+1 < len(briefs); i += 2 {
+		text[briefs[i]] = briefs[i+1]
+	}
+	l, err := format.LoadBytes("/x/pipeline.yaml", []byte(strings.TrimSpace(src)+"\n"), func(rel string) ([]byte, error) {
+		return []byte(text[rel]), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Problems) > 0 {
+		t.Fatalf("load problems: %q", l.Problems)
+	}
+	return l
 }
 
 func withProblems(p ...string) func(*format.Loaded) {

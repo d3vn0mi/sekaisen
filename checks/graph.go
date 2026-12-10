@@ -23,7 +23,8 @@ func reach(roots []string, adj map[string][]string) map[string]bool {
 
 // graphFindings checks the structure of the stage graph. Guards are ignored:
 // any declared edge counts, and a stage that can fail without its own
-// on_exhausted leads to the first failed end, an edge the file does not
+// on_exhausted leads to the supervisor, or for the supervisor itself and in
+// a pipeline without one to the first failed end, an edge the file does not
 // write out. It reports, in three passes: agent and gate stages without an
 // exit or a next, or whose branch list ends with a guard; stages not
 // reachable from start or on_cancel; and reachable stages from which no end
@@ -48,7 +49,8 @@ func graphFindings(l *format.Loaded) []diag.Finding {
 	}
 	if failed, ok := format.FailedEnd(d); ok {
 		for id, stage := range d.Stages.All() {
-			if canFail(stage) && onExhausted(stage) == nil {
+			// A stage that defaults to the supervisor has its Default edge.
+			if canFail(stage) && onExhausted(stage) == nil && (d.Supervisor == nil || id == d.Supervisor.Stage) {
 				links = append(links, link{id, failed})
 			}
 		}

@@ -12,7 +12,8 @@ import (
 // outcomes: an agent (an engine-classified ending), a check (an error or an
 // undeclared outcome), an action (an error), and a wait until a rendered
 // instant (one that does not parse). Once its retries are used up such a
-// stage takes its on_exhausted, else the definition's first failed end.
+// stage takes its on_exhausted, else the definition's supervisor, else its
+// first failed end.
 func canFail(stage format.Stage) bool {
 	switch s := stage.(type) {
 	case *format.AgentStage, *format.CheckStage, *format.ActionStage:
@@ -51,7 +52,10 @@ func joinEndings(es []format.RetryEnding, sep string) string {
 }
 
 // failureFindings checks that a stage which can fail has somewhere to go once
-// it is exhausted: its on_exhausted or a failed end. It also warns about a
+// it is exhausted: its on_exhausted, the pipeline's supervisor (for every
+// stage but the supervisor) or a failed end. A pipeline with a supervisor
+// needs a failed end anyway, for the hand-off past its budget; that finding
+// comes first. It also warns about a
 // retry that never applies, one that names no ending or only endings its
 // stage type never has (an action inheriting an agent's [no_result, lost]
 // from defaults).
@@ -62,6 +66,9 @@ func failureFindings(l *format.Loaded) []diag.Finding {
 		out = append(out, diag.Finding{Check: "failure", Severity: sev, Stage: stage, Message: message})
 	}
 	_, hasFailedEnd := format.FailedEnd(d)
+	if d.Supervisor != nil && !hasFailedEnd {
+		report(diag.Error, "", "the pipeline has a supervisor but no failed end")
+	}
 	for id, stage := range d.Stages.All() {
 		var retry *format.RetryPolicy
 		switch s := stage.(type) {
@@ -80,7 +87,8 @@ func failureFindings(l *format.Loaded) []diag.Finding {
 					", which an "+kind+" stage never ends with; an "+kind+" ends "+joinEndings(endings, " or "))
 			}
 		}
-		if canFail(stage) && onExhausted(stage) == nil && !hasFailedEnd {
+		toSupervisor := d.Supervisor != nil && defaultsToSupervisor(d.Supervisor.Stage, id, stage)
+		if canFail(stage) && onExhausted(stage) == nil && !hasFailedEnd && !toSupervisor {
 			report(diag.Error, id, "stage "+id+" can fail but the pipeline has no failed end")
 		}
 	}

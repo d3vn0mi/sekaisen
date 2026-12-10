@@ -189,15 +189,23 @@ func cycleThrough(first string, members map[string]bool, edges []Edge) []string 
 }
 
 // terminationFindings checks that every cycle passes an answered operator
-// gate or an edge whose guard bounds a count or attempts term that every way
-// round the cycle passes. Each unbounded cycle is reported once, at its first
+// gate, an edge whose guard bounds a count or attempts term that every way
+// round the cycle passes, or the pipeline's supervisor. Each unbounded cycle is reported once, at its first
 // stage in definition order.
 func terminationFindings(l *format.Loaded) []diag.Finding {
 	d := l.Def
 	ids := d.Stages.Keys()
 	var open []Edge
+	// Every entry into the supervisor spends the run's hand-off budget, so
+	// a cycle through it ends; leaving out its edges leaves the cycles
+	// that do not pass it.
+	through := func(Edge) bool { return false }
+	if d.Supervisor != nil {
+		sup := d.Supervisor.Stage
+		through = func(e Edge) bool { return e.From == sup || e.To == sup }
+	}
 	for _, e := range Edges(d) {
-		if _, ok := d.Stages.Get(e.To); ok && e.From != "*" && !answered(d, e) {
+		if _, ok := d.Stages.Get(e.To); ok && e.From != "*" && !through(e) && !answered(d, e) {
 			open = append(open, e)
 		}
 	}

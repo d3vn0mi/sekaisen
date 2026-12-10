@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -316,4 +317,75 @@ func TestCycleShownBacksOutOfASideLoop(t *testing.T) {
 		"z", end("completed"),
 	))
 	wantEqual(t, only(run(t, l), "termination"), termErr("a", "cycle a → b → c → a is unbounded"))
+}
+
+func TestRewindCycleThroughSupervisorBounded(t *testing.T) {
+	src := `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: build
+stages:
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    outcomes:
+      built: { next: done }
+      blocked: { next: $supervisor }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    outcomes:
+      rewind: { next: build }
+      retry: { next: $resume }
+      again: { next: operate }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+	wantEqual(t, only(run(t, loadYAML(t, src)), "termination"))
+}
+
+func TestCycleNotThroughSupervisorNeedsItsGuard(t *testing.T) {
+	// fix and test loop apart from the supervisor.
+	apart := `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: fix
+stages:
+  fix:
+    type: agent
+    agent: builder
+    brief: briefs/fix.md
+    outcomes:
+      fixed: { next: test }
+  test:
+    type: agent
+    agent: verifier
+    brief: briefs/test.md
+    outcomes:
+      fail: { next: fix }
+      pass: { next: done }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    on_exhausted: failed
+    outcomes:
+      stop: { next: failed }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+	wantEqual(t, only(run(t, loadYAML(t, apart)), "termination"), termErr("fix", "cycle fix → test → fix is unbounded"))
+
+	// The same loop shares its component with the supervisor, which test
+	// hands off to and which rewinds to fix; the loop itself still passes
+	// no bound.
+	shared := strings.Replace(apart, "pass: { next: done }", "pass: { next: done }\n      stuck: { next: $supervisor }", 1)
+	shared = strings.Replace(shared, "stop: { next: failed }", "stop: { next: failed }\n      rewind: { next: fix }", 1)
+	wantEqual(t, only(run(t, loadYAML(t, shared)), "termination"), termErr("fix", "cycle fix → test → fix is unbounded"))
 }

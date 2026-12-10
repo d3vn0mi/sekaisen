@@ -13,7 +13,8 @@ import (
 // policyFindings reports the provider policy, refuses one the harness
 // cannot hold a run to (caps nil is a harness unknown, never refused), and
 // checks that a stage which deploys cannot be reached from start or
-// on_cancel without passing a gate the operator answers.
+// on_cancel without passing a gate the operator answers. A $resume edge is
+// not followed: it returns only to a stage the run has already reached.
 func policyFindings(l *format.Loaded, caps *adapter.Capabilities) []diag.Finding {
 	d := l.Def
 	providers := "providers: " + string(d.Providers.Policy)
@@ -35,7 +36,7 @@ func policyFindings(l *format.Loaded, caps *adapter.Capabilities) []diag.Finding
 	}
 	adj := map[string][]Edge{}
 	for _, e := range Edges(d) {
-		if e.From != "*" && exists(e.To) {
+		if e.From != "*" && !e.Resume && exists(e.To) {
 			adj[e.From] = append(adj[e.From], e)
 		}
 	}
