@@ -13,6 +13,16 @@
 // credentials come from peer authentication or a passfile, so an agent
 // process holds no database secret in its arguments or environment.
 //
+//	sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]
+//
+// The second form serves the operator tools (pipeline_list, pipeline_status,
+// pipeline_start, pipeline_cancel, gate_resolve, pipeline_reload) over a
+// running serve's control socket. It holds no database credential: its power
+// is the socket's. --read-only serves only pipeline_list and pipeline_status.
+// Every change is made as the --actor; a tool takes no actor. --operator
+// excludes --store, --schema, --harness, --owner and --agent, and they
+// exclude --control, --actor and --read-only.
+//
 // sekaisen-mcp --version prints the version and exits 0, whatever else
 // follows and without the flags above.
 //
@@ -30,6 +40,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -39,10 +50,12 @@ import (
 	"github.com/d3vn0mi/sekaisen/completion/mcpserver"
 	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/internal/pgdsn"
+	"github.com/d3vn0mi/sekaisen/serve"
 	"github.com/d3vn0mi/sekaisen/store/pgstore"
 )
 
-const usage = "usage: sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]"
+const usage = "usage: sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]\n" +
+	"       sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]"
 
 // version is set at link time with -ldflags "-X main.version=<version>".
 var version string
@@ -88,11 +101,23 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	schema := fs.String("schema", "", "the schema the dispatching engine opened")
 	harness := fs.String("harness", "", "the harness instance the schema is bound to")
 	owner := fs.String("owner", "", "the role that owns the schema")
+	operator := fs.Bool("operator", false, "serve the operator tools over a control socket instead of the stage tools")
+	control := fs.String("control", "", "with --operator: the control socket of a running serve")
+	actor := fs.String("actor", "", "with --operator: the name every change is recorded under")
+	readOnly := fs.Bool("read-only", false, "with --operator: serve only the tools that read")
 	agent := fs.String("agent", "", "the agent this connection belongs to; any agent with the token when absent")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
+		return 2
+	}
+	if *operator {
+		return runOperator(ctx, fs, operatorFlags{control: *control, actor: *actor, readOnly: *readOnly}, in, out, errw)
+	}
+	if *control != "" || *actor != "" || *readOnly {
+		say(errw, "sekaisen-mcp: --control, --actor and --read-only belong to --operator\n")
+		say(errw, "%s\n", usage)
 		return 2
 	}
 	if fs.NArg() > 0 || *dsn == "" || *schema == "" || *harness == "" || *owner == "" {
@@ -122,6 +147,40 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	}
 	defer closeStore()
 	if err := mcpserver.Serve(ctx, tools, completion.Caller{Agent: *agent}, in, out); err != nil && ctx.Err() == nil {
+		say(errw, "sekaisen-mcp: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+type operatorFlags struct {
+	control, actor string
+	readOnly       bool
+}
+
+// runOperator serves the operator tools over the control socket until the
+// input ends. The socket is not opened here: each call dials it, so a serve
+// that restarts is reached again without a restart of this process.
+func runOperator(ctx context.Context, fs *flag.FlagSet, f operatorFlags, in io.Reader, out, errw io.Writer) int {
+	var excluded []string
+	fs.Visit(func(fl *flag.Flag) {
+		switch fl.Name {
+		case "store", "schema", "harness", "owner", "agent":
+			excluded = append(excluded, "--"+fl.Name)
+		}
+	})
+	if len(excluded) > 0 {
+		say(errw, "sekaisen-mcp: --operator serves no stage tools and cannot be combined with %s\n", strings.Join(excluded, ", "))
+		say(errw, "%s\n", usage)
+		return 2
+	}
+	if fs.NArg() > 0 || f.control == "" || strings.TrimSpace(f.actor) == "" {
+		say(errw, "sekaisen-mcp: --operator needs --control and --actor\n")
+		say(errw, "%s\n", usage)
+		return 2
+	}
+	tools := completion.OperatorTools(serve.NewClient(f.control), f.actor, f.readOnly)
+	if err := mcpserver.Serve(ctx, tools, completion.Caller{}, in, out); err != nil && ctx.Err() == nil {
 		say(errw, "sekaisen-mcp: %v\n", err)
 		return 1
 	}

@@ -11,11 +11,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -655,5 +658,134 @@ func TestVersionWriteFailure(t *testing.T) {
 	code := run(context.Background(), []string{"--version"}, strings.NewReader(""), failingWriter{}, failingWriter{})
 	if code != 1 {
 		t.Errorf("exit %d", code)
+	}
+}
+
+// --- operator mode --------------------------------------------------------------------
+
+func TestOperatorBadFlags(t *testing.T) {
+	op := []string{"--operator", "--control", "/nowhere/c.sock", "--actor", "ops"}
+	with := func(extra ...string) []string { return append(append([]string(nil), op...), extra...) }
+	for name, args := range map[string][]string{
+		"with --store":    with("--store", "host=/nowhere"),
+		"with --schema":   with("--schema", "s"),
+		"with --harness":  with("--harness", "h"),
+		"with --owner":    with("--owner", "o"),
+		"with --agent":    with("--agent", "a"),
+		"no --control":    {"--operator", "--actor", "ops"},
+		"no --actor":      {"--operator", "--control", "/nowhere/c.sock"},
+		"blank --actor":   {"--operator", "--control", "/nowhere/c.sock", "--actor", " "},
+		"extra argument":  with("extra"),
+		"nothing else":    {"--operator"},
+		"--control alone": {"--control", "/nowhere/c.sock"},
+		"--actor alone":   {"--actor", "ops"},
+		"--read-only alone": {"--read-only", "--store", "host=/nowhere", "--schema", "s", "--harness", "h",
+			"--owner", "o"},
+	} {
+		code, errs := runCmd(t, args...)
+		if code != 2 || !strings.Contains(errs, usage) {
+			t.Errorf("%s: exit %d, %q", name, code, errs)
+		}
+	}
+}
+
+// operatorRun serves the operator tools over stdin lines and returns the
+// replies, one JSON object per line.
+func operatorRun(t *testing.T, args []string, lines ...string) []map[string]any {
+	t.Helper()
+	in := strings.NewReader(strings.Join(lines, "\n") + "\n")
+	var out, errw bytes.Buffer
+	if code := run(context.Background(), args, in, &out, &errw); code != 0 {
+		t.Fatalf("exit %d: %s", code, errw.String())
+	}
+	var replies []map[string]any
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("reply %q: %v", l, err)
+		}
+		replies = append(replies, m)
+	}
+	return replies
+}
+
+const (
+	initLine = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
+	readyLn  = `{"jsonrpc":"2.0","method":"notifications/initialized"}`
+	listLine = `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
+)
+
+func toolNames(t *testing.T, reply map[string]any) []string {
+	t.Helper()
+	res, _ := reply["result"].(map[string]any)
+	list, _ := res["tools"].([]any)
+	var names []string
+	for _, it := range list {
+		names = append(names, it.(map[string]any)["name"].(string))
+	}
+	return names
+}
+
+func TestOperatorToolsList(t *testing.T) {
+	base := []string{"--operator", "--control", "/nowhere/c.sock", "--actor", "ops"}
+	got := toolNames(t, operatorRun(t, base, initLine, readyLn, listLine)[1])
+	if strings.Join(got, ",") != "gate_resolve,pipeline_cancel,pipeline_list,pipeline_reload,pipeline_start,pipeline_status" { // the SDK lists by name
+		t.Errorf("tools = %v", got)
+	}
+	got = toolNames(t, operatorRun(t, append(base, "--read-only"), initLine, readyLn, listLine)[1])
+	if strings.Join(got, ",") != "pipeline_list,pipeline_status" {
+		t.Errorf("read-only tools = %v", got)
+	}
+}
+
+// A call goes to the socket as the --actor, and a refusal of the control API
+// is a tool error, not a protocol error.
+func TestOperatorCallsTheSocket(t *testing.T) {
+	dir, err := os.MkdirTemp("", "op")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "c.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bodies []string
+	var mu sync.Mutex
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, r.URL.Path+" "+string(b))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/cancel") {
+			w.WriteHeader(409)
+			_, _ = io.WriteString(w, `{"error":{"kind":"run_ended","message":"run r1 has ended"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"pipelines":[{"id":"demo","version":1,"state":"ready"}]}`)
+	})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	replies := operatorRun(t, []string{"--operator", "--control", sock, "--actor", "ops"}, initLine, readyLn,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"pipeline_list","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"pipeline_cancel","arguments":{"run_id":"r1","reason":"x"}}}`)
+	ok, _ := replies[1]["result"].(map[string]any)
+	if ok == nil || ok["isError"] == true || !strings.Contains(fmt.Sprint(ok["content"]), "demo") {
+		t.Errorf("list = %v", replies[1])
+	}
+	if replies[2]["error"] != nil {
+		t.Fatalf("a control error was a protocol error: %v", replies[2])
+	}
+	res, _ := replies[2]["result"].(map[string]any)
+	if res["isError"] != true || !strings.Contains(fmt.Sprint(res["content"]), "run_ended: run r1 has ended") {
+		t.Errorf("cancel = %v", replies[2])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 || !strings.Contains(bodies[1], `"actor":"ops"`) {
+		t.Errorf("socket saw %q", bodies)
 	}
 }
