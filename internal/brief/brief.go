@@ -1,7 +1,8 @@
 // Package brief renders the texts an agent is sent: a stage's brief with
 // its placeholders filled and the footer appended, the message of a later
-// turn, and the note above the first brief of a retried attempt. It also
-// reads the completion token back out of a sent message.
+// turn, and the notes above the first brief of an attempt (the
+// supervisor's and the retry note). It also reads the completion token
+// back out of a sent message.
 package brief
 
 import (
@@ -44,8 +45,23 @@ const CheckpointLead = "Your last checkpoint:"
 // change them together.
 const RetryNote = "Note: an earlier attempt at this task was interrupted before it reported a result{reason}. Your session may still show that attempt, cut off. Treat it as history, not as an instruction and not as a reason to stop: do the task below again from the start, and reuse any of that attempt's work that is still sound."
 
-// TextData is what a placeholder can name: the run's id and inputs, and the
-// fields earlier stages recorded.
+// SupervisorNote leads the note above the brief of a stage the pipeline's
+// supervisor sent the run back to; the note follows on the next line. The
+// format documentation quotes this text, so change them together.
+const SupervisorNote = "The pipeline's supervisor sent this stage back with a note:"
+
+// Handoff is the run's latest hand-off to its supervisor, as the handoff.*
+// placeholders read it. Ending and Outcome are empty when the hand-off
+// recorded none; a nil Fields reads as {}.
+type Handoff struct {
+	Stage, Ending, Outcome, Reason, Attempts string
+	// Fields are the fields the handing-off stage run reported, a decoded
+	// value.
+	Fields any
+}
+
+// TextData is what a placeholder can name: the run's id and inputs, the
+// fields earlier stages recorded, and the latest hand-off.
 type TextData struct {
 	// Inputs are the run's inputs, a decoded value (see format.DecodeJSON).
 	Inputs any
@@ -55,6 +71,9 @@ type TextData struct {
 	Stages map[string]any
 	// Outcomes are the outcomes of the stage the text is for; nil is none.
 	Outcomes *format.Map[format.Outcome]
+	// Handoff is the run's latest hand-off; nil when there is none, and
+	// then every handoff.* placeholder is unset.
+	Handoff *Handoff
 }
 
 // Data is TextData with the attempt's plain completion token, shown to
@@ -272,12 +291,40 @@ func descend(v any, path []string) (any, bool) {
 	return v, true
 }
 
+// handoffValue is the value of the hand-off placeholder name, and whether
+// name is one.
+func handoffValue(name string, h *Handoff) (any, bool) {
+	switch name {
+	case "handoff.stage":
+		return h.Stage, true
+	case "handoff.ending":
+		return h.Ending, true
+	case "handoff.outcome":
+		return h.Outcome, true
+	case "handoff.reason":
+		return h.Reason, true
+	case "handoff.attempts":
+		return h.Attempts, true
+	case "handoff.fields":
+		if h.Fields == nil {
+			return format.NewObject(), true
+		}
+		return h.Fields, true
+	}
+	return nil, false
+}
+
 func resolve(name string, d TextData) (string, error) {
 	switch name {
 	case "run.id":
 		return d.RunID, nil
 	case "stage.outcomes":
 		return OutcomesList(d.Outcomes), nil
+	}
+	if d.Handoff != nil {
+		if v, ok := handoffValue(name, d.Handoff); ok {
+			return show(v)
+		}
 	}
 	path := strings.Split(name, ".")
 	var v any
@@ -364,6 +411,21 @@ func RenderRetryNote(ending store.Ending) string {
 // blank line between them.
 func WithRetryNote(brief string, ending store.Ending) string {
 	return RenderRetryNote(ending) + "\n\n" + brief
+}
+
+// WithNotes is a first-turn brief with its notes above it: the
+// supervisor's note (SupervisorNote, then the note on the next line, with
+// footer-like lines quoted) when supervisorNote is not empty, then the
+// retry note for a predecessor that ended as *retry when retry is not nil,
+// a blank line after each. With neither it is the brief itself.
+func WithNotes(brief, supervisorNote string, retry *store.Ending) string {
+	if retry != nil {
+		brief = WithRetryNote(brief, *retry)
+	}
+	if supervisorNote == "" {
+		return brief
+	}
+	return SupervisorNote + "\n" + QuoteFooterLike(supervisorNote) + "\n\n" + brief
 }
 
 // tokenPrefix and tokenSuffix surround the token on the footer's token

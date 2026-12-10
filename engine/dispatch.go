@@ -272,9 +272,10 @@ func (c *txc) prepareTurn(secret []byte, sr store.StageRun, caps adapter.Capabil
 }
 
 // firstTurn is the message of an attempt's first turn: its brief, with the
-// retry note above it when the attempt is a retry, or why the brief can
-// never be rendered. The note is a function of the stored previous
-// attempt, so a resent message is the same one.
+// supervisor's note above it when the visit carries one and the retry note
+// when the attempt is a retry, or why the brief can never be rendered. The
+// notes are functions of the stored log and previous attempt, so a resent
+// message is the same one.
 func (rc *runc) firstTurn(sr store.StageRun, stage *format.AgentStage, tok string) (text, refused string, err error) {
 	template, ok := rc.pin.briefs[stage.Brief]
 	if !ok {
@@ -288,16 +289,21 @@ func (rc *runc) firstTurn(sr store.StageRun, stage *format.AgentStage, tok strin
 	if err != nil {
 		return "", "brief " + stage.Brief + " cannot be rendered: " + errorText(err), nil
 	}
-	if sr.RetryIndex == 0 {
-		return text, "", nil
-	}
-	prev, _, err := rc.tx.FindStageRun(rc.ctx, store.AttemptKey{
-		RunID: sr.RunID, Stage: sr.Stage, Visit: sr.Visit, RetryIndex: sr.RetryIndex - 1,
-	})
+	note, err := rc.supervisorNote(sr)
 	if err != nil {
 		return "", "", err
 	}
-	return brief.WithRetryNote(text, prev.Ending), "", nil
+	var retry *store.Ending
+	if sr.RetryIndex > 0 {
+		prev, _, err := rc.tx.FindStageRun(rc.ctx, store.AttemptKey{
+			RunID: sr.RunID, Stage: sr.Stage, Visit: sr.Visit, RetryIndex: sr.RetryIndex - 1,
+		})
+		if err != nil {
+			return "", "", err
+		}
+		retry = &prev.Ending
+	}
+	return brief.WithNotes(text, note, retry), "", nil
 }
 
 // recordStartError records a turn that could not be started. A row that is

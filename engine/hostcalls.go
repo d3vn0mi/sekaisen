@@ -122,8 +122,8 @@ func (rc *runc) stageFields() (map[string]any, error) {
 	return stages, nil
 }
 
-// textData is what a placeholder in a gate prompt or a wait's until can
-// read.
+// textData is what a placeholder in a brief, a gate prompt or a wait's
+// until can read, the latest hand-off included.
 func (rc *runc) textData(outcomes *format.Map[format.Outcome]) (brief.TextData, error) {
 	inputs, err := rc.inputs()
 	if err != nil {
@@ -133,7 +133,11 @@ func (rc *runc) textData(outcomes *format.Map[format.Outcome]) (brief.TextData, 
 	if err != nil {
 		return brief.TextData{}, err
 	}
-	return brief.TextData{Inputs: inputs, RunID: rc.run.ID, Stages: stages, Outcomes: outcomes}, nil
+	handoff, err := rc.handoffData()
+	if err != nil {
+		return brief.TextData{}, err
+	}
+	return brief.TextData{Inputs: inputs, RunID: rc.run.ID, Stages: stages, Outcomes: outcomes, Handoff: handoff}, nil
 }
 
 func (rc *runc) inputs() (any, error) {
