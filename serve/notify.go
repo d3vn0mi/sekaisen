@@ -69,9 +69,6 @@ type NotifyEvent struct {
 	// fill completes the event from the store before the command runs; it
 	// returns false when the event turns out not to be one.
 	fill func(ctx context.Context, ev *NotifyEvent) (bool, error)
-	// supervisorRun is the supervisor's new stage run a possible hand-off
-	// entered; fillHandoff reads the move that made it.
-	supervisorRun string
 }
 
 // notifyResult is how one run of the command went.
@@ -252,6 +249,11 @@ func (n *Notifier) run(ctx context.Context, _ NotifyEvent, body []byte) notifyRe
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = notifyWaitDelay
 	err := cmd.Run()
+	if cmd.Process != nil {
+		// Whatever it left behind in its group is killed too: nothing it
+		// started runs on past its event. The group may be gone already.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	res := notifyResult{err: err, stderr: stderr.buf}
 	if ctx.Err() != nil && err != nil {
 		res.timedOut = true
@@ -321,7 +323,6 @@ func (n *Notifier) Close() {
 type notifyBridge struct {
 	n  *Notifier
 	st store.Store
-	f  *Folder
 }
 
 // listen is the engine's listener. It runs on the goroutine that
@@ -342,26 +343,20 @@ func (b *notifyBridge) listen(ev engine.Event) {
 	case engine.RunEnded:
 		b.n.Send(NotifyEvent{Event: EventRunEnded, Run: ev.RunID, Stage: ev.Stage, Status: string(ev.Status)})
 	case engine.StageChanged:
-		// A new stage run of a supervisor's stage may be a hand-off; the
-		// move that made it says whether it is.
-		if ev.From == "" && b.isSupervisor(ev.Stage) {
-			b.n.Send(NotifyEvent{Event: EventHandoff, Run: ev.RunID, Supervisor: ev.Stage, supervisorRun: ev.StageRunID, fill: b.fillHandoff})
+		// The engine marks the supervisor's stage run a hand-off entered,
+		// whatever the folder now holds of the run's pipeline.
+		if h := ev.Handoff; h != nil {
+			b.n.Send(NotifyEvent{
+				Event: EventHandoff, Run: ev.RunID, Stage: h.Stage, StageRun: h.StageRun, Supervisor: ev.Stage,
+				Ending: h.Ending, Outcome: h.Outcome, fill: b.fillReason,
+			})
 		}
 	}
 }
 
-// isSupervisor reports whether stage is the supervisor's stage of a
-// pipeline of the folder, as new runs start on it.
-func (b *notifyBridge) isSupervisor(stage string) bool {
-	for _, s := range b.f.States() {
-		if l, ok := b.f.Current(s.ID); ok && l.Def.Supervisor != nil && l.Def.Supervisor.Stage == stage {
-			return true
-		}
-	}
-	return false
-}
-
-// fillGate adds when the gate times out, or first reminds.
+// fillGate adds when the gate times out, or first reminds. A gate's
+// deadline is set when it opens and never changes after, so it reads the
+// same however late this runs.
 func (b *notifyBridge) fillGate(ctx context.Context, ev *NotifyEvent) (bool, error) {
 	return true, b.st.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		sr, ok, err := tx.StageRun(ctx, ev.StageRun)
@@ -374,67 +369,49 @@ func (b *notifyBridge) fillGate(ctx context.Context, ev *NotifyEvent) (bool, err
 	})
 }
 
-// fillHandoff finds the move that entered the supervisor's stage run
-// ev.supervisorRun. It is a hand-off when its detail records one; ev then names
-// the stage that handed off, its stage run, its ending or outcome, and the
-// reason, as the brief's handoff.reason reads it: the reason field of the
-// stage's outcome, else the error the move recorded.
-func (b *notifyBridge) fillHandoff(ctx context.Context, ev *NotifyEvent) (bool, error) {
-	found := false
-	err := b.st.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+// fillReason adds the hand-off's reason, as the brief's handoff.reason
+// reads it: the reason field of the outcome of the stage run that handed
+// off, else the error the move recorded.
+func (b *notifyBridge) fillReason(ctx context.Context, ev *NotifyEvent) (bool, error) {
+	return true, b.st.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		from, ok, err := tx.StageRun(ctx, ev.StageRun)
+		if err != nil {
+			return err
+		}
+		if ok {
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(from.Fields, &fields) == nil {
+				if raw, ok := fields["reason"]; ok {
+					var s string
+					if json.Unmarshal(raw, &s) == nil {
+						ev.Reason = s
+					} else {
+						var c bytes.Buffer
+						if json.Compact(&c, raw) == nil {
+							ev.Reason = c.String()
+						}
+					}
+					return nil
+				}
+			}
+		}
 		ts, err := tx.Transitions(ctx, ev.Run, 0)
 		if err != nil {
 			return err
 		}
-		i := 0
-		for i < len(ts) && (ts[i].StageRunID != ev.supervisorRun || ts[i].From != "") {
-			i++
-		}
-		if i == 0 || i == len(ts) {
-			return nil
-		}
-		var d struct {
-			Handoff *struct {
-				Stage    string  `json:"stage"`
-				StageRun string  `json:"stage_run"`
-				Ending   *string `json:"ending"`
-				Outcome  *string `json:"outcome"`
-			} `json:"handoff"`
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(ts[i-1].Detail, &d) != nil || d.Handoff == nil {
-			return nil
-		}
-		h := d.Handoff
-		found = true
-		ev.Stage, ev.StageRun, ev.Ending, ev.Outcome, ev.Reason = h.Stage, h.StageRun, deref(h.Ending), deref(h.Outcome), d.Error
-		from, ok, err := tx.StageRun(ctx, h.StageRun)
-		if err != nil || !ok {
-			return err
-		}
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(from.Fields, &fields) != nil {
-			return nil
-		}
-		if raw, ok := fields["reason"]; ok {
-			var s string
-			if json.Unmarshal(raw, &s) == nil {
-				ev.Reason = s
-			} else {
-				var c bytes.Buffer
-				if json.Compact(&c, raw) == nil {
-					ev.Reason = c.String()
-				}
+		for i := len(ts) - 1; i >= 0; i-- {
+			if ts[i].StageRunID != ev.StageRun {
+				continue
+			}
+			var d struct {
+				Handoff *json.RawMessage `json:"handoff"`
+				Error   string           `json:"error"`
+			}
+			if json.Unmarshal(ts[i].Detail, &d) == nil && d.Handoff != nil {
+				ev.Reason = d.Error
+				return nil
 			}
 		}
 		return nil
 	})
-	return found || err != nil, err
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }

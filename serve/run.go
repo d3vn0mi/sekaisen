@@ -229,7 +229,7 @@ func (s *Server) run(ctx context.Context) error {
 	if n := cfg.Notify; n != nil {
 		notifier = NewNotifier(n.Command, n.Timeout, s.logw)
 		defer notifier.Close()
-		b := &notifyBridge{n: notifier, st: st, f: f}
+		b := &notifyBridge{n: notifier, st: st}
 		defer eng.Subscribe(b.listen)()
 	}
 
@@ -270,22 +270,24 @@ func (s *Server) run(ctx context.Context) error {
 	s.log.Info("serving", "control", cfg.Control.Socket)
 	engErr := make(chan error, 1)
 	go func() { engErr <- eng.Run(ctx) }()
+	var socketErr error
 	select {
 	case err = <-engErr:
 		cancel()
-	case err = <-served:
-		// The socket stopped serving on its own: serve stops with it.
-		served <- err // for the deferred shutdown
+	case socketErr = <-served:
+		// The socket stopped serving on its own: serve stops with it. The
+		// deferred shutdown logs its error, once.
+		served <- socketErr
 		cancel()
-		if eerr := <-engErr; eerr != nil {
-			s.log.Warn("the engine stopped", "err", s.clean(eerr))
-		}
-		err = fmt.Errorf("serve: the control socket: %w", err)
+		err = <-engErr
 	case <-ctx.Done():
 		err = <-engErr
 	}
 	if gerr := s.stopped(gwErr, nil); gerr != nil {
 		return gerr
+	}
+	if socketErr != nil {
+		return fmt.Errorf("serve: the control socket: %w", socketErr)
 	}
 	if err != nil {
 		return fmt.Errorf("serve: the engine: %s", s.clean(err))
@@ -453,8 +455,8 @@ func (s *Server) health() Health {
 	}
 	g := s.gw.State()
 	h.Gateway = GatewayHealth{Connected: g.Connected, Paired: g.Paired, PairingRequest: g.PairingRequest, FirstRead: s.first.Load()}
-	if last := s.eng.LastTick(); !last.IsZero() {
-		h.TickAgeMS = max(time.Since(last).Milliseconds(), 0)
+	if age, ok := s.eng.TickAge(); ok {
+		h.TickAgeMS = age.Milliseconds()
 	}
 	return h
 }

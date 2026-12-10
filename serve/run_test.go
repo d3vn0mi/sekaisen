@@ -249,6 +249,10 @@ func TestRunStartupOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitFor(t, "the gate", func() bool {
+		v, err := r.c.Run(context.Background(), id)
+		return err == nil && v.Run.Status == "input_required"
+	})
 	if err := r.stop(); err != nil {
 		t.Fatalf("Run returned %v at the end of ctx", err)
 	}
@@ -357,15 +361,36 @@ func TestRunStopsAtAFailedStep(t *testing.T) {
 	})
 }
 
+// retriedPipeline retries a lost turn twice, so two reconnects can each
+// end one.
+const retriedPipeline = `format: 1
+id: retried
+version: 1
+start: build
+stages:
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    deadline: 30m
+    retry: { max: 2, on: [lost] }
+    outcomes:
+      built: { next: done }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+
 // TestRunResettle: with resettle_on_reconnect false, each reconnect is
 // logged once and the turns in flight are left alone; true settles them
-// again, ending a turn the gateway does not know lost.
+// again on each reconnect, ending a turn the gateway does not know lost.
 func TestRunResettle(t *testing.T) {
 	for _, resettle := range []bool{false, true} {
 		t.Run(fmt.Sprint(resettle), func(t *testing.T) {
 			clock := engine.NewManualClock(time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC))
 			r := newServeRig(t, func(cfg *Config, d *deps) {
 				cfg.Gateway.ResettleOnReconnect = resettle
+				write(t, filepath.Join(cfg.PipelinesDir, "retried", "pipeline.yaml"), retriedPipeline)
+				write(t, filepath.Join(cfg.PipelinesDir, "retried", "briefs", "build.md"), "Build.\n")
 				inner := d.engine
 				d.engine = func(o *engine.Options) {
 					o.Clock = clock
@@ -373,27 +398,39 @@ func TestRunResettle(t *testing.T) {
 				}
 			})
 			r.start()
-			if _, err := r.c.Start(context.Background(), StartRequest{Pipeline: "demo", Actor: "operator"}); err != nil {
+			id, err := r.c.Start(context.Background(), StartRequest{Pipeline: "retried", Actor: "operator"})
+			if err != nil {
 				t.Fatal(err)
 			}
-			waitFor(t, "the turn", func() bool { return len(r.gw.Calls()) == 1 })
+			// working: the turn is recorded in flight, so a settling sees it.
+			working := func(attempt int) func() bool {
+				return func() bool {
+					v, err := r.c.Run(context.Background(), id)
+					return err == nil && v.Live != nil && v.Live.Attempt == attempt && v.Live.State == "working"
+				}
+			}
+			waitFor(t, "the turn", working(1))
 			r.gw.OnRead(func(context.Context, string) (adapter.RunOutcome, error) {
 				return adapter.RunOutcome{State: adapter.StateUnknown}, nil
 			})
-			if err := clock.Advance(time.Minute); err != nil {
-				t.Fatal(err)
-			}
-			const line = "reconnected to the gateway; the turns in flight were not settled again"
+			const skipped = "reconnected to the gateway; the turns in flight were not settled again"
+			const settling = "reconnected to the gateway; settling the turns in flight again"
 			for i := 1; i <= 2; i++ {
+				// Past one call timeout since the dispatch, so an unknown
+				// turn counts as one the gateway does not know.
+				if err := clock.Advance(time.Minute); err != nil {
+					t.Fatal(err)
+				}
 				r.gw.reconnected <- struct{}{}
 				if resettle {
-					break
+					waitFor(t, "the retry after lost", working(i+1))
+					waitFor(t, "the settling line", func() bool { return len(r.logs.lines(settling)) == i })
+					continue
 				}
-				waitFor(t, "the reconnect line", func() bool { return len(r.logs.lines(line)) == i })
+				waitFor(t, "the reconnect line", func() bool { return len(r.logs.lines(skipped)) == i })
 			}
 			if resettle {
-				waitFor(t, "the retry after lost", func() bool { return len(r.gw.Calls()) == 2 })
-				if l := r.logs.lines(line); len(l) != 0 {
+				if l := r.logs.lines(skipped); len(l) != 0 {
 					t.Fatalf("logged %q", l)
 				}
 				return
@@ -402,10 +439,41 @@ func TestRunResettle(t *testing.T) {
 			if n := len(r.gw.Calls()); n != 1 {
 				t.Fatalf("%d turns; the unknown turn was settled", n)
 			}
-			if l := r.logs.lines(line)[0]; !strings.Contains(l, "resettle_on_reconnect is false") {
+			if l := r.logs.lines(skipped)[0]; !strings.Contains(l, "resettle_on_reconnect is false") {
 				t.Fatalf("the line does not say why: %q", l)
 			}
 		})
+	}
+}
+
+// failingListener accepts nothing: its Accept fails at once.
+type failingListener struct{ net.Listener }
+
+func (l failingListener) Accept() (net.Conn, error) {
+	return nil, errors.New("the socket broke")
+}
+
+// TestRunControlSocketStops: a control socket that stops serving on its own
+// stops serve with its error, logged once.
+func TestRunControlSocketStops(t *testing.T) {
+	r := newServeRig(t, func(_ *Config, d *deps) {
+		d.listen = func(path string) (net.Listener, error) {
+			l, err := ListenControl(path)
+			if err != nil {
+				return nil, err
+			}
+			return failingListener{l}, nil
+		}
+	})
+	err := r.srv.Run(context.Background())
+	if err == nil || err.Error() != "serve: the control socket: the socket broke" {
+		t.Fatalf("Run = %v", err)
+	}
+	if l := r.logs.lines("the socket broke"); len(l) != 1 {
+		t.Fatalf("logged %d times:\n%s", len(l), r.logs)
+	}
+	if _, err := os.Lstat(r.cfg.Control.Socket); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the socket outlived serve: %v", err)
 	}
 }
 
