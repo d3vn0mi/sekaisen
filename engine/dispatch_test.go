@@ -387,3 +387,28 @@ func TestCompletionToolsInvalid(t *testing.T) {
 		t.Errorf("valid names refused: %v", err)
 	}
 }
+
+func TestCompletionToolsMustDiffer(t *testing.T) {
+	r := newRig(t, agentSrc(""), nil)
+	for _, same := range []CompletionTools{
+		{Complete: "done", Progress: "done"},
+		{Complete: DefaultProgressTool}, // Complete set to the Progress default
+		{Progress: DefaultCompleteTool}, // Progress set to the Complete default
+	} {
+		_, err := New(Options{Store: r.st, Harness: r.h, Definitions: r.src, CompletionTools: same})
+		if err == nil || !strings.Contains(err.Error(), "differ") {
+			t.Errorf("%+v: err = %v", same, err)
+		}
+	}
+}
+
+func TestCompletionToolsErrorOrderFixed(t *testing.T) {
+	// Both names are bad: the error is always about Complete, not whichever
+	// field a map happened to yield first.
+	for range 50 {
+		_, err := checkCompletionTools(CompletionTools{Complete: "bad one", Progress: "bad two"})
+		if err == nil || !strings.Contains(err.Error(), "CompletionTools.Complete") {
+			t.Fatalf("err = %v", err)
+		}
+	}
+}

@@ -65,10 +65,13 @@ func checkCompletionTools(t CompletionTools) (brief.Tools, error) {
 	if t.Progress == "" {
 		t.Progress = DefaultProgressTool
 	}
-	for field, name := range map[string]string{"Complete": t.Complete, "Progress": t.Progress} {
-		if !toolNamePattern.MatchString(name) {
-			return brief.Tools{}, fmt.Errorf("engine: Options.CompletionTools.%s must match %s (%q)", field, toolNamePattern, name)
+	for _, f := range []struct{ field, name string }{{"Complete", t.Complete}, {"Progress", t.Progress}} {
+		if !toolNamePattern.MatchString(f.name) {
+			return brief.Tools{}, fmt.Errorf("engine: Options.CompletionTools.%s must match %s (%q)", f.field, toolNamePattern, f.name)
 		}
+	}
+	if t.Complete == t.Progress {
+		return brief.Tools{}, fmt.Errorf("engine: Options.CompletionTools.Complete and Progress must differ (both %q)", t.Complete)
 	}
 	return brief.Tools{Complete: t.Complete, Progress: t.Progress}, nil
 }
