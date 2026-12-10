@@ -773,6 +773,9 @@ A run that has not ended can be canceled, with who canceled it. In one transacti
    logged as `cancel_action_completed` or `cancel_action_failed`. When `on_cancel` names a stage
    that is not an action, `cancel_action_skipped` is logged instead.
 
+A reason given with the cancellation, at most 4096 bytes, is kept as `reason` in the detail of
+`run_canceled`.
+
 A completion that arrives for the canceled attempt is refused and logged. Nothing is undone
 automatically: compensation is what the `on_cancel` action does.
 

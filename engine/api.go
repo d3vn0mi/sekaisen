@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/d3vn0mi/sekaisen/format"
@@ -211,4 +212,38 @@ func (e *Engine) Status(ctx context.Context, runID string) (StatusView, error) {
 		return StatusView{}, err
 	}
 	return view, nil
+}
+
+// runStatuses are the run statuses Runs filters by, in the order its error
+// lists them.
+var runStatuses = []store.RunStatus{
+	store.RunWorking, store.RunInputRequired, store.RunCompleted, store.RunFailed, store.RunCanceled,
+}
+
+// Runs lists the runs f selects, in the order f asks for (see
+// store.RunFilter). A limit below 1 or a status that is not a run status
+// wraps ErrInvalid; any other error is the store's.
+func (e *Engine) Runs(ctx context.Context, f store.RunFilter) ([]store.Run, error) {
+	if f.Limit < 1 {
+		return nil, refuse(ErrInvalid, "runs needs a limit of at least 1")
+	}
+	for _, s := range f.Status {
+		if !slices.Contains(runStatuses, s) {
+			names := make([]string, len(runStatuses))
+			for i, n := range runStatuses {
+				names[i] = string(n)
+			}
+			return nil, refuse(ErrInvalid, "unknown run status %q; one of %s", s, strings.Join(names, ", "))
+		}
+	}
+	var runs []store.Run
+	err := e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		runs, err = tx.ListRuns(ctx, f)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return runs, nil
 }

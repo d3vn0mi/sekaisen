@@ -8,8 +8,23 @@ import (
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
-// Cancel cancels a run, in one transaction: the live stage run and the run
-// move to canceled, an open gate is resolved by canceled:<actor>, and the
+// maxCancelReasonBytes is the most a cancel reason may hold, in UTF-8
+// bytes.
+const maxCancelReasonBytes = 4096
+
+// CancelOptions are the options of CancelWith.
+type CancelOptions struct {
+	// Reason says why the run was canceled; none when empty.
+	Reason string
+}
+
+// Cancel is CancelWith without options.
+func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
+	return e.CancelWith(ctx, runID, actor, CancelOptions{})
+}
+
+// CancelWith cancels a run, in one transaction: the live stage run and
+// the run move to canceled, an open gate is resolved by canceled:<actor>, and the
 // definition's on_cancel action, when it names one, is submitted to run
 // once. The live stage run keeps its token hash, so a later completion is
 // recognised and refused. A turn in flight is then asked to abort, where
@@ -23,18 +38,24 @@ import (
 // tick to run under the same key. It is the one stage run the tick runs on
 // a canceled run; it never retries and never moves the run on.
 //
-// A missing actor wraps ErrInvalid, a run the store does not hold
-// ErrUnknownRun, and a run that has ended ErrRunEnded. Any other error is
-// the store's; a transaction that keeps losing to concurrent ones is tried
+// A non-empty o.Reason is kept in the run_canceled transition's detail as
+// reason.
+//
+// A missing actor or a reason over 4096 bytes wraps ErrInvalid, a run the
+// store does not hold ErrUnknownRun, and a run that has ended ErrRunEnded.
+// Any other error is the store's; a transaction that keeps losing to concurrent ones is tried
 // four times in all, then the error wraps store.ErrConflict.
-func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
+func (e *Engine) CancelWith(ctx context.Context, runID, actor string, o CancelOptions) error {
 	if actor == "" {
 		return refuse(ErrInvalid, "cancel needs who canceled the run")
+	}
+	if len(o.Reason) > maxCancelReasonBytes {
+		return refuse(ErrInvalid, "cancel reason is larger than 4096 bytes; shorten it")
 	}
 	var req *abortRequest
 	if err := e.commitRetrying(ctx, func(c *txc) error {
 		var err error
-		req, err = c.cancelRun(runID, actor)
+		req, err = c.cancelRun(runID, actor, o.Reason)
 		return err
 	}); err != nil || req == nil || e.completionOnly || e.harness == nil {
 		// A completion-only engine never calls the harness, even one it
@@ -48,9 +69,9 @@ func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
 	return e.abort(ctx, *req, caps)
 }
 
-// cancelRun is the body of Cancel. It returns the turn to abort, if one was
-// in flight.
-func (c *txc) cancelRun(runID, actor string) (*abortRequest, error) {
+// cancelRun is the body of CancelWith. It returns the turn to abort, if one
+// was in flight.
+func (c *txc) cancelRun(runID, actor, reason string) (*abortRequest, error) {
 	run, ok, err := c.tx.Run(c.ctx, runID)
 	if err != nil {
 		return nil, err
@@ -75,8 +96,11 @@ func (c *txc) cancelRun(runID, actor string) (*abortRequest, error) {
 			return nil, err
 		}
 	}
-	if err := rc.endRunWith(run.CurrentStage, store.RunCanceled, actor, "run_canceled",
-		object("stage", run.CurrentStage)); err != nil {
+	detail := object("stage", run.CurrentStage)
+	if reason != "" {
+		detail.Set("reason", reason)
+	}
+	if err := rc.endRunWith(run.CurrentStage, store.RunCanceled, actor, "run_canceled", detail); err != nil {
 		return nil, err
 	}
 	return req, rc.submitCancelAction(actor)

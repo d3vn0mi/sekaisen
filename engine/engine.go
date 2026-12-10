@@ -137,6 +137,8 @@ type Engine struct {
 	// ticking is the pass in flight, which a concurrent Tick shares.
 	tickMu  sync.Mutex
 	ticking *pass
+	// wake holds one request for Run to tick at once.
+	wake chan struct{}
 }
 
 // New checks o and returns an engine. The errors are about o itself.
@@ -185,6 +187,7 @@ func New(o Options) (*Engine, error) {
 		onError:         o.OnError,
 		pins:            newPins(),
 		aborting:        map[string]bool{},
+		wake:            make(chan struct{}, 1),
 	}
 	if e.registry == nil {
 		e.registry = host.NewRegistry()
@@ -321,7 +324,20 @@ func (e *Engine) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-t.C:
+		case <-e.wake:
 		}
+	}
+}
+
+// Wake asks Run for a pass now rather than at the next interval, for work
+// just committed, such as a run StartRun created. A pass in flight may
+// have read the work before the commit, so Run makes one more pass after
+// it. Wake never blocks; wakes made before that pass starts are one. With
+// no Run loop going, it does nothing.
+func (e *Engine) Wake() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
 	}
 }
 

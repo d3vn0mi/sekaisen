@@ -128,7 +128,7 @@ func TestStaleRunConflicts(t *testing.T) {
 
 	f.set(func(f *faultStore) { f.staleRuns = map[string]store.Run{id: stale} })
 	err := r.e.commit(context.Background(), func(c *txc) error {
-		_, err := c.cancelRun(id, "op")
+		_, err := c.cancelRun(id, "op", "")
 		return err
 	})
 	if !errors.Is(err, store.ErrConflict) {
