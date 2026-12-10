@@ -163,7 +163,9 @@ func edgeLabel(e Edge) string {
 // supervisorReach is the supervisor's reach, where $resume may stand: the
 // supervisor and every stage reached from it by edges other than $resume
 // without passing an agent, check, action or wait stage, which in practice
-// are the gates and ends after it. measured is false when the definition
+// are the gates and ends after it, and which the supervisor dominates: no
+// way from start or on_cancel leads there without passing the supervisor,
+// so a run that gets there has a hand-off to resume. measured is false when the definition
 // has no supervisor or it names no agent stage; nothing is measured against
 // the reach then.
 func supervisorReach(d *format.Definition) (reach map[string]bool, measured bool) {
@@ -202,6 +204,22 @@ func supervisorReach(d *format.Definition) (reach map[string]bool, measured bool
 			}
 		}
 		reach[n] = true
+		stack = append(stack, adj[n]...)
+	}
+	// Take out what a run reaches without the supervisor.
+	stack = []string{d.Start}
+	if d.OnCancel != nil {
+		stack = append(stack, *d.OnCancel)
+	}
+	bypass := map[string]bool{}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n == sup || bypass[n] {
+			continue
+		}
+		bypass[n] = true
+		delete(reach, n)
 		stack = append(stack, adj[n]...)
 	}
 	return reach, true

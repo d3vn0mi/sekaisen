@@ -572,3 +572,49 @@ stages:
 	wantEqual(t, only(run(t, loadYAML(t, src, "briefs/build.md", "{{check.x}}")), "references"),
 		refWarn("build", "brief briefs/build.md: placeholder {{check.x}} names stage check, which is not on every path to build"))
 }
+
+func TestResumeOnlyWhereTheSupervisorDominates(t *testing.T) {
+	// ask is a gate after the supervisor, but build also leads to it
+	// without one: a run there may have no hand-off to resume.
+	src := `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: build
+stages:
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    outcomes:
+      built: { next: done }
+      unsure: { next: ask }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    outcomes:
+      retry: { next: $resume }
+      escalate: { next: ask }
+  ask:
+    type: gate
+    who: operator
+    timeout: 1h
+    outcomes:
+      retry: { next: $resume }
+      abandon: { next: failed }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+	outside := refErr("ask", "stage ask outcome retry: next target $resume is outside the supervisor's reach")
+	wantEqual(t, only(run(t, loadYAML(t, src)), "references"), outside)
+
+	// Only the supervisor leads to ask: it may resume.
+	dominated := strings.Replace(src, "      unsure: { next: ask }\n", "", 1)
+	wantEqual(t, only(run(t, loadYAML(t, dominated)), "references"))
+
+	// The cancel path is a way in too.
+	canceled := strings.Replace(dominated, "start: build\n", "start: build\non_cancel: ask\n", 1)
+	wantEqual(t, only(run(t, loadYAML(t, canceled)), "references"), outside)
+}
