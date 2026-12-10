@@ -1,10 +1,17 @@
 package openclaw
 
-import "sync"
+import (
+	"fmt"
+	"sync"
+	"time"
+)
 
 // maxQueuedLedgerReads bounds the reports waiting for Options.OnLedgerRead
 // while it handles one; a report past it is dropped.
 const maxQueuedLedgerReads = 64
+
+// dropReportEvery is how often, at most, dropped reports are told.
+const dropReportEvery = time.Minute
 
 // ledgerReport is one turn read, for Options.OnLedgerRead.
 type ledgerReport struct {
@@ -17,10 +24,18 @@ type ledgerReport struct {
 // holds up a read. The goroutine runs only while reports wait.
 type ledgerReads struct {
 	fn func(idempotencyKey string, fromLedger bool)
+	// onDrop is told how many reports were dropped, at most once every
+	// dropReportEvery; nil tells nobody.
+	onDrop func(msg string)
+	now    func() time.Time
 
 	mu    sync.Mutex
 	queue []ledgerReport
 	busy  bool // a goroutine is draining the queue
+	// dropped counts the reports dropped since the last told; told is when
+	// that was.
+	dropped int
+	told    time.Time
 }
 
 // report queues one read; it never blocks. With no callback it does
@@ -31,8 +46,13 @@ func (l *ledgerReads) report(key string, fromLedger bool) {
 	}
 	l.mu.Lock()
 	if len(l.queue) >= maxQueuedLedgerReads {
+		// The callback is behind; the read itself is unaffected.
+		msg := l.drop()
 		l.mu.Unlock()
-		return // the callback is behind; the read itself is unaffected
+		if msg != "" {
+			l.onDrop(msg)
+		}
+		return
 	}
 	l.queue = append(l.queue, ledgerReport{key, fromLedger})
 	start := !l.busy
@@ -41,6 +61,25 @@ func (l *ledgerReads) report(key string, fromLedger bool) {
 	if start {
 		go l.drain()
 	}
+}
+
+// drop counts one dropped report and returns the line to tell, or "" when
+// a line was told less than dropReportEvery ago. The caller holds mu.
+func (l *ledgerReads) drop() string {
+	l.dropped++
+	if l.onDrop == nil {
+		return ""
+	}
+	now := l.now()
+	if !l.told.IsZero() && now.Sub(l.told) < dropReportEvery {
+		return ""
+	}
+	n := l.dropped
+	l.dropped, l.told = 0, now
+	if n == 1 {
+		return "1 ledger read report was dropped: the OnLedgerRead callback is behind"
+	}
+	return fmt.Sprintf("%d ledger read reports were dropped: the OnLedgerRead callback is behind", n)
 }
 
 // drain calls the callback for each queued report, outside the lock, and

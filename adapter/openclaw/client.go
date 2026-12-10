@@ -123,8 +123,9 @@ type Options struct {
 	// or of a run id this adapter did not hand out, is not reported. It is
 	// called from a goroutine of its own, one report at a time in the order
 	// of the reads, so it never holds up a read; reports that pile up behind
-	// a slow handler past a queue of 64 are dropped, and a handler that
-	// panics is ignored.
+	// a slow handler past a queue of 64 are dropped, and told through
+	// OnError at most once a minute with their count; a handler that panics
+	// is ignored.
 	OnLedgerRead func(idempotencyKey string, fromLedger bool)
 }
 
@@ -180,7 +181,9 @@ func New(o Options) (*Adapter, error) {
 		return nil, errors.New("openclaw: TurnCap and MaxConcurrent must not be negative")
 	}
 	o.Agents = slices.Clone(o.Agents)
-	return &Adapter{o: o, c: newClient(o), aborted: map[string]bool{}, reads: &ledgerReads{fn: o.OnLedgerRead}}, nil
+	c := newClient(o)
+	reads := &ledgerReads{fn: o.OnLedgerRead, onDrop: func(msg string) { c.report(msg, nil) }, now: time.Now}
+	return &Adapter{o: o, c: c, aborted: map[string]bool{}, reads: reads}, nil
 }
 
 // Run connects to the gateway and keeps connected, reconnecting with

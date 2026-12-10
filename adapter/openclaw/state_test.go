@@ -234,3 +234,58 @@ func TestOnLedgerReadSlowOrPanicking(t *testing.T) {
 		prev = i
 	}
 }
+
+// TestLedgerReadDropsReported: reports dropped behind a slow callback are
+// told through the error hook, at most once a minute, with how many.
+func TestLedgerReadDropsReported(t *testing.T) {
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var told []string
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	l := &ledgerReads{
+		fn: func(string, bool) { <-release },
+		onDrop: func(msg string) {
+			mu.Lock()
+			defer mu.Unlock()
+			told = append(told, msg)
+		},
+		now: func() time.Time { return now },
+	}
+	defer close(release)
+	l.report("held", false) // the callback holds this one
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		l.mu.Lock()
+		empty := len(l.queue) == 0
+		l.mu.Unlock()
+		if empty {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the callback never took the first report")
+		}
+	}
+	for i := range maxQueuedLedgerReads {
+		l.report(fmt.Sprintf("k-%d", i), false)
+	}
+	got := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), told...)
+	}
+	if len(got()) != 0 {
+		t.Fatalf("told %q before any drop", got())
+	}
+	l.report("x-1", false)
+	l.report("x-2", false)
+	l.report("x-3", false)
+	want := []string{"1 ledger read report was dropped: the OnLedgerRead callback is behind"}
+	if g := got(); fmt.Sprint(g) != fmt.Sprint(want) {
+		t.Fatalf("after three drops: %q, want %q", g, want)
+	}
+	now = now.Add(time.Minute)
+	l.report("x-4", false)
+	want = append(want, "3 ledger read reports were dropped: the OnLedgerRead callback is behind")
+	if g := got(); fmt.Sprint(g) != fmt.Sprint(want) {
+		t.Fatalf("a minute later: %q, want %q", g, want)
+	}
+}
