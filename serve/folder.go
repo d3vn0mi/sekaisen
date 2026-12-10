@@ -133,7 +133,11 @@ func (f *Folder) Reload() []PipelineState {
 	if err != nil {
 		f.mu.Lock()
 		for _, e := range f.entries {
-			e.state.Findings = append([]diag.Finding{folderError("the pipelines folder cannot be read: " + err.Error())}, e.state.Findings...)
+			rest := e.state.Findings
+			if len(rest) > 0 && strings.HasPrefix(rest[0].Message, unreadableFolder) {
+				rest = rest[1:] // an earlier reload's; this one replaces it
+			}
+			e.state.Findings = append([]diag.Finding{folderError(unreadableFolder + err.Error())}, rest...)
 		}
 		f.mu.Unlock()
 		return f.States()
@@ -195,6 +199,10 @@ func (f *Folder) names() ([]string, error) {
 	slices.Sort(names)
 	return names, nil
 }
+
+// unreadableFolder starts the finding a reload leaves when the pipelines
+// folder cannot be read.
+const unreadableFolder = "the pipelines folder cannot be read: "
 
 func folderError(msg string) diag.Finding {
 	return diag.Finding{Check: "folder", Severity: diag.Error, Message: msg}

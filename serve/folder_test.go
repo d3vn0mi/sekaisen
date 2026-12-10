@@ -386,6 +386,30 @@ func TestFolderReloadKeepsLastGood(t *testing.T) {
 	}
 }
 
+// A folder that stays unreadable over several reloads keeps one finding
+// that says so, the latest, in front of the others.
+func TestFolderReloadUnreadableTwiceKeepsOneFinding(t *testing.T) {
+	dir := pipelinesCopy(t)
+	f, _ := OpenFolder(dir, nil, testCaps)
+	before, _ := f.State("demo")
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		f.Reload()
+	}
+	s, _ := f.State("demo")
+	n := 0
+	for _, fd := range s.Findings {
+		if strings.Contains(fd.Message, "cannot be read") {
+			n++
+		}
+	}
+	if n != 1 || !strings.Contains(s.Findings[0].Message, "cannot be read") || len(s.Findings) != len(before.Findings)+1 {
+		t.Errorf("findings = %+v", s.Findings)
+	}
+}
+
 func TestFolderReloadWhenTheFolderVanishes(t *testing.T) {
 	dir := pipelinesCopy(t)
 	f, _ := OpenFolder(dir, nil, testCaps)
