@@ -618,3 +618,11 @@ stages:
 	canceled := strings.Replace(dominated, "start: build\n", "start: build\non_cancel: ask\n", 1)
 	wantEqual(t, only(run(t, loadYAML(t, canceled)), "references"), outside)
 }
+
+func TestSupervisorCannotBeTheStartStage(t *testing.T) {
+	// A run that started at the supervisor would have no hand-off to read
+	// or resume.
+	src := strings.Replace(supervised, "start: build", "start: operate", 1)
+	wantEqual(t, only(run(t, loadYAML(t, src)), "references"),
+		refErr("", "supervisor: stage operate cannot be the start stage"))
+}

@@ -78,11 +78,11 @@ func (r *references) exists(id string) bool {
 }
 
 // referenceFindings reports, in this order: a missing start and on_cancel,
-// and a supervisor that names no agent stage; for each edge as written, a
-// missing target or a misplaced $supervisor or $resume, and then what its
-// guard gets wrong; then,
-// stage by stage, an unregistered check, action or fact, a missing brief,
-// and the placeholders of briefs and gate prompts.
+// and a supervisor that names no agent stage or is the start stage; for
+// each edge as written, a missing target or a misplaced $supervisor or
+// $resume, and then what its guard gets wrong; then, stage by stage, an
+// unregistered check, action or fact, a missing brief, and the
+// placeholders of briefs and gate prompts.
 func referenceFindings(l *format.Loaded, reg *host.Registry, unregisteredAs diag.Severity) []diag.Finding {
 	d := l.Def
 	r := &references{d: d, unregisteredAs: unregisteredAs}
@@ -98,6 +98,10 @@ func referenceFindings(l *format.Loaded, reg *host.Registry, unregisteredAs diag
 			r.report(diag.Error, "", "supervisor: stage "+d.Supervisor.Stage+" does not exist")
 		} else if _, agent := st.(*format.AgentStage); !agent {
 			r.report(diag.Error, "", "supervisor: stage "+d.Supervisor.Stage+" is not an agent stage")
+		}
+		// A run that started there would have no hand-off to read or resume.
+		if ok && d.Supervisor.Stage == d.Start {
+			r.report(diag.Error, "", "supervisor: stage "+d.Supervisor.Stage+" cannot be the start stage")
 		}
 	}
 
