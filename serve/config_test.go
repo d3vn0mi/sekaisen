@@ -1,0 +1,296 @@
+package serve
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// cfgEnv is a scratch layout a configuration can point at.
+type cfgEnv struct {
+	dir                                  string
+	secret, identity, device, bootstrap  string
+	pipelines, socketDir, socket, notify string
+}
+
+func newCfgEnv(t *testing.T) cfgEnv {
+	t.Helper()
+	d := t.TempDir()
+	e := cfgEnv{
+		dir:       d,
+		secret:    filepath.Join(d, "token-secret"),
+		identity:  filepath.Join(d, "device.key"),
+		device:    filepath.Join(d, "device.token"),
+		bootstrap: filepath.Join(d, "gateway.token"),
+		pipelines: filepath.Join(d, "pipelines"),
+		socketDir: filepath.Join(d, "run"),
+		notify:    "/usr/local/bin/pipeline-notify",
+	}
+	e.socket = filepath.Join(e.socketDir, "control.sock")
+	write(t, e.secret, strings.Repeat("k", 40))
+	write(t, e.bootstrap, "not-a-real-token")
+	if err := os.MkdirAll(e.pipelines, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(e.socketDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// full is the whole file, every key set.
+func (e cfgEnv) full() string {
+	return fmt.Sprintf(`store:
+  dsn: "host=/run/postgresql dbname=pipelines user=pipelines_owner"
+  schema: pipes
+  harness: openclaw@demo-gateway
+token_secret_file: %s
+pipelines_dir: %s
+gateway:
+  url: ws://127.0.0.1:18789
+  identity: %s
+  device_token: %s
+  bootstrap_token: %s
+  agents: [planner, builder, verifier, operator]
+  turn_cap: 90m
+  completion_tool: stage_complete
+  completion_progress_tool: stage_progress
+  resettle_on_reconnect: true
+scheduler:
+  wip: { builder: 2, verifier: 3 }
+control:
+  socket: %s
+notify:
+  command: [%s, --quiet]
+  timeout: 10s
+`, e.secret, e.pipelines, e.identity, e.device, e.bootstrap, e.socket, e.notify)
+}
+
+// minimal is the file with only the keys that have no default.
+func (e cfgEnv) minimal() string {
+	return fmt.Sprintf(`store:
+  dsn: "host=/run/postgresql dbname=pipelines"
+  harness: openclaw@demo-gateway
+token_secret_file: %s
+pipelines_dir: %s
+gateway:
+  url: ws://127.0.0.1:18789
+  identity: %s
+  device_token: %s
+  bootstrap_token: %s
+  agents: [planner]
+control:
+  socket: %s
+`, e.secret, e.pipelines, e.identity, e.device, e.bootstrap, e.socket)
+}
+
+func load(t *testing.T, text string, env func(string) string) (*Config, error) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "serve.yaml")
+	write(t, p, text)
+	return LoadConfig(p, env)
+}
+
+func TestConfigEveryKey(t *testing.T) {
+	e := newCfgEnv(t)
+	c, err := load(t, e.full(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Store.DSN != "host=/run/postgresql dbname=pipelines user=pipelines_owner" || c.Store.Schema != "pipes" || c.Store.Harness != "openclaw@demo-gateway" {
+		t.Errorf("store = %+v", c.Store)
+	}
+	if c.TokenSecretFile != e.secret || c.PipelinesDir != e.pipelines {
+		t.Errorf("paths = %q, %q", c.TokenSecretFile, c.PipelinesDir)
+	}
+	g := c.Gateway
+	if g.URL != "ws://127.0.0.1:18789" || g.Identity != e.identity || g.DeviceToken != e.device || g.BootstrapToken != e.bootstrap ||
+		strings.Join(g.Agents, ",") != "planner,builder,verifier,operator" || g.TurnCap != 90*time.Minute ||
+		g.CompletionTool != "stage_complete" || g.CompletionProgressTool != "stage_progress" || !g.ResettleOnReconnect {
+		t.Errorf("gateway = %+v", g)
+	}
+	if c.Scheduler.WIP["builder"] != 2 || c.Scheduler.WIP["verifier"] != 3 || len(c.Scheduler.WIP) != 2 {
+		t.Errorf("scheduler = %+v", c.Scheduler)
+	}
+	if c.Control.Socket != e.socket {
+		t.Errorf("control = %+v", c.Control)
+	}
+	if c.Notify == nil || strings.Join(c.Notify.Command, " ") != e.notify+" --quiet" || c.Notify.Timeout != 10*time.Second {
+		t.Errorf("notify = %+v", c.Notify)
+	}
+}
+
+func TestConfigDefaults(t *testing.T) {
+	e := newCfgEnv(t)
+	c, err := load(t, e.minimal(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Store.Schema != DefaultSchema {
+		t.Errorf("schema = %q", c.Store.Schema)
+	}
+	g := c.Gateway
+	if g.TurnCap != 0 || g.CompletionTool != "" || g.CompletionProgressTool != "" || g.ResettleOnReconnect {
+		t.Errorf("gateway defaults = %+v", g)
+	}
+	if c.Scheduler.WIP != nil || c.Notify != nil {
+		t.Errorf("scheduler %+v, notify %+v", c.Scheduler, c.Notify)
+	}
+	// a notify block without a timeout gets the default
+	c, err = load(t, e.minimal()+"notify:\n  command: ["+e.notify+"]\n", nil)
+	if err != nil || c.Notify.Timeout != DefaultNotifyTimeout {
+		t.Errorf("notify = %+v, %v", c.Notify, err)
+	}
+}
+
+func TestConfigAcceptsAbsentCredentialFilesAndSocketFolder(t *testing.T) {
+	e := newCfgEnv(t)
+	if err := os.Remove(e.bootstrap); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(e.socketDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(t, e.minimal(), nil); err != nil {
+		t.Errorf("identity, device token, bootstrap token and socket folder may not exist yet: %v", err)
+	}
+}
+
+func TestConfigRefusals(t *testing.T) {
+	e := newCfgEnv(t)
+	base := e.minimal()
+	cases := []struct {
+		name, text, want string
+		env              func(string) string
+	}{
+		{"unknown key", base + "extra: 1\n", "extra", nil},
+		{"unknown nested key", strings.Replace(base, "  agents: [planner]\n", "  agents: [planner]\n  agent: x\n", 1), "agent", nil},
+		{"two documents", base + "---\nstore: {}\n", "more than one document", nil},
+		{"relative token secret", strings.Replace(base, "token_secret_file: "+e.secret, "token_secret_file: token-secret", 1), "token_secret_file must be an absolute path", nil},
+		{"relative pipelines dir", strings.Replace(base, "pipelines_dir: "+e.pipelines, "pipelines_dir: pipelines", 1), "pipelines_dir must be an absolute path", nil},
+		{"relative socket", strings.Replace(base, "socket: "+e.socket, "socket: run/control.sock", 1), "control.socket must be an absolute path", nil},
+		{"relative identity", strings.Replace(base, "identity: "+e.identity, "identity: device.key", 1), "gateway.identity must be an absolute path", nil},
+		{"relative notify command", base + "notify:\n  command: [notify.sh]\n", "notify.command[0] must be an absolute path", nil},
+		{"password in dsn", strings.Replace(base, "dbname=pipelines", "dbname=pipelines password=hunter2", 1), "store.dsn carries a password", nil},
+		{"url password in dsn", strings.Replace(base, `"host=/run/postgresql dbname=pipelines"`, `"postgres://owner:hunter2@db.example.test/pipelines"`, 1), "store.dsn carries a password", nil},
+		{"sslpassword in dsn", strings.Replace(base, "dbname=pipelines", "dbname=pipelines sslpassword=hunter2", 1), "store.dsn carries a password", nil},
+		{"unreadable dsn", strings.Replace(base, `"host=/run/postgresql dbname=pipelines"`, `"postgres://[bad"`, 1), "store.dsn cannot be read", nil},
+		{"PGPASSWORD", base, "PGPASSWORD is set", func(k string) string {
+			if k == "PGPASSWORD" {
+				return "hunter2"
+			}
+			return ""
+		}},
+		{"missing pipelines_dir key", strings.Replace(base, "pipelines_dir: "+e.pipelines+"\n", "", 1), "pipelines_dir is required", nil},
+		{"pipelines_dir absent", strings.Replace(base, "pipelines_dir: "+e.pipelines, "pipelines_dir: "+e.pipelines+"-absent", 1), "pipelines_dir is not a folder", nil},
+		{"missing dsn", strings.Replace(base, "  dsn: \"host=/run/postgresql dbname=pipelines\"\n", "", 1), "store.dsn is required", nil},
+		{"missing harness", strings.Replace(base, "  harness: openclaw@demo-gateway\n", "", 1), "store.harness is required", nil},
+		{"missing agents", strings.Replace(base, "  agents: [planner]\n", "", 1), "gateway.agents", nil},
+		{"empty agent name", strings.Replace(base, "[planner]", `["planner", " "]`, 1), "empty name", nil},
+		{"missing socket", strings.Replace(base, "control:\n  socket: "+e.socket+"\n", "", 1), "control.socket is required", nil},
+		{"negative turn cap", strings.Replace(base, "  agents: [planner]\n", "  agents: [planner]\n  turn_cap: -1m\n", 1), "turn_cap", nil},
+		{"wip below 1", base + "scheduler:\n  wip: { builder: 0 }\n", `scheduler.wip for "builder"`, nil},
+		{"notify without command", base + "notify:\n  timeout: 5s\n", "notify.command must name a program", nil},
+		{"negative notify timeout", base + "notify:\n  command: [" + e.notify + "]\n  timeout: -5s\n", "notify.timeout", nil},
+		{"empty file", "", "empty", nil},
+		{"wrong type", strings.Replace(base, "agents: [planner]", "agents: planner", 1), "into []string", nil},
+		{"a value of the wrong type is not repeated", base + "scheduler:\n  wip: { builder: hunter2 }\n", "into int", nil},
+	}
+	for _, c := range cases {
+		_, err := load(t, c.text, c.env)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
+			continue
+		}
+		if strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: the error repeats the secret: %v", c.name, err)
+		}
+	}
+	if _, err := LoadConfig(filepath.Join(e.dir, "absent.yaml"), nil); err == nil {
+		t.Error("a missing file was read")
+	}
+}
+
+func TestConfigRefusesCredentialFilesOpenToOthers(t *testing.T) {
+	for _, which := range []string{"secret", "identity", "device", "bootstrap"} {
+		for _, mode := range []os.FileMode{0o640, 0o604, 0o644, 0o660} {
+			e := newCfgEnv(t)
+			path := map[string]string{"secret": e.secret, "identity": e.identity, "device": e.device, "bootstrap": e.bootstrap}[which]
+			write(t, path, strings.Repeat("k", 40))
+			if err := os.Chmod(path, mode); err != nil {
+				t.Fatal(err)
+			}
+			_, err := load(t, e.minimal(), nil)
+			if err == nil || !strings.Contains(err.Error(), "open to group or others") {
+				t.Errorf("%s at %04o: err = %v", which, mode, err)
+			}
+		}
+	}
+}
+
+func TestConfigTokenSecretFile(t *testing.T) {
+	e := newCfgEnv(t)
+	write(t, e.secret, strings.Repeat("k", 31))
+	if _, err := load(t, e.minimal(), nil); err == nil || !strings.Contains(err.Error(), "fewer than 32 bytes") {
+		t.Errorf("short secret: %v", err)
+	}
+	if err := os.Remove(e.secret); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(t, e.minimal(), nil); err == nil || !strings.Contains(err.Error(), "token_secret_file: the file does not exist") {
+		t.Errorf("missing secret: %v", err)
+	}
+	if err := os.Mkdir(e.secret, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(t, e.minimal(), nil); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("secret is a folder: %v", err)
+	}
+}
+
+func TestConfigRefusesSharedSocketDir(t *testing.T) {
+	for _, mode := range []os.FileMode{0o750, 0o705, 0o755, 0o770, 0o777, 0o701} {
+		e := newCfgEnv(t)
+		if err := os.Chmod(e.socketDir, mode); err != nil {
+			t.Fatal(err)
+		}
+		_, err := load(t, e.minimal(), nil)
+		if err == nil || !strings.Contains(err.Error(), "open to group or others") {
+			t.Errorf("folder at %04o: err = %v", mode, err)
+		}
+		// never chmod-ed silently
+		if info, _ := os.Stat(e.socketDir); info.Mode().Perm() != mode {
+			t.Errorf("the folder was changed from %04o to %04o", mode, info.Mode().Perm())
+		}
+	}
+	// the parent is a file
+	e := newCfgEnv(t)
+	if err := os.Remove(e.socketDir); err != nil {
+		t.Fatal(err)
+	}
+	write(t, e.socketDir, "x")
+	if _, err := load(t, e.minimal(), nil); err == nil || !strings.Contains(err.Error(), "not a folder") {
+		t.Errorf("file as parent: %v", err)
+	}
+	// a private folder is fine, and so is 0500
+	e = newCfgEnv(t)
+	if _, err := load(t, e.minimal(), nil); err != nil {
+		t.Errorf("private folder: %v", err)
+	}
+}
+
+func TestSocketDirOfAnotherUserIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // a folder, not a credential file
+		t.Fatal(err)
+	}
+	if msg := checkSocketDir(dir, os.Geteuid()); msg != "" {
+		t.Errorf("own folder: %s", msg)
+	}
+	if msg := checkSocketDir(dir, os.Geteuid()+1); !strings.Contains(msg, "another user") {
+		t.Errorf("another user's folder: %q", msg)
+	}
+}

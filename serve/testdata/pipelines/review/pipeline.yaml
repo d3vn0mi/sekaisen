@@ -1,0 +1,22 @@
+format: 1
+id: review
+version: 1
+start: check
+stages:
+  check:
+    type: agent
+    agent: verifier
+    brief: briefs/check.md
+    deadline: 30m
+    outcomes:
+      checked: { next: approve }
+  approve:
+    type: gate
+    who: operator
+    prompt: "Ship it?"
+    timeout: 24h
+    outcomes:
+      approve: { next: done }
+      reject: { next: failed }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }

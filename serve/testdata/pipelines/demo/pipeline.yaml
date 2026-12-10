@@ -1,0 +1,14 @@
+format: 1
+id: demo
+version: 1
+start: build
+stages:
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    deadline: 30m
+    outcomes:
+      built: { next: done }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }

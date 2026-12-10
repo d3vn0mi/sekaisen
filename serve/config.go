@@ -1,0 +1,278 @@
+// Package serve runs the engine as a service beside an OpenClaw gateway,
+// configured by one file: the configuration this file reads, the folder of
+// pipelines the engine takes its definitions from, and the control socket
+// operators reach it through.
+package serve
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/d3vn0mi/sekaisen/internal/pgdsn"
+)
+
+// DefaultSchema is the schema name used when store.schema is not set.
+const DefaultSchema = "sekaisen"
+
+// DefaultNotifyTimeout is how long the notify command may run when
+// notify.timeout is not set.
+const DefaultNotifyTimeout = 30 * time.Second
+
+// minTokenSecret is the least a token secret file may hold.
+const minTokenSecret = 32
+
+// Config is the configuration file. Field names mirror the YAML keys.
+type Config struct {
+	Store           StoreConfig     `yaml:"store"`
+	TokenSecretFile string          `yaml:"token_secret_file"`
+	PipelinesDir    string          `yaml:"pipelines_dir"`
+	Gateway         GatewayConfig   `yaml:"gateway"`
+	Scheduler       SchedulerConfig `yaml:"scheduler"`
+	Control         ControlConfig   `yaml:"control"`
+	Notify          *NotifyConfig   `yaml:"notify"`
+}
+
+// StoreConfig is where runs are kept: a connection string without a
+// password, the schema, and the harness instance the schema is bound to.
+type StoreConfig struct {
+	DSN     string `yaml:"dsn"`
+	Schema  string `yaml:"schema"`
+	Harness string `yaml:"harness"`
+}
+
+// GatewayConfig is the OpenClaw gateway and the credentials files for it.
+type GatewayConfig struct {
+	URL            string   `yaml:"url"`
+	Identity       string   `yaml:"identity"`
+	DeviceToken    string   `yaml:"device_token"`
+	BootstrapToken string   `yaml:"bootstrap_token"`
+	Agents         []string `yaml:"agents"`
+	// TurnCap is the longest turn; zero keeps the adapter's default.
+	TurnCap time.Duration `yaml:"turn_cap"`
+	// CompletionTool and CompletionProgressTool are the names the engine
+	// writes for the completion tools; empty keeps the engine's defaults.
+	CompletionTool         string `yaml:"completion_tool"`
+	CompletionProgressTool string `yaml:"completion_progress_tool"`
+	ResettleOnReconnect    bool   `yaml:"resettle_on_reconnect"`
+}
+
+// SchedulerConfig sets the work limit of each agent; an agent not named has
+// 1.
+type SchedulerConfig struct {
+	WIP map[string]int `yaml:"wip"`
+}
+
+// ControlConfig is where the control socket lives.
+type ControlConfig struct {
+	Socket string `yaml:"socket"`
+}
+
+// NotifyConfig is the command run once per event, and how long it may run.
+type NotifyConfig struct {
+	Command []string      `yaml:"command"`
+	Timeout time.Duration `yaml:"timeout"`
+}
+
+// LoadConfig reads and validates the configuration file at path. env reads
+// an environment variable; nil reads none. A secret value never appears in
+// an error: the connection string is not quoted, and credential files are
+// checked by mode and size, not read.
+func LoadConfig(path string, env func(string) string) (*Config, error) {
+	if env == nil {
+		env = func(string) string { return "" }
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // the operator names the configuration file
+	if err != nil {
+		return nil, fmt.Errorf("serve: read the configuration: %w", err)
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	var c Config
+	if err := dec.Decode(&c); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("serve: the configuration is empty")
+		}
+		return nil, fmt.Errorf("serve: the configuration: %s", scrub(err))
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, errors.New("serve: the configuration holds more than one document")
+	}
+	if err := c.validate(env); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// quotedValue is a value the YAML decoder quotes in a type error.
+var quotedValue = regexp.MustCompile("`[^`]*`")
+
+// scrub is a decoding error without the values it quotes: a value of the
+// wrong type could be a secret.
+func scrub(err error) string {
+	return quotedValue.ReplaceAllString(strings.TrimPrefix(err.Error(), "yaml: "), "a value")
+}
+
+func (c *Config) validate(env func(string) string) error {
+	var problems []string
+	bad := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
+
+	required := func(key, v string) bool {
+		if v == "" {
+			bad("%s is required", key)
+			return false
+		}
+		return true
+	}
+	absolute := func(key, v string) bool {
+		if !required(key, v) {
+			return false
+		}
+		if !filepath.IsAbs(v) {
+			bad("%s must be an absolute path", key)
+			return false
+		}
+		return true
+	}
+
+	required("store.dsn", c.Store.DSN)
+	required("store.harness", c.Store.Harness)
+	if c.Store.Schema == "" {
+		c.Store.Schema = DefaultSchema
+	}
+	if c.Store.DSN != "" {
+		switch has, err := pgdsn.HasPassword(c.Store.DSN); {
+		case err != nil:
+			bad("store.dsn cannot be read as a connection string")
+		case has:
+			bad("store.dsn carries a password; use peer authentication or a passfile (PGPASSFILE)")
+		}
+	}
+	if env("PGPASSWORD") != "" {
+		bad("PGPASSWORD is set; give the database credentials through peer authentication or a passfile (PGPASSFILE)")
+	}
+
+	if absolute("token_secret_file", c.TokenSecretFile) {
+		if msg := checkCredential(c.TokenSecretFile, true); msg != "" {
+			bad("token_secret_file: %s", msg)
+		}
+	}
+	if absolute("pipelines_dir", c.PipelinesDir) {
+		if info, err := os.Stat(c.PipelinesDir); err != nil || !info.IsDir() {
+			bad("pipelines_dir is not a folder that exists")
+		}
+	}
+
+	required("gateway.url", c.Gateway.URL)
+	for key, p := range map[string]string{
+		"gateway.identity":        c.Gateway.Identity,
+		"gateway.device_token":    c.Gateway.DeviceToken,
+		"gateway.bootstrap_token": c.Gateway.BootstrapToken,
+	} {
+		// Written by the adapter on first run, or only needed before
+		// pairing: they are checked when they exist.
+		if absolute(key, p) {
+			if msg := checkCredential(p, false); msg != "" {
+				bad("%s: %s", key, msg)
+			}
+		}
+	}
+	if len(c.Gateway.Agents) == 0 {
+		bad("gateway.agents must name at least one agent")
+	}
+	for _, a := range c.Gateway.Agents {
+		if strings.TrimSpace(a) == "" {
+			bad("gateway.agents holds an empty name")
+			break
+		}
+	}
+	if c.Gateway.TurnCap < 0 {
+		bad("gateway.turn_cap must not be negative")
+	}
+	for agent, n := range c.Scheduler.WIP {
+		if n < 1 {
+			bad("scheduler.wip for %q must be at least 1", agent)
+		}
+	}
+
+	if absolute("control.socket", c.Control.Socket) {
+		if msg := checkSocketDir(filepath.Dir(c.Control.Socket), os.Geteuid()); msg != "" {
+			bad("control.socket: %s", msg)
+		}
+	}
+
+	if n := c.Notify; n != nil {
+		switch {
+		case len(n.Command) == 0 || n.Command[0] == "":
+			bad("notify.command must name a program")
+		case !filepath.IsAbs(n.Command[0]):
+			bad("notify.command[0] must be an absolute path")
+		}
+		if n.Timeout < 0 {
+			bad("notify.timeout must not be negative")
+		} else if n.Timeout == 0 {
+			n.Timeout = DefaultNotifyTimeout
+		}
+	}
+
+	if len(problems) > 0 {
+		return fmt.Errorf("serve: the configuration is refused: %s", strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// checkCredential returns why the file at path may not hold a credential:
+// it is open to group or others, or not a regular file. A file that does
+// not exist is a reason only when mustExist. With mustExist the file must
+// also hold at least the token secret's minimum, by size: it is not read.
+func checkCredential(path string, mustExist bool) string {
+	info, err := os.Stat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if mustExist {
+			return "the file does not exist"
+		}
+		return ""
+	case err != nil:
+		return "the file cannot be read"
+	case !info.Mode().IsRegular():
+		return "not a regular file"
+	case info.Mode().Perm()&0o077 != 0:
+		return fmt.Sprintf("open to group or others (mode %04o); it must be 0600", info.Mode().Perm())
+	case mustExist && info.Size() < minTokenSecret:
+		return fmt.Sprintf("holds fewer than %d bytes", minTokenSecret)
+	}
+	return ""
+}
+
+// checkSocketDir returns why an existing folder may not hold the control
+// socket: it is not a folder, is accessible to group or others, or belongs
+// to a user other than uid. A folder that does not exist is made 0700 when the socket
+// is opened. It is never changed here.
+func checkSocketDir(dir string, uid int) string {
+	info, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return ""
+	case err != nil:
+		return "the socket's folder cannot be read"
+	case !info.IsDir():
+		return "the socket's parent is not a folder"
+	case info.Mode().Perm()&0o077 != 0:
+		return fmt.Sprintf("the socket's folder is open to group or others (mode %04o); it must be 0700", info.Mode().Perm())
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != uid {
+		return "the socket's folder belongs to another user"
+	}
+	return ""
+}
