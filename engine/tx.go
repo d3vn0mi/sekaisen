@@ -73,6 +73,10 @@ type txc struct {
 	// tools are the completion tools the footer names.
 	tools  brief.Tools
 	events []Event
+	// handoff is the hand-off the last move recorded, and the stage it
+	// enters, until the next new stage run takes it.
+	handoff     *Handoff
+	handoffNext string
 }
 
 // commit runs body once in one transaction and, only when the transaction
@@ -139,7 +143,12 @@ func (c *txc) insertStageRun(sr store.StageRun, o store.InsertOptions) (store.St
 	if err != nil {
 		return store.StageRun{}, err
 	}
-	c.emit(StageChanged{RunID: got.RunID, StageRunID: got.ID, Stage: got.Stage, To: got.State})
+	ev := StageChanged{RunID: got.RunID, StageRunID: got.ID, Stage: got.Stage, To: got.State}
+	if c.handoff != nil && c.handoffNext == got.Stage {
+		ev.Handoff = c.handoff
+	}
+	c.handoff, c.handoffNext = nil, ""
+	c.emit(ev)
 	return got, nil
 }
 
@@ -234,6 +243,32 @@ func (c *txc) appendTransition(t store.Transition, detail any) error {
 		}
 		t.Detail = b
 	}
-	_, err := c.tx.AppendTransition(c.ctx, t)
-	return err
+	if _, err := c.tx.AppendTransition(c.ctx, t); err != nil {
+		return err
+	}
+	if h, next := handoffIn(detail); h != nil {
+		c.handoff, c.handoffNext = h, next
+	}
+	return nil
+}
+
+// handoffIn is the hand-off a transition's detail records, and the stage
+// the move enters; nil when it records none.
+func handoffIn(detail any) (*Handoff, string) {
+	d, ok := detail.(*format.Object)
+	if !ok {
+		return nil, ""
+	}
+	v, _ := d.Get("handoff")
+	h, ok := v.(*format.Object)
+	if !ok {
+		return nil, ""
+	}
+	str := func(o *format.Object, key string) string {
+		v, _ := o.Get(key)
+		s, _ := v.(string)
+		return s
+	}
+	return &Handoff{Stage: str(h, "stage"), StageRun: str(h, "stage_run"), Ending: str(h, "ending"), Outcome: str(h, "outcome")},
+		str(d, "next")
 }

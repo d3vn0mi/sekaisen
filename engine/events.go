@@ -21,6 +21,20 @@ type StageChanged struct {
 	Stage      string
 	From       store.StageRunState
 	To         store.StageRunState
+	// Handoff is set on the new stage run of the supervisor a hand-off
+	// entered: the hand-off its move recorded. nil otherwise.
+	Handoff *Handoff
+}
+
+// Handoff is a move into the supervisor that counts against the run's
+// budget, as the detail of its transition records it: the stage that
+// handed off and its stage run, and the ending or the outcome it ended
+// with (the other empty).
+type Handoff struct {
+	Stage    string
+	StageRun string
+	Ending   string
+	Outcome  string
 }
 
 // RunEnded is a run that ended, in the stage it ended in.

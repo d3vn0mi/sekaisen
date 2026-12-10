@@ -844,3 +844,73 @@ func TestHandoffsReadsTheRoute(t *testing.T) {
 		t.Errorf("unreadable detail: %v", err)
 	}
 }
+
+// handoffEvents are the StageChanged events of new stage runs, by stage.
+func handoffEvents(rec *recorder) map[string][]*Handoff {
+	out := map[string][]*Handoff{}
+	for _, ev := range rec.got() {
+		if sc, ok := ev.(StageChanged); ok {
+			if sc.From == "" {
+				out[sc.Stage] = append(out[sc.Stage], sc.Handoff)
+			} else if sc.Handoff != nil {
+				out["moved:"+sc.Stage] = append(out["moved:"+sc.Stage], sc.Handoff)
+			}
+		}
+	}
+	return out
+}
+
+// TestStageChangedCarriesHandoff: the new stage run a hand-off enters
+// carries the hand-off its move recorded; no other StageChanged does.
+func TestStageChangedCarriesHandoff(t *testing.T) {
+	t.Run("an ending", func(t *testing.T) {
+		r := supRig(t, "operate", "", "")
+		var rec recorder
+		r.e.Subscribe(rec.add)
+		id := r.start(t, "sup", nil)
+		build := failTurn(t, r, id)
+		got := handoffEvents(&rec)
+		if len(got["operate"]) != 1 || got["operate"][0] == nil ||
+			*got["operate"][0] != (Handoff{Stage: "build", StageRun: build.ID, Ending: "turn_error"}) ||
+			len(got) != 2 || got["build"][0] != nil {
+			t.Fatalf("events %v", got)
+		}
+	})
+	t.Run("an outcome", func(t *testing.T) {
+		r := supRig(t, "operate", "", "")
+		var rec recorder
+		r.e.Subscribe(rec.add)
+		id := r.start(t, "sup", nil)
+		outcomeOf(t, r, id, "blocked")
+		build := stageRows(t, r, id, "build")[0]
+		got := handoffEvents(&rec)
+		if len(got["operate"]) != 1 || got["operate"][0] == nil ||
+			*got["operate"][0] != (Handoff{Stage: "build", StageRun: build.ID, Outcome: "blocked"}) || len(got) != 2 {
+			t.Fatalf("events %v", got)
+		}
+	})
+	t.Run("an ordinary move", func(t *testing.T) {
+		r := supRig(t, "operate", "", "")
+		var rec recorder
+		r.e.Subscribe(rec.add)
+		id := r.start(t, "sup", nil)
+		outcomeOf(t, r, id, "built")
+		if got := handoffEvents(&rec); len(got) != 2 || got["build"][0] != nil || got["verify"][0] != nil {
+			t.Fatalf("events %v", got)
+		}
+	})
+	t.Run("no supervisor", func(t *testing.T) {
+		r := newRig(t, unsupervised, supervisedHost)
+		var rec recorder
+		r.e.Subscribe(rec.add)
+		id := r.start(t, "plain", nil)
+		outcomeOf(t, r, id, "go")
+		for stage, hs := range handoffEvents(&rec) {
+			for _, h := range hs {
+				if h != nil {
+					t.Fatalf("%s: %+v", stage, h)
+				}
+			}
+		}
+	})
+}

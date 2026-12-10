@@ -195,3 +195,18 @@ func TestLastTick(t *testing.T) {
 		t.Fatalf("completion-only: %v, want zero", got)
 	}
 }
+
+func TestTickAge(t *testing.T) {
+	r := newRig(t, cancellableSrc("draft", "undo"), nil)
+	if age, ok := r.e.TickAge(); ok || age != 0 {
+		t.Fatalf("before any pass: %v, %v", age, ok)
+	}
+	r.tick(t)
+	// The engine's clock stands still; the age is wall time.
+	r.advance(t, time.Hour)
+	time.Sleep(20 * time.Millisecond)
+	age, ok := r.e.TickAge()
+	if !ok || age < 20*time.Millisecond || age > time.Minute {
+		t.Fatalf("after a pass: %v, %v", age, ok)
+	}
+}
