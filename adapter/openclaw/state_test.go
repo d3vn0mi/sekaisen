@@ -213,8 +213,13 @@ func TestOnLedgerReadSlowOrPanicking(t *testing.T) {
 		r.readWithin(t, fmt.Sprintf("%s|k-%d", runKey, i))
 	}
 	close(release)
+	// k-0 and k-1 were both queued. Once k-1 has arrived the queue has
+	// room, so the report of last cannot be dropped.
+	got := []ledgerRead{nextRead(t, ch), nextRead(t, ch)}
+	if got[0].key != "k-0" || got[1].key != "k-1" {
+		t.Fatalf("first reports %+v, want k-0 then k-1", got)
+	}
 	r.readWithin(t, runKey+"|last")
-	var got []ledgerRead
 	for {
 		rd := nextRead(t, ch)
 		if rd.key == "last" {
