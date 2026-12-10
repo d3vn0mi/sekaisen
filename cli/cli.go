@@ -1,5 +1,5 @@
-// Package cli is the sekaisen command: check, render, simulate, runs and
-// status, each a function a host can call or wrap in its own binary.
+// Package cli is the sekaisen command: check, render, simulate, runs, status,
+// serve and the operator commands, each a function a host can call or wrap in its own binary.
 // cmd/sekaisen is the plain binary on top.
 //
 // Each command prints what the reference implementation's command prints,
@@ -32,6 +32,11 @@ type Options struct {
 	// Version is what --version prints after the program's name. Empty
 	// prints "(devel)".
 	Version string
+	// OnServe is called by serve with the function that reads its pipelines
+	// folder again, once the configuration is loaded and before it runs. It
+	// returns the function serve calls when it stops. The binary uses it to
+	// reload on SIGHUP; nil does nothing.
+	OnServe func(reload func()) (stop func())
 }
 
 // StoreFlags are the store flags of runs and status, as given.
@@ -55,6 +60,17 @@ commands:
                              list runs, most recently updated first
   status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid]
                              show one run (read in a read-only transaction)
+  serve --config <file>      run the engine as a service
+  pipelines --control <socket> [--json]
+                             list the pipelines of a running serve
+  start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]
+                             start a run
+  cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]
+                             cancel a run
+  resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]
+                             answer a run's operator gate
+  reload --control <socket> [--actor <name>]
+                             read the pipelines folder again
 
   --help                     show this text
   --version                  print the version
@@ -71,8 +87,14 @@ var commands = map[string]func(ctx context.Context, args []string, std IO, o Opt
 	"simulate": func(ctx context.Context, args []string, std IO, _ Options) int {
 		return Simulate(ctx, args, std)
 	},
-	"runs":   Runs,
-	"status": Status,
+	"runs":      Runs,
+	"status":    Status,
+	"serve":     Serve,
+	"pipelines": Pipelines,
+	"start":     Start,
+	"cancel":    Cancel,
+	"resolve":   Resolve,
+	"reload":    Reload,
 }
 
 // Main runs the command argv names (argv without the program name) and

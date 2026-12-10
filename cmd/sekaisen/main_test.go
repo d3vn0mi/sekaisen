@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -96,5 +97,24 @@ func TestBinaryVersion(t *testing.T) {
 		if err != nil || string(got) != "sekaisen v0.0.0-test\n" {
 			t.Errorf("%q: %q, %v", argv, got, err)
 		}
+	}
+}
+
+// TestReloadOnHangup: each SIGHUP calls reload while it is armed, and none
+// after stop.
+func TestReloadOnHangup(t *testing.T) {
+	calls := make(chan struct{}, 4)
+	stop := reloadOnHangup(func() { calls <- struct{}{} })
+	if err := syscall.Kill(syscall.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-calls:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no reload after SIGHUP")
+	}
+	stop()
+	if len(calls) != 0 {
+		t.Error("a second reload")
 	}
 }

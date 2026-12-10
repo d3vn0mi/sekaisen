@@ -203,6 +203,17 @@ const (
                              list runs, most recently updated first
   status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid]
                              show one run (read in a read-only transaction)
+  serve --config <file>      run the engine as a service
+  pipelines --control <socket> [--json]
+                             list the pipelines of a running serve
+  start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]
+                             start a run
+  cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]
+                             cancel a run
+  resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]
+                             answer a run's operator gate
+  reload --control <socket> [--actor <name>]
+                             read the pipelines folder again
 `
 )
 

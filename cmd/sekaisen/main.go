@@ -7,6 +7,8 @@
 //	sekaisen simulate <file> --explore [--max-depth N] [--max-paths N] [--max-steps N] [--json]
 //	sekaisen runs --store <dsn> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
 //	sekaisen status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid]
+//	sekaisen serve --config <file>
+//	sekaisen pipelines | start | cancel | resolve | reload --control <socket> ...
 //
 // runs and status read the schema in a read-only transaction, as a role that
 // needs only USAGE on the schema and SELECT on its tables. --store is a
@@ -25,7 +27,9 @@ package main
 import (
 	"context"
 	"os"
+	"os/signal"
 	"runtime/debug"
+	"syscall"
 
 	"github.com/d3vn0mi/sekaisen/cli"
 )
@@ -45,7 +49,36 @@ func resolveVersion(linked string, read func() (*debug.BuildInfo, bool)) string 
 	return "(devel)"
 }
 
+// reloadOnHangup calls reload on each SIGHUP until the function it returns
+// is called. SIGHUP is caught only while serve runs.
+func reloadOnHangup(reload func()) (stop func()) {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGHUP)
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		for {
+			select {
+			case <-ch:
+				reload()
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
+		<-finished
+	}
+}
+
 func main() {
-	opts := cli.Options{Version: resolveVersion(version, debug.ReadBuildInfo)}
-	os.Exit(cli.Main(context.Background(), os.Args[1:], cli.IO{Out: os.Stdout, Err: os.Stderr}, opts))
+	// SIGINT and SIGTERM end the command's context; the command shuts down.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	opts := cli.Options{Version: resolveVersion(version, debug.ReadBuildInfo), OnServe: reloadOnHangup}
+	code := cli.Main(ctx, os.Args[1:], cli.IO{Out: os.Stdout, Err: os.Stderr}, opts)
+	stop()
+	os.Exit(code)
 }
