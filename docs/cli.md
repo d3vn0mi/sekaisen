@@ -331,7 +331,8 @@ start-up, the control socket, the notify command and the set-up under systemd ar
 [running pipelines with `serve`](serve.md). It logs one line per event to stderr.
 
 A configuration that is refused is `sekaisen: serve: the configuration is refused: <problem>;
-<problem>`, exit 1; a start that fails, or a `serve` that stops on an error it cannot mend, is
+<problem>`, and a file that cannot be decoded `sekaisen: serve: the configuration: <error>`, each exit
+1; a start that fails, or a `serve` that stops on an error it cannot mend, is
 `sekaisen: serve: <what>: <error>`, exit 1. It exits 0 when it was stopped by a signal, and 2 on a
 usage error.
 

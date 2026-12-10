@@ -82,11 +82,17 @@ The three gateway files are the [credential files](openclaw.md#pairing-and-the-c
 the adapter. Their keys are required, but a file need not exist yet: the adapter writes the identity
 and the device token itself, so their folder must be writable by `serve`. A credential file that
 exists must be a regular file closed to group and others (mode 0600); a link to an open file is
-refused too. `serve` checks these files by their mode and size and never reads them into a message.
+refused too. `serve` checks these files by their type and mode, and the token secret also by its
+size; it never reads one into a message.
 
 The two tool names match `^[A-Za-z0-9_.:-]{1,64}$` and must differ. A configuration that is
 refused prints every problem in one line, `sekaisen: serve: the configuration is refused: <problem>;
-<problem>`, and exits 1. No message quotes the connection string or a value it refuses.
+<problem>`, and exits 1. A file that cannot be decoded (an unknown key, a value of the wrong type,
+YAML that does not parse) is `sekaisen: serve: the configuration: <error>`, an empty one
+`sekaisen: serve: the configuration is empty`, and one with several documents
+`sekaisen: serve: the configuration holds more than one document`, each exit 1. No message quotes
+the connection string, a credential, or a value of the wrong type from the file; names that are not
+secrets, such as a refused completion tool name or a `scheduler.wip` agent, are quoted.
 
 What the file does not set keeps its default: the engine ticks every 5 seconds with a call timeout of
 30 seconds, and the adapter allows 8 turns at once, counts `claude-cli` as the subscription
@@ -175,7 +181,8 @@ then on. A run already started keeps the version it started on: the engine pinne
 A new version that fails its checks leaves the last good version in place; the pipeline stays
 `ready`, and its findings start with `a newer version was refused; version <n> stays in place`,
 followed by the new version's own. A folder that was removed takes its pipeline out of the list,
-and new runs of it are refused; its runs already started go on. The folder is never watched: a
+and a start of it is then `invalid` (`no pipeline <id> in the pipelines folder`); its runs already
+started go on. The folder is never watched: a
 half-written file is read only when someone asks.
 
 A pipeline's `version` in the control API counts the versions `serve` has made current since it
@@ -286,7 +293,9 @@ agents:
 - **The read-only operator tools**, with `--operator --read-only`: only `pipeline_list` and
   `pipeline_status`.
 
-In the gateway's configuration, under `mcp.servers`, the three entries read:
+In the gateway's configuration, under `mcp.servers`, the three entries read as below. The shape is
+the gateway's own (`mcp.servers` in OpenClaw's configuration reference); check it against the
+version you run.
 
 ```json
 {
@@ -345,8 +354,8 @@ object and a newline on its stdin, and nothing added to its command line:
 
 | Event | When |
 |---|---|
-| `gate_opened` | An operator gate opens. A gate first seen at or past its timeout is announced by its first reminder instead |
-| `gate_reminder` | An operator gate without `on_timeout` is still open at its timeout, then every `remind` |
+| `gate_opened` | An operator gate opens. A gate first seen at or past its timeout is not announced: without `on_timeout.next` its first reminder announces it, and with one it takes that edge |
+| `gate_reminder` | An operator gate without `on_timeout.next` is still open at its timeout, then every `on_timeout.remind` (else every `timeout`) |
 | `handoff` | A hand-off enters the [supervisor](format.md#the-supervisor); a retry of the supervisor is not one |
 | `run_ended` | A run ends: completed, failed or canceled |
 
@@ -361,7 +370,7 @@ object and a newline on its stdin, and nothing added to its command line:
 |---|---|---|
 | `event` | all | The event's name |
 | `run` | all | The run's id |
-| `stage` | all | The gate's stage; for `handoff`, the stage that handed off; for `run_ended`, the end stage |
+| `stage` | all | The gate's stage; for `handoff`, the stage that handed off; for `run_ended`, the stage the run ended in: its end stage, or the live stage of a run canceled or failed outside an end |
 | `stage_run` | gates, `handoff` | The gate's stage run; for `handoff`, the stage run that handed off |
 | `prompt`, `outcomes` | gates | The gate's rendered prompt, when it has one, and its outcomes |
 | `timeout_at` | gates | When the gate times out, or reminds first, as an RFC 3339 time in UTC; on `gate_reminder`, the gate's deadline as of the notification |
@@ -502,8 +511,11 @@ control:
 
 - `RuntimeDirectoryMode=0700` matters: systemd makes `RuntimeDirectory` 0755 by default, and
   `serve` refuses a socket folder open to others.
-- The token secret is any 32 bytes or more, made once, for instance with
+- The token secret is any 32 bytes or more, made once before the first start, when
+  `StateDirectory` has not yet made its folder; for instance:
+  `sudo install -d -o sekaisen -g sekaisen -m 0700 /var/lib/sekaisen`, then
   `sudo -u sekaisen sh -c 'umask 077; head -c 32 /dev/urandom > /var/lib/sekaisen/token-secret'`.
+  Without it the first start fails and `Restart=on-failure` keeps trying.
 - PostgreSQL maps the OS user `sekaisen` to the owner role with peer authentication
   (`pg_ident.conf`); the agents' role gets only the grants of
   [roles and grants](store.md#roles-and-grants).

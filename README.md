@@ -254,7 +254,8 @@ control:
 Then run it, and operate runs through the socket. `serve` runs pipelines of agent stages, operator
 gates, waits and ends; a check, an action or a poll gate needs a host function, so a pipeline that
 names one, such as the release notes pipeline [above](#how-it-works), needs [a host of its
-own](#embedding).
+own](#embedding). Here the folder holds `release/pipeline.yaml`, a pipeline of agent stages and an
+operator gate with the outcome `approved`.
 
 ```sh
 sekaisen serve --config ~/.config/sekaisen/serve.yaml &
@@ -410,11 +411,12 @@ gateway.
 | `sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]` | Serves `stage_complete` and `stage_progress` to an agent over MCP on stdio |
 | `sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]` | Serves the operator tools over `serve`'s control socket |
 
-Only `serve` writes to a store and dispatches turns; the other commands of `sekaisen` read, and the
-operator commands go through `serve`. Neither binary takes a password on its command line: `runs`
-and `status` read one from `PGPASSWORD`, a passfile or peer authentication, while `serve` and
-`sekaisen-mcp` refuse `PGPASSWORD` too, so neither `serve`'s nor an agent's environment holds a
-database secret.
+Of `sekaisen`'s commands, only `serve` writes to a store and dispatches turns; the others read, and
+the operator commands go through `serve`. `sekaisen-mcp`'s stage tools write the completions agents
+report. Neither binary takes a password on its command line: `runs` and `status` read one from
+`PGPASSWORD`, a passfile or peer authentication, while `serve` and `sekaisen-mcp` with the stage
+tools refuse `PGPASSWORD` too, so neither `serve`'s nor an agent's environment holds a database
+secret.
 [The command line](docs/cli.md) has every flag, the output and the exit codes.
 
 ## Roadmap

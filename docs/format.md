@@ -652,8 +652,8 @@ engine finds the stage from the latest transition into the supervisor that carri
 `$resume` is valid only on an outcome of the supervisor stage, or of a stage the run reaches from
 the supervisor without passing another stage that hands off, such as a gate the supervisor
 escalates to. That stage must not hand off itself, and every way into it from `start` and from
-`on_cancel` must pass the supervisor. A run with no hand-off recorded cannot reach `$resume`; the checker makes that
-unreachable, and if it happens anyway the run fails with `unknown_stage`.
+`on_cancel` must pass the supervisor. A run with no hand-off recorded cannot reach `$resume`; the
+checker makes that unreachable, and if it happens anyway the run fails with `unknown_stage`.
 
 ### The supervisor's note
 
