@@ -9,6 +9,11 @@ a new `format` number.
 
 ## [Unreleased]
 
+## [0.1.0-rc.2] - 2026-12-10
+
+The second release candidate: the pipeline-wide supervisor and `sekaisen serve`. A definition and a
+run from 0.1.0-rc.1 load and behave as before.
+
 ### Added
 
 - The pipeline-wide supervisor, in format 1: a pipeline may name one `agent` stage as its
@@ -135,5 +140,6 @@ persistent store needs PostgreSQL 15 or later.
   buttons, the in-gateway plugin with its trusted caller id and tool guard, model pins on OpenClaw,
   and `loadDefinitionSync`.
 
-[Unreleased]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.1...HEAD
+[Unreleased]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.2...HEAD
+[0.1.0-rc.2]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.1...v0.1.0-rc.2
 [0.1.0-rc.1]: https://github.com/d3vn0mi/sekaisen/releases/tag/v0.1.0-rc.1
