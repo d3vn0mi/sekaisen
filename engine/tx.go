@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/internal/brief"
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
@@ -68,7 +69,9 @@ type txc struct {
 	actor string
 	pins  *pins
 	// newID makes the ids of the rows the body inserts.
-	newID  func(prefix string) string
+	newID func(prefix string) string
+	// tools are the completion tools the footer names.
+	tools  brief.Tools
 	events []Event
 }
 
@@ -80,7 +83,7 @@ type txc struct {
 func (e *Engine) commit(ctx context.Context, body func(c *txc) error) error {
 	var queued []Event
 	err := e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		c := &txc{ctx: ctx, tx: tx, now: instant(e.clock.Now()), pins: e.pins, newID: e.newID}
+		c := &txc{ctx: ctx, tx: tx, now: instant(e.clock.Now()), pins: e.pins, newID: e.newID, tools: e.completionTools}
 		err := body(c)
 		queued = c.events
 		return err

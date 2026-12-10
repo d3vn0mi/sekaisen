@@ -3,7 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
-	"slices"
+	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
@@ -43,8 +44,34 @@ const leaseCalls = 3
 // lease is how long this engine's lease on a reservation lasts.
 func (e *Engine) lease() time.Duration { return leaseCalls * e.callTimeout }
 
-// completionTools are the tools a dispatched turn needs to report back.
-var completionTools = []string{"stage_complete", "stage_progress"}
+// CompletionTools are the names of the two tools an agent reports through:
+// Complete finishes a stage run and Progress saves a checkpoint. They are
+// written in the brief's footer and passed to the harness with each turn.
+type CompletionTools struct{ Complete, Progress string }
+
+// The names a host that sets none gets.
+const (
+	DefaultCompleteTool = brief.DefaultComplete
+	DefaultProgressTool = brief.DefaultProgress
+)
+
+var toolNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
+
+// checkCompletionTools fills the defaults into t and checks both names.
+func checkCompletionTools(t CompletionTools) (brief.Tools, error) {
+	if t.Complete == "" {
+		t.Complete = DefaultCompleteTool
+	}
+	if t.Progress == "" {
+		t.Progress = DefaultProgressTool
+	}
+	for field, name := range map[string]string{"Complete": t.Complete, "Progress": t.Progress} {
+		if !toolNamePattern.MatchString(name) {
+			return brief.Tools{}, fmt.Errorf("engine: Options.CompletionTools.%s must match %s (%q)", field, toolNamePattern, name)
+		}
+	}
+	return brief.Tools{Complete: t.Complete, Progress: t.Progress}, nil
+}
 
 // errNoRunID is a harness that started a turn without naming it. An empty
 // run id means no turn in the store, so the start counts as failed.
@@ -183,7 +210,7 @@ func (e *Engine) startTurn(ctx context.Context, p *prepared) (string, error) {
 	runID, err := call(ctx, e.callTimeout, "startTurn", func(ctx context.Context) (string, error) {
 		return e.harness.StartTurn(ctx, adapter.StartTurn{
 			Agent: p.agent, SessionKey: p.sessionKey, Message: p.message, Cap: p.cap,
-			IdempotencyKey: p.key, Tools: slices.Clone(completionTools),
+			IdempotencyKey: p.key, Tools: []string{e.completionTools.Complete, e.completionTools.Progress},
 		})
 	}, e.abandoned)
 	if err == nil && runID == "" {
@@ -232,7 +259,7 @@ func (c *txc) prepareTurn(secret []byte, sr store.StageRun, caps adapter.Capabil
 			return nil, rc.rejectStageRun(sr, refused)
 		}
 	} else {
-		text = brief.RenderContinuation(sr.ProgressNote, tok, &stage.Outcomes)
+		text = brief.RenderContinuation(sr.ProgressNote, tok, &stage.Outcomes, c.tools)
 	}
 
 	// The hash is set when the attempt is first dispatched. Another one
@@ -285,7 +312,7 @@ func (rc *runc) firstTurn(sr store.StageRun, stage *format.AgentStage, tok strin
 	if err != nil {
 		return "", "", err
 	}
-	text, err = brief.RenderBrief(template, brief.Data{TextData: data, Token: tok})
+	text, err = brief.RenderBrief(template, brief.Data{TextData: data, Token: tok, Tools: rc.tools})
 	if err != nil {
 		return "", "brief " + stage.Brief + " cannot be rendered: " + errorText(err), nil
 	}

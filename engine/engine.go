@@ -25,6 +25,7 @@ import (
 	"github.com/d3vn0mi/sekaisen/adapter"
 	"github.com/d3vn0mi/sekaisen/format"
 	"github.com/d3vn0mi/sekaisen/host"
+	"github.com/d3vn0mi/sekaisen/internal/brief"
 	"github.com/d3vn0mi/sekaisen/internal/token"
 	"github.com/d3vn0mi/sekaisen/scheduler"
 	"github.com/d3vn0mi/sekaisen/store"
@@ -87,6 +88,11 @@ type Options struct {
 	// the message goes to stderr, prefixed "sekaisen: ". A handler that
 	// panics is ignored.
 	OnError func(msg string, err error)
+	// CompletionTools names the tools an agent reports through; the brief's
+	// footer tells the agent to call them and the harness is handed them
+	// with each turn. An empty name is "stage_complete" or "stage_progress".
+	// A name must match ^[A-Za-z0-9_.:-]{1,64}$.
+	CompletionTools CompletionTools
 }
 
 // Engine runs pipelines on a store. It is safe for concurrent use.
@@ -98,6 +104,8 @@ type Engine struct {
 	clock          Clock
 	tickInterval   time.Duration
 	completionOnly bool
+	// completionTools are the names the footer and the harness get.
+	completionTools brief.Tools
 	// secret is nil on a completion-only engine, which derives no token.
 	secret      []byte
 	callTimeout time.Duration
@@ -156,21 +164,27 @@ func New(o Options) (*Engine, error) {
 			token.MinSecretBytes, len(o.TokenSecret))
 	}
 
+	tools, err := checkCompletionTools(o.CompletionTools)
+	if err != nil {
+		return nil, err
+	}
+
 	e := &Engine{
-		store:          o.Store,
-		harness:        o.Harness,
-		registry:       o.Registry,
-		definitions:    o.Definitions,
-		clock:          o.Clock,
-		tickInterval:   o.TickInterval,
-		completionOnly: o.CompletionOnly,
-		callTimeout:    o.CallTimeout,
-		concurrency:    o.Concurrency,
-		scheduler:      o.Scheduler,
-		newID:          o.NewID,
-		onError:        o.OnError,
-		pins:           newPins(),
-		aborting:       map[string]bool{},
+		completionTools: tools,
+		store:           o.Store,
+		harness:         o.Harness,
+		registry:        o.Registry,
+		definitions:     o.Definitions,
+		clock:           o.Clock,
+		tickInterval:    o.TickInterval,
+		completionOnly:  o.CompletionOnly,
+		callTimeout:     o.CallTimeout,
+		concurrency:     o.Concurrency,
+		scheduler:       o.Scheduler,
+		newID:           o.NewID,
+		onError:         o.OnError,
+		pins:            newPins(),
+		aborting:        map[string]bool{},
 	}
 	if e.registry == nil {
 		e.registry = host.NewRegistry()

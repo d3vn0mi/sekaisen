@@ -353,3 +353,37 @@ func TestDispatchNeedsCapabilities(t *testing.T) {
 		t.Errorf("calls %d", n)
 	}
 }
+
+func TestStartTurnToolsList(t *testing.T) {
+	r := newRig(t, agentSrc(""), nil, func(o *Options) {
+		o.CompletionTools = CompletionTools{Complete: "mcp__sk__done", Progress: "mcp__sk__note"}
+	})
+	r.start(t, "draft", map[string]any{"topic": "rust"})
+	r.tick(t)
+	calls := r.h.Calls()
+	if len(calls) != 1 {
+		t.Fatalf("calls: %+v", calls)
+	}
+	if want := []string{"mcp__sk__done", "mcp__sk__note"}; !reflect.DeepEqual(calls[0].Tools, want) {
+		t.Errorf("tools: %q, want %q", calls[0].Tools, want)
+	}
+	if !strings.Contains(calls[0].Message, "call `mcp__sk__done` with") || !strings.Contains(calls[0].Message, "call `mcp__sk__note` with") {
+		t.Errorf("footer: %s", calls[0].Message)
+	}
+}
+
+func TestCompletionToolsInvalid(t *testing.T) {
+	r := newRig(t, agentSrc(""), nil)
+	for _, bad := range []CompletionTools{
+		{Complete: "has space"}, {Complete: "a`b"}, {Progress: "line\nbreak"},
+		{Progress: strings.Repeat("x", 65)}, {Complete: "{token}"},
+	} {
+		_, err := New(Options{Store: r.st, Harness: r.h, Definitions: r.src, CompletionTools: bad})
+		if err == nil || !strings.Contains(err.Error(), "CompletionTools") {
+			t.Errorf("%+v: err = %v", bad, err)
+		}
+	}
+	if _, err := New(Options{Store: r.st, Harness: r.h, Definitions: r.src, CompletionTools: CompletionTools{Complete: strings.Repeat("x", 64), Progress: "a.b:c-d_E9"}}); err != nil {
+		t.Errorf("valid names refused: %v", err)
+	}
+}
