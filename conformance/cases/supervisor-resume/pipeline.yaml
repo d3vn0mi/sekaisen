@@ -1,0 +1,23 @@
+format: 1
+id: supervisor-resume
+title: A stage exhausted, handed to the supervisor and resumed until it passes
+version: 1
+supervisor: operate
+start: build
+stages:
+  build:
+    type: agent
+    agent: builder
+    brief: briefs/build.md
+    retry: { max: 1, on: [no_result] }
+    outcomes:
+      built: { next: done }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    outcomes:
+      retry: { fields: { note: string }, next: $resume }
+      give_up: { next: failed }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }

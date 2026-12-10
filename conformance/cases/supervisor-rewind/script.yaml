@@ -1,0 +1,9 @@
+stages:
+  plan:
+    - { outcome: planned, after: 1m }
+    - { outcome: planned, after: 1m }
+  build:
+    - { outcome: blocked, fields: { reason: The plan names a module that does not exist. }, after: 2m }
+    - { outcome: built, after: 2m }
+  operate:
+    - { outcome: rewind, fields: { note: Plan without the missing module. }, after: 1m }

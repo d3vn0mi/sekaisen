@@ -1,0 +1,8 @@
+stages:
+  build:
+    - { ending: no_result, after: 1m }
+    - { ending: no_result, after: 1m }
+    - { ending: no_result, after: 1m }
+    - { outcome: built, after: 1m }
+  operate:
+    - { outcome: retry, fields: { note: The build server is back. }, after: 2m }

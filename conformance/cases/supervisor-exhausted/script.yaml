@@ -1,0 +1,6 @@
+stages:
+  build:
+    - { ending: no_result, after: 1m }
+    - { ending: no_result, after: 1m }
+  operate:
+    - { outcome: retry, fields: { note: Try once more. }, after: 1m }
