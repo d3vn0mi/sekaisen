@@ -147,7 +147,8 @@ func (a *Adapter) findTask(ctx context.Context, sessionKey, run string) (*taskRo
 //
 // The error of an ended turn is the gateway's own error text, read again
 // through the task when the gateway cut it, and never the agent's summary
-// (see errorText). The runtime is the session's provider and model, the fallback's while one
+// (see errorText). Each read that reaches the ledger is reported to
+// Options.OnLedgerRead. The runtime is the session's provider and model, the fallback's while one
 // is active, when the gateway names both.
 func (a *Adapter) ReadRunOutcome(ctx context.Context, runID string) (adapter.RunOutcome, error) {
 	key, run, ok := splitRunID(runID)
@@ -158,6 +159,7 @@ func (a *Adapter) ReadRunOutcome(ctx context.Context, runID string) (adapter.Run
 	if err != nil {
 		return adapter.RunOutcome{}, err
 	}
+	a.reads.report(run, row != nil)
 	if row == nil {
 		return adapter.RunOutcome{State: adapter.StateUnknown}, nil
 	}

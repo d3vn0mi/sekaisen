@@ -117,6 +117,32 @@ type Options struct {
 	// a refused handshake, a pairing waiting for approval. When nil, the
 	// message goes to stderr, prefixed "sekaisen: openclaw: ".
 	OnError func(msg string, err error)
+	// OnLedgerRead, when set, is told of each turn ReadRunOutcome reads in
+	// its session's task ledger: the turn's idempotency key, and whether a
+	// ledger row carried it (false: the read was unknown). A read that fails,
+	// or of a run id this adapter did not hand out, is not reported. It is
+	// called from a goroutine of its own, one report at a time in the order
+	// of the reads, so it never holds up a read; reports that pile up behind
+	// a slow handler past a queue of 64 are dropped, and a handler that
+	// panics is ignored.
+	OnLedgerRead func(idempotencyKey string, fromLedger bool)
+}
+
+// State is the adapter's connection to its gateway, as a host reports its
+// health. It holds no credential.
+type State struct {
+	// Connected is whether a connection is live.
+	Connected bool
+	// Paired is whether the gateway has accepted this device: it did on a
+	// connection of this process, and has not since refused its device
+	// token or asked for its pairing to be approved. It stays true after the
+	// connection drops.
+	Paired bool
+	// PairingRequest is the id of the pairing request the gateway waits for
+	// the owner to approve (openclaw devices approve <id>), while it holds
+	// the device's pairing; empty otherwise, or when the gateway sent an id
+	// of another form.
+	PairingRequest string
 }
 
 // Adapter is a client of one OpenClaw gateway.
@@ -128,6 +154,9 @@ type Adapter struct {
 	// aborted are the run ids this adapter aborted itself; they read as
 	// killed for the process's life.
 	aborted map[string]bool
+
+	// reads hands turn reads to Options.OnLedgerRead.
+	reads *ledgerReads
 }
 
 // New checks o and returns an Adapter. It does not connect; Run does.
@@ -151,7 +180,7 @@ func New(o Options) (*Adapter, error) {
 		return nil, errors.New("openclaw: TurnCap and MaxConcurrent must not be negative")
 	}
 	o.Agents = slices.Clone(o.Agents)
-	return &Adapter{o: o, c: newClient(o), aborted: map[string]bool{}}, nil
+	return &Adapter{o: o, c: newClient(o), aborted: map[string]bool{}, reads: &ledgerReads{fn: o.OnLedgerRead}}, nil
 }
 
 // Run connects to the gateway and keeps connected, reconnecting with
@@ -159,6 +188,14 @@ func New(o Options) (*Adapter, error) {
 // for what reconnecting cannot mend: an unusable credential file, or a
 // gateway that speaks another protocol version.
 func (a *Adapter) Run(ctx context.Context) error { return a.c.run(ctx) }
+
+// State returns the connection's state. It is safe to call from any
+// goroutine at any time.
+func (a *Adapter) State() State {
+	a.c.mu.Lock()
+	defer a.c.mu.Unlock()
+	return State{Connected: a.c.conn != nil, Paired: a.c.paired, PairingRequest: a.c.pairingRequest}
+}
 
 // Reconnected receives a value after every connection but the first, so a
 // host can settle the turns a gateway restart may have cut. It holds one
@@ -316,6 +353,9 @@ type client struct {
 	refusedToken string
 	// hello is the hello-ok of the live connection.
 	hello *helloOK
+	// paired and pairingRequest are what State reports of the pairing.
+	paired         bool
+	pairingRequest string
 }
 
 func newClient(o Options) *client {
@@ -434,9 +474,16 @@ func (c *client) session(ctx context.Context, id *identity) (served bool, err er
 	if err != nil {
 		_ = ws.CloseNow() // the handshake failed; the connection is dropped either way
 		var ge *GatewayError
-		if errors.As(err, &ge) && usingDeviceToken && ge.detailCode() == "AUTH_DEVICE_TOKEN_MISMATCH" {
+		if errors.As(err, &ge) {
+			request, waiting := pairingRequestOf(ge)
 			c.mu.Lock()
-			c.refusedToken = signToken
+			switch {
+			case usingDeviceToken && ge.detailCode() == "AUTH_DEVICE_TOKEN_MISMATCH":
+				c.refusedToken = signToken
+				c.paired = false
+			case waiting:
+				c.paired, c.pairingRequest = false, request
+			}
 			c.mu.Unlock()
 		}
 		return false, err
@@ -446,6 +493,7 @@ func (c *client) session(ctx context.Context, id *identity) (served bool, err er
 	c.mu.Lock()
 	c.conn = cn
 	c.hello = hello
+	c.paired, c.pairingRequest = true, ""
 	first := !c.connected
 	c.connected = true
 	close(c.connChanged)
@@ -686,6 +734,23 @@ func readChallenge(ctx context.Context, ws *websocket.Conn) (nonce string, ts in
 // anything else is not repeated in a message.
 var pairingRequestID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
+// pairingRequestOf reports whether ge is the gateway holding the device's
+// pairing for approval, and the request id it names when the id has the
+// gateway's form.
+func pairingRequestOf(ge *GatewayError) (id string, ok bool) {
+	if ge.detailCode() != "PAIRING_REQUIRED" {
+		return "", false
+	}
+	var d struct {
+		RequestID string `json:"requestId"`
+	}
+	_ = json.Unmarshal(ge.Details, &d) // details are free-form; no id reads as ""
+	if !pairingRequestID.MatchString(d.RequestID) {
+		return "", true
+	}
+	return d.RequestID, true
+}
+
 // connectFailure classifies a refused connect.
 func connectFailure(w *wireError) error {
 	if w == nil {
@@ -700,13 +765,10 @@ func connectFailure(w *wireError) error {
 		_ = json.Unmarshal(ge.Details, &d) // read only for the message; absent reads as 0
 		return &fatal{&ProtocolError{Client: protocolVersion, Gateway: d.ExpectedProtocol, Message: ge.Message}}
 	case "PAIRING_REQUIRED":
-		var d struct {
-			RequestID string `json:"requestId"`
-		}
-		_ = json.Unmarshal(ge.Details, &d) // read only for the message
+		id, _ := pairingRequestOf(ge)
 		msg := "the device waits for its pairing to be approved on the gateway host"
-		if pairingRequestID.MatchString(d.RequestID) {
-			msg += " (openclaw devices approve " + d.RequestID + ")"
+		if id != "" {
+			msg += " (openclaw devices approve " + id + ")"
 		}
 		return fmt.Errorf("%s: %w", msg, ge)
 	}

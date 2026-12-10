@@ -37,7 +37,8 @@ The adapter pairs with the gateway as an ordinary operator device:
 2. Until the device is paired, it connects with the gateway token, read from the file
    `Options.BootstrapToken`. The gateway holds the pairing until the owner approves it once on the
    gateway host; meanwhile the adapter reports that it waits, with the request id to approve
-   (`openclaw devices approve <id>`), and keeps trying.
+   (`openclaw devices approve <id>`), and keeps trying. `State()` reports the same while it waits:
+   not paired, with the request id in `PairingRequest`.
 3. Once approved, the gateway issues a device token. The adapter writes it to the file
    `Options.DeviceToken` and connects with it from then on. If the gateway later refuses the device
    token, the adapter pairs again with the gateway token; with no `BootstrapToken`, `Run` stops with
@@ -91,6 +92,9 @@ type Options struct {
 	// a refused handshake, a pairing waiting for approval. When nil, the
 	// message goes to stderr, prefixed "sekaisen: openclaw: ".
 	OnError func(msg string, err error)
+	// OnLedgerRead, when set, is told of each turn ReadRunOutcome reads in
+	// its session's task ledger, and whether a ledger row carried it.
+	OnLedgerRead func(idempotencyKey string, fromLedger bool)
 }
 
 func New(o Options) (*Adapter, error)
@@ -98,6 +102,14 @@ func New(o Options) (*Adapter, error)
 func (a *Adapter) Run(ctx context.Context) error
 
 func (a *Adapter) Reconnected() <-chan struct{}
+
+func (a *Adapter) State() State
+
+type State struct {
+	Connected      bool
+	Paired         bool
+	PairingRequest string
+}
 ```
 
 `New` checks the options and connects to nothing; `Run` connects. One adapter call makes several
@@ -212,6 +224,15 @@ every turn in flight `lost`. The read-only probe in the repository,
 pairing, the handshake, the task ledger and the session description without starting a turn. It
 keeps its own device identity in `--state-dir`, so it pairs as a device of its own, which the owner
 approves separately from the host's.
+
+A host can collect the same evidence from its own turns with `Options.OnLedgerRead`: it is told of
+each turn `ReadRunOutcome` reads, with the turn's idempotency key and whether a ledger row carried
+it (false when the read was `unknown`). A read that fails, or of a run id this adapter did not hand
+out, is not reported. The callback runs on a goroutine of its own, one report at a time in the order
+of the reads, so it never holds up a read; reports that pile up behind a slow callback past a queue
+of 64 are dropped, and a callback that panics is ignored. `State()` reports the connection (live or
+not), whether the gateway has accepted the device, and the pairing request waiting for approval; it
+holds no credential and is safe to call from any goroutine.
 
 ## Provider policy
 
