@@ -190,8 +190,8 @@ func cycleThrough(first string, members map[string]bool, edges []Edge) []string 
 
 // terminationFindings checks that every cycle passes an answered operator
 // gate, an edge whose guard bounds a count or attempts term that every way
-// round the cycle passes, or the pipeline's supervisor. Each unbounded cycle is reported once, at its first
-// stage in definition order.
+// round the cycle passes, or the pipeline's supervisor. Each unbounded
+// cycle is reported once, at its first stage in definition order.
 func terminationFindings(l *format.Loaded) []diag.Finding {
 	d := l.Def
 	ids := d.Stages.Keys()

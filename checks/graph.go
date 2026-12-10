@@ -40,18 +40,23 @@ func graphFindings(l *format.Loaded) []diag.Finding {
 		return ok
 	}
 
-	type link struct{ from, to string }
+	// resume marks a $resume edge: it returns only to a stage the run has
+	// already reached, so it makes no stage reachable from start.
+	type link struct {
+		from, to string
+		resume   bool
+	}
 	var links []link
 	for _, e := range Edges(d) {
 		if exists(e.To) {
-			links = append(links, link{e.From, e.To})
+			links = append(links, link{e.From, e.To, e.Resume})
 		}
 	}
 	if failed, ok := format.FailedEnd(d); ok {
 		for id, stage := range d.Stages.All() {
 			// A stage that defaults to the supervisor has its Default edge.
 			if canFail(stage) && onExhausted(stage) == nil && (d.Supervisor == nil || id == d.Supervisor.Stage) {
-				links = append(links, link{id, failed})
+				links = append(links, link{id, failed, false})
 			}
 		}
 	}
@@ -83,7 +88,9 @@ func graphFindings(l *format.Loaded) []diag.Finding {
 	forward := map[string][]string{}
 	backward := map[string][]string{}
 	for _, k := range links {
-		forward[k.from] = append(forward[k.from], k.to)
+		if !k.resume {
+			forward[k.from] = append(forward[k.from], k.to)
+		}
 		backward[k.to] = append(backward[k.to], k.from)
 	}
 	var roots []string

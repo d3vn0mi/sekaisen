@@ -55,10 +55,9 @@ func joinEndings(es []format.RetryEnding, sep string) string {
 // it is exhausted: its on_exhausted, the pipeline's supervisor (for every
 // stage but the supervisor) or a failed end. A pipeline with a supervisor
 // needs a failed end anyway, for the hand-off past its budget; that finding
-// comes first. It also warns about a
-// retry that never applies, one that names no ending or only endings its
-// stage type never has (an action inheriting an agent's [no_result, lost]
-// from defaults).
+// comes first. It also warns about a retry that never applies, one that
+// names no ending or only endings its stage type never has (an action
+// inheriting an agent's [no_result, lost] from defaults).
 func failureFindings(l *format.Loaded) []diag.Finding {
 	d := l.Def
 	var out []diag.Finding

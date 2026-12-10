@@ -78,8 +78,8 @@ func (r *references) exists(id string) bool {
 }
 
 // referenceFindings reports, in this order: a missing start and on_cancel,
-// and a supervisor that names no agent stage or is the start stage; for
-// each edge as written, a missing target or a misplaced $supervisor or
+// and a supervisor that names no agent stage or is the start or on_cancel
+// stage; for each edge as written, a missing target or a misplaced $supervisor or
 // $resume, and then what its guard gets wrong; then, stage by stage, an
 // unregistered check, action or fact, a missing brief, and the
 // placeholders of briefs and gate prompts.
@@ -102,6 +102,9 @@ func referenceFindings(l *format.Loaded, reg *host.Registry, unregisteredAs diag
 		// A run that started there would have no hand-off to read or resume.
 		if ok && d.Supervisor.Stage == d.Start {
 			r.report(diag.Error, "", "supervisor: stage "+d.Supervisor.Stage+" cannot be the start stage")
+		}
+		if ok && d.OnCancel != nil && d.Supervisor.Stage == *d.OnCancel {
+			r.report(diag.Error, "", "supervisor: stage "+d.Supervisor.Stage+" cannot be the on_cancel stage")
 		}
 	}
 
@@ -166,12 +169,12 @@ func edgeLabel(e Edge) string {
 
 // supervisorReach is the supervisor's reach, where $resume may stand: the
 // supervisor and every stage reached from it by edges other than $resume
-// without passing an agent, check, action or wait stage, which in practice
-// are the gates and ends after it, and which the supervisor dominates: no
-// way from start or on_cancel leads there without passing the supervisor,
-// so a run that gets there has a hand-off to resume. measured is false when the definition
-// has no supervisor or it names no agent stage; nothing is measured against
-// the reach then.
+// without passing a stage that hands off, which is outside the reach
+// itself, and which the supervisor dominates: no way from start or
+// on_cancel leads there without passing the supervisor, so a run that gets
+// there has a hand-off to resume. measured is false when the definition has
+// no supervisor or it names no agent stage; nothing is measured against the
+// reach then.
 func supervisorReach(d *format.Definition) (reach map[string]bool, measured bool) {
 	if d.Supervisor == nil {
 		return nil, false
@@ -181,6 +184,10 @@ func supervisorReach(d *format.Definition) (reach map[string]bool, measured bool
 		return nil, false
 	} else if _, agent := st.(*format.AgentStage); !agent {
 		return nil, false
+	}
+	handsOff := map[string]bool{}
+	for _, id := range handoffStages(d) {
+		handsOff[id] = true
 	}
 	adj := map[string][]string{}
 	for _, e := range Edges(d) {
@@ -196,16 +203,8 @@ func supervisorReach(d *format.Definition) (reach map[string]bool, measured bool
 		if reach[n] {
 			continue
 		}
-		st, ok := d.Stages.Get(n)
-		if !ok {
+		if _, ok := d.Stages.Get(n); !ok || handsOff[n] {
 			continue
-		}
-		if n != sup {
-			switch st.(type) {
-			case *format.GateStage, *format.EndStage:
-			default:
-				continue
-			}
 		}
 		reach[n] = true
 		stack = append(stack, adj[n]...)

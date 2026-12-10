@@ -290,3 +290,34 @@ func TestEdgesExpandTheSupervisor(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeDoesNotMakeAStageReachable(t *testing.T) {
+	// zombie can hand off, so operate's $resume has an edge to it, but
+	// $resume returns only to a stage the run has already reached.
+	src := `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: build
+stages:
+  build: { type: agent, agent: builder, brief: briefs/build.md, outcomes: { built: { next: done } } }
+  zombie: { type: agent, agent: builder, brief: briefs/z.md, outcomes: { ok: { next: done } } }
+  operate: { type: agent, agent: operator, brief: briefs/operate.md, outcomes: { retry: { next: $resume } } }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+	wantEqual(t, only(run(t, loadYAML(t, src)), "graph"), graphErr("zombie", "stage zombie is not reachable from start"))
+}
+
+func TestPlainEntryIntoTheSupervisorIsAHandoff(t *testing.T) {
+	l := loaded(stages(
+		"a", withExhausted(agent("briefs/a.md", "stuck", to("s"), "ok", to("z")), "f"),
+		"s", agent("briefs/a.md", "again", to("s"), "retry", to(format.TargetResume)),
+		"z", end("completed"),
+		"f", end("failed"),
+	), withSupervisor("s"))
+	if got, want := handoffStages(l.Def), []string{"a"}; !slices.Equal(got, want) {
+		t.Fatalf("handoffStages %q, want %q", got, want)
+	}
+}

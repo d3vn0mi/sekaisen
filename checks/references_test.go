@@ -626,3 +626,62 @@ func TestSupervisorCannotBeTheStartStage(t *testing.T) {
 	wantEqual(t, only(run(t, loadYAML(t, src)), "references"),
 		refErr("", "supervisor: stage operate cannot be the start stage"))
 }
+
+func TestResumeReachStopsAtStagesThatHandOff(t *testing.T) {
+	// review is an agent after the supervisor that never hands off: it
+	// names its own on_exhausted.
+	agentAfter := `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: build
+stages:
+  build: { type: agent, agent: builder, brief: briefs/build.md, outcomes: { built: { next: done } } }
+  operate: { type: agent, agent: operator, brief: briefs/operate.md, outcomes: { review: { next: review } } }
+  review:
+    type: agent
+    agent: verifier
+    brief: briefs/r.md
+    on_exhausted: failed
+    outcomes: { ok: { next: $resume } }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+	wantEqual(t, only(run(t, loadYAML(t, agentAfter)), "references"))
+
+	// ask hands off on its timeout, so neither it nor the gate after it is
+	// in the reach.
+	gateAfter := `
+format: 1
+id: deliver
+version: 1
+supervisor: operate
+start: build
+stages:
+  build: { type: agent, agent: builder, brief: briefs/build.md, outcomes: { built: { next: done } } }
+  operate: { type: agent, agent: operator, brief: briefs/operate.md, outcomes: { ask: { next: ask } } }
+  ask:
+    type: gate
+    who: operator
+    timeout: 1h
+    on_timeout: { next: $supervisor }
+    outcomes: { more: { next: more }, back: { next: $resume } }
+  more:
+    type: gate
+    who: operator
+    timeout: 1h
+    outcomes: { again: { next: $resume }, stop: { next: failed } }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+	wantEqual(t, only(run(t, loadYAML(t, gateAfter)), "references"),
+		refErr("ask", "stage ask outcome back: next target $resume is outside the supervisor's reach"),
+		refErr("more", "stage more outcome again: next target $resume is outside the supervisor's reach"))
+}
+
+func TestSupervisorCannotBeTheOnCancelStage(t *testing.T) {
+	src := strings.Replace(supervised, "start: build", "start: build\non_cancel: operate", 1)
+	wantEqual(t, only(run(t, loadYAML(t, src)), "references"),
+		refErr("", "supervisor: stage operate cannot be the on_cancel stage"))
+}

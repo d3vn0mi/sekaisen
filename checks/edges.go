@@ -121,8 +121,10 @@ func defaultsToSupervisor(sup, id string, stage format.Stage) bool {
 }
 
 // handoffStages lists, in definition order, the stages that can hand off to
-// the supervisor: by a $supervisor target, or by the default failure rule.
-// The supervisor is never one. Nil for a definition without a supervisor.
+// the supervisor: by a $supervisor target or one that names the supervisor
+// stage, since every entry into it is a hand-off, or by the default failure
+// rule. The supervisor is never one. Nil for a definition without a
+// supervisor.
 func handoffStages(d *format.Definition) []string {
 	if d.Supervisor == nil {
 		return nil
@@ -134,7 +136,7 @@ func handoffStages(d *format.Definition) []string {
 			continue
 		}
 		if defaultsToSupervisor(sup, id, stage) || slices.ContainsFunc(stageEdges(id, stage), func(e Edge) bool {
-			return format.IsSupervisorTarget(e.To)
+			return format.IsSupervisorTarget(e.To) || e.To == sup
 		}) {
 			out = append(out, id)
 		}
