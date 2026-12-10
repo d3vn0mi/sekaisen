@@ -408,8 +408,11 @@ A turn the gateway accepted but never wrote to its task ledger reads `unknown`. 
 
 - The first turn `serve` reads from the gateway after it starts is logged: `ledger row seen for
   <idempotency key>` when its task-ledger row carried it, or `no ledger row for <idempotency key>: the
-  read was unknown` with why.
-- `GET /v1/health` reports the same read as `gateway.first_read`: `{idempotency_key, ledger_row}`.
+  read was unknown` with why. A harness may not list a turn it accepted a moment ago, so when a later
+  read of that same turn carries its row, `serve` logs `ledger row seen for <idempotency key>` then,
+  once.
+- `GET /v1/health` reports the same read as `gateway.first_read`: `{idempotency_key, ledger_row}`, with
+  `ledger_row` turned `true` by such a later read.
 - While the setting is `false`, each reconnect is logged as `reconnected to the gateway; the turns in
   flight were not settled again`, with the reason.
 

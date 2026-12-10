@@ -96,8 +96,8 @@ func openPostgres(ctx context.Context, cfg *Config) (store.Store, func(), error)
 }
 
 // LedgerRead is the first turn serve read from the gateway after it
-// started: its idempotency key, and whether a task-ledger row carried it.
-// It is the evidence for setting gateway.resettle_on_reconnect.
+// started: its idempotency key, and whether a task-ledger row carried it,
+// in that read or a later read of the same turn. It is the evidence for setting gateway.resettle_on_reconnect.
 type LedgerRead struct {
 	IdempotencyKey string `json:"idempotency_key"`
 	LedgerRow      bool   `json:"ledger_row"`
@@ -380,10 +380,17 @@ func (s *Server) engineOptions(st store.Store, gw gateway, f *Folder, secret []b
 	return o, nil
 }
 
-// ledgerRead logs the first turn read after start; later reads are not
-// logged.
+// ledgerRead logs the first turn read after start. When that read was
+// unknown, a later read of the same turn that carries its row flips it to
+// seen, logged once: a harness may not list a turn it accepted a moment
+// ago. Reads of other turns are not logged.
 func (s *Server) ledgerRead(key string, fromLedger bool) {
 	if !s.first.CompareAndSwap(nil, &LedgerRead{IdempotencyKey: key, LedgerRow: fromLedger}) {
+		old := s.first.Load()
+		if fromLedger && !old.LedgerRow && old.IdempotencyKey == key &&
+			s.first.CompareAndSwap(old, &LedgerRead{IdempotencyKey: key, LedgerRow: true}) {
+			s.log.Info("ledger row seen for " + key)
+		}
 		return
 	}
 	if fromLedger {

@@ -512,6 +512,44 @@ func TestRunLedgerRead(t *testing.T) {
 	}
 }
 
+// TestRunLedgerReadSeenLater: a first read that was unknown flips to seen,
+// logged once, when a later read of the same turn carries its row; a seen
+// first read stays seen, and other turns change nothing.
+func TestRunLedgerReadSeenLater(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reads []bool
+		seen  int
+		row   bool
+	}{
+		{"unknown then seen", []bool{false, true, true, false}, 1, true},
+		{"seen then unknown", []bool{true, false, true}, 1, true},
+		{"unknown only", []bool{false, false}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newServeRig(t, nil)
+			r.start()
+			for i, row := range tc.reads {
+				r.gw.o.OnLedgerRead("r_a:build:1", row)
+				if i == 0 {
+					r.gw.o.OnLedgerRead("r_b:build:1", true)
+				}
+			}
+			seen := r.logs.lines("ledger row seen for")
+			if len(seen) != tc.seen || (tc.seen == 1 && !strings.Contains(seen[0], "ledger row seen for r_a:build:1")) {
+				t.Fatalf("seen %q:\n%s", seen, r.logs)
+			}
+			if strings.Contains(r.logs.String(), "r_b") {
+				t.Fatalf("another turn was logged:\n%s", r.logs)
+			}
+			h, err := r.c.Health(context.Background())
+			if err != nil || h.Gateway.FirstRead == nil || *h.Gateway.FirstRead != (LedgerRead{IdempotencyKey: "r_a:build:1", LedgerRow: tc.row}) {
+				t.Fatalf("health %+v, %v", h.Gateway.FirstRead, err)
+			}
+		})
+	}
+}
+
 func TestRunHealth(t *testing.T) {
 	r := newServeRig(t, nil)
 	r.gw.state = openclaw.State{Connected: false, Paired: false, PairingRequest: "req-1"}
