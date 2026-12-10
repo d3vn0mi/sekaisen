@@ -321,7 +321,10 @@ version you run.
 ```
 
 Which agent holds which entry is the gateway's own configuration. Add `--agent <id>` to a stage
-tools entry that serves one agent, so it cannot complete another agent's stage.
+tools entry that serves one agent, so it cannot complete another agent's stage. An agent that holds
+the full operator entry can answer the operator gates of its own runs, including the gate a
+`deploys: true` policy counts on a person answering: give that entry only to an agent that acts for a
+person, and a stage agent at most `--read-only`.
 
 | Tool | Arguments | With `--read-only` |
 |---|---|---|
