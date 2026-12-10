@@ -95,9 +95,11 @@ type choice struct {
 // advance records done, the transition that ended from, with the stage
 // chosen by outcome added to its detail (and, for a branch list, the index
 // of the branch taken, so the edge followed can be read back from the log),
-// then enters that stage or ends the run. It returns the stage entered, or
-// "" when the run failed without reaching one: a guard that cannot be
-// evaluated fails the run, it is not an error. The error is the store's.
+// then enters that stage or ends the run. A $ target is resolved first (see
+// resolve), so the detail names the stage the run goes to and records any
+// hand-off. It returns the stage entered, or "" when the run failed
+// without reaching one: a guard that cannot be evaluated fails the run, it
+// is not an error. The error is the store's.
 func (rc *runc) advance(from store.StageRun, outcome string, done store.Transition, detail *format.Object) (string, error) {
 	var ch choice
 	stage, _ := rc.pin.def.Stages.Get(from.Stage)
@@ -111,15 +113,33 @@ func (rc *runc) advance(from store.StageRun, outcome string, done store.Transiti
 		ch = choice{failed: true, problem: fmt.Sprintf("stage %s has no next for outcome %s", from.Stage, outcome)}
 	}
 
+	h := hop{to: ch.to, ok: true}
+	if !ch.failed {
+		// An action's or a wait's next records no outcome.
+		var taken *string
+		if done.Outcome != "" {
+			taken = &done.Outcome
+		}
+		var err error
+		if h, err = rc.resolve(from, ch.to, nil, taken); err != nil {
+			return "", err
+		}
+	}
+
 	d := withDetail(detail)
 	if ch.failed {
 		d.Set("next", nil)
 	} else {
-		d.Set("next", ch.to)
+		if h.ok {
+			d.Set("next", h.to)
+		} else {
+			d.Set("next", nil)
+		}
 		if ch.branch >= 0 {
 			d.Set("branch", float64(ch.branch))
 		}
 	}
+	h.addExtra(d)
 	done.RunID = rc.run.ID
 	if err := rc.appendTransition(done, d); err != nil {
 		return "", err
@@ -133,7 +153,10 @@ func (rc *runc) advance(from store.StageRun, outcome string, done store.Transiti
 		why.Set("error", ch.problem)
 		return "", rc.failRun("guard_error", engineActor, why)
 	}
-	return ch.to, rc.enter(ch.to, engineActor)
+	if !h.ok {
+		return "", rc.failRun("exhausted_no_failed_end", engineActor, object("stage", from.Stage))
+	}
+	return h.to, rc.enter(h.to, engineActor)
 }
 
 // choose is the first branch of next whose guard holds. A guard that does

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
@@ -33,11 +34,15 @@ func policyOf(stage format.Stage) attemptPolicy {
 	return attemptPolicy{}
 }
 
-// exhaustedTarget is where a stage goes once its retries are used up: its
-// on_exhausted, else the definition's first failed end, if it has one.
-func exhaustedTarget(def *format.Definition, p attemptPolicy) (string, bool) {
+// exhaustedTarget is where the stage stageID goes once its retries are
+// used up: its on_exhausted, else the supervisor when the stage defaults to
+// it, else the definition's first failed end, if it has one.
+func exhaustedTarget(def *format.Definition, stageID string, p attemptPolicy) (string, bool) {
 	if p.onExhausted != nil {
 		return *p.onExhausted, true
+	}
+	if defaultsToSupervisor(def, stageID) {
+		return format.TargetSupervisor, true
 	}
 	return format.FailedEnd(def)
 }
@@ -87,20 +92,25 @@ func (rc *runc) endAttempt(sr store.StageRun, p attemptPolicy, ending store.Endi
 		_, err = rc.submit(sr.Stage, sr.Visit, sr.RetryIndex+1, actor)
 		return err
 	}
-	target, ok := exhaustedTarget(rc.pin.def, p)
-	d.Set("exhausted", true)
+	target, ok := exhaustedTarget(rc.pin.def, sr.Stage, p)
+	h := hop{to: target, ok: ok}
 	if ok {
-		d.Set("next", target)
-	} else {
-		d.Set("next", nil)
+		// An attempt that ended without an ending hands off under its event.
+		recorded := cmp.Or(string(ending), event)
+		var err error
+		if h, err = rc.resolve(sr, target, &recorded, nil); err != nil {
+			return err
+		}
 	}
+	d.Set("exhausted", true)
+	h.setNext(d)
 	if err := rc.appendTransition(done, d); err != nil {
 		return err
 	}
-	if !ok {
+	if !h.ok {
 		return rc.failRun("exhausted_no_failed_end", actor, object("stage", sr.Stage))
 	}
-	return rc.enter(target, actor)
+	return rc.enter(h.to, actor)
 }
 
 // continueAttempt sends the attempt sr back for a continuation turn in the

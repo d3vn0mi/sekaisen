@@ -131,7 +131,8 @@ func (rc *runc) openGate(sr *store.StageRun, stage *format.GateStage) error {
 	return nil
 }
 
-// timeOutGate ends a gate whose timeout passed and takes its next edge.
+// timeOutGate ends a gate whose timeout passed and takes its next edge,
+// which may hand the run off to the supervisor.
 func (rc *runc) timeOutGate(sr store.StageRun, gate store.Gate, next string, timeoutAt time.Time) error {
 	from := sr.State
 	sr.Ending = store.EndingTimeout
@@ -147,11 +148,20 @@ func (rc *runc) timeOutGate(sr store.StageRun, gate store.Gate, next string, tim
 	if err := rc.withRunStatus(store.RunWorking); err != nil {
 		return err
 	}
-	if err := rc.appendTransition(stageTransition(sr, from, store.StateFailed, "gate_timeout", engineActor),
-		object("timeoutAt", millis(timeoutAt), "next", next)); err != nil {
+	ending := string(store.EndingTimeout)
+	h, err := rc.resolve(sr, next, &ending, nil)
+	if err != nil {
 		return err
 	}
-	return rc.enter(next, engineActor)
+	d := object("timeoutAt", millis(timeoutAt))
+	h.setNext(d)
+	if err := rc.appendTransition(stageTransition(sr, from, store.StateFailed, "gate_timeout", engineActor), d); err != nil {
+		return err
+	}
+	if !h.ok {
+		return rc.failRun("exhausted_no_failed_end", engineActor, object("stage", sr.Stage))
+	}
+	return rc.enter(h.to, engineActor)
 }
 
 // remind writes a gate_reminder transition and schedules the next one. An
