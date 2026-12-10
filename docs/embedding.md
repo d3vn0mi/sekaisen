@@ -7,6 +7,10 @@ ideas behind it are in [the design](design.md), the harness interface in [the ad
 reference](adapter.md), the PostgreSQL store in [the store](store.md), and the commands that read the
 same store in [the CLI](cli.md).
 
+A host whose pipelines need no Go functions of its own (agent stages, operator gates, waits and
+ends) and whose agents run on OpenClaw need not write one: [`sekaisen serve`](serve.md) is such a
+host, configured by a file, with a control socket for the operators.
+
 The Go blocks on this page are copies of example files in the repository, which `go test` compiles,
 and runs where they have an `// Output:` line. The whole host is at [the end](#the-whole-host).
 
@@ -149,6 +153,7 @@ options themselves.
 | `Scheduler` | `scheduler.Default()` | Which submitted agent stage runs start a turn: one working stage run per agent per session key, and no more turns than the harness's `MaxConcurrent` |
 | `NewID` | random ids | Ids for runs (`r_…`) and stage runs (`s_…`) |
 | `OnError` | a line on stderr, prefixed `sekaisen: ` | What the engine could not do and carried on past |
+| `CompletionTools` | `stage_complete` and `stage_progress` | The names of the two completion tools as the agent sees them (`engine.CompletionTools{Complete, Progress}`; an empty one keeps its default): the brief's footer names them, and `StartTurn.Tools` lists them. Each matches `^[A-Za-z0-9_.:-]{1,64}$` and the two differ; `engine.CheckCompletionTools` makes the same check before `New` does |
 
 Without a `TokenSecret`, a turn resent after a restart carries a new token under a new turn key, so
 a host that keeps its runs gives one, read from a file only it can read.
@@ -167,6 +172,13 @@ a host that keeps its runs gives one, read from a file only it can read.
   the example does, lets the host stop on a failure before it serves anything.
 - `Engine.Tick(ctx)` makes one pass, for a host that drives the engine from its own loop instead of
   `Run`.
+- `Engine.Wake()` asks `Run` for a pass now rather than at the next interval, as after a
+  `StartRun`, so the first stage goes out at once. A pass already in flight may have read the work
+  before it was committed, so `Run` makes one more pass after it. It never blocks, and without a `Run`
+  loop it does nothing.
+- `Engine.LastTick()` is when the last pass ended, by the engine's clock (zero before the first), and
+  `Engine.TickAge()` how long ago that was by the wall clock, with false before the first pass. A host
+  watches the age to see that the engine still ticks.
 - `Engine.Resettle(ctx)` settles the turns in flight again, as after a restart of the harness under a
   running engine; a host calls it when its harness says so (see [the OpenClaw
   adapter](openclaw.md#run-reconnected-and-engineresettle)).
@@ -181,13 +193,16 @@ once.
 | `StartRun(ctx, pipelineID, inputs, engine.StartOptions{Priority, Actor})` | Starts a run of the source's current version and returns its id. The inputs must validate against the definition's input schema |
 | `ResolveGate(ctx, engine.GateAnswer{StageRunID, Outcome, By, Note})` | Answers an open operator gate with one of its outcomes; `By` names who answered |
 | `Cancel(ctx, runID, actor)` | Cancels a run that has not ended: its live stage run is canceled, the turn is aborted where the harness can, and the definition's `on_cancel` action, when it names one, runs once |
+| `CancelWith(ctx, runID, actor, engine.CancelOptions{Reason})` | `Cancel`, with a reason of at most 4096 bytes kept as `reason` in the detail of `run_canceled` |
+| `Runs(ctx, store.RunFilter{...})` | Lists the runs the filter selects, by status and pipeline, up to its `Limit` (at least 1), in the order it asks for |
 | `Status(ctx, runID)` | Reads the run, its live stage run, that stage run's gate, and its last 20 transitions, oldest first |
 | `Complete(ctx, engine.CompleteParams{...})`, `Progress(ctx, engine.ProgressParams{...})` | The completion contract (see [the adapter reference](adapter.md#the-completion-contract)); `completion.Tools(eng)` wraps both as tools |
 
 A refused call returns an error wrapping one of `engine.ErrInvalid` (bad arguments, inputs that do
 not validate, a pipeline with no definition or one with problems, a provider policy other than
 `fleet` on a harness that cannot report which provider ran a turn, a completion-only engine asked to
-start a run), `engine.ErrUnknownRun`, `engine.ErrRunEnded` (canceling a run that has ended) or
+start a run, a `Runs` limit below 1 or an unknown status, a cancel reason over 4096 bytes),
+`engine.ErrUnknownRun`, `engine.ErrRunEnded` (canceling a run that has ended) or
 `engine.ErrGate` (answering a stage run that is not an open operator gate). Any other error is the
 store's, the harness's when `StartRun` cannot read its capabilities for such a policy, or that of a
 stored definition whose pipeline file and briefs no longer load to its hash; a transaction that
@@ -204,7 +219,7 @@ has committed, and returns a function that stops the calls:
 
 | Event | When |
 |---|---|
-| `engine.StageChanged` | A stage run changed state |
+| `engine.StageChanged` | A stage run changed state. On the supervisor's new stage run that a hand-off entered, `Handoff` is set: the stage that handed off, its stage run, and the ending or the outcome it ended with (see [the supervisor](format.md#the-hand-off)); nil otherwise |
 | `engine.GateOpened` | A gate began waiting, with its rendered prompt and its outcomes |
 | `engine.GateReminder` | An operator gate is still open past its timeout |
 | `engine.RunEnded` | A run ended, with its status and the stage it ended in |

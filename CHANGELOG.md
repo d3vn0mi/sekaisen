@@ -9,6 +9,48 @@ a new `format` number.
 
 ## [Unreleased]
 
+### Added
+
+- The pipeline-wide supervisor, in format 1: a pipeline may name one `agent` stage as its
+  `supervisor` (a stage id, or `{ stage, max }` with a budget of 5 hand-offs by default). A stage
+  exhausted with no `on_exhausted` of its own, or any target that says `$supervisor`, hands the run
+  to it; it can send the run back into the stage that handed off with `$resume`, as a new visit,
+  rewind it to an earlier stage, or ask a person, with a note that opens the stage's next brief. The
+  `handoff.*` placeholders give it the failing stage, its ending or outcome, the reason, the
+  attempts and the fields. Every entry into the supervisor counts against the run's budget, and the
+  hand-off past it goes to the stage's own `on_exhausted` or the first `failed` end. A definition
+  without `supervisor` behaves as before. `schema/format-1.json`, `checks`, the engine, `render` and
+  `simulate` follow it. Documented in [`docs/format.md`](docs/format.md#the-supervisor).
+- `serve` and `sekaisen serve`: the engine as a service beside an OpenClaw gateway, configured by one
+  YAML file, on the PostgreSQL store and the default scheduler, with every pipeline of a folder
+  checked at start and reloaded on `SIGHUP` (a running run keeps its version; a new version that
+  fails its checks keeps the last good one). It owns a control socket, HTTP with JSON on a Unix
+  socket closed to every other user, runs a notify command with each `gate_opened`,
+  `gate_reminder`, `handoff` and `run_ended` event as JSON on its stdin, and logs the first turn it
+  reads with whether its task-ledger row was seen. Documented in [`docs/serve.md`](docs/serve.md).
+- The operator commands `sekaisen pipelines`, `start`, `cancel`, `resolve` and `reload`, thin clients
+  of `serve`'s control socket, each change recorded with its actor. Documented in
+  [`docs/cli.md`](docs/cli.md#the-operator-commands).
+- `sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]`: the operator tools
+  `pipeline_list`, `pipeline_status`, `pipeline_start`, `pipeline_cancel`, `gate_resolve` and
+  `pipeline_reload` over the control socket, with no database credential; `--read-only` serves the
+  first two.
+- The completion tools' names are the host's: `engine.Options.CompletionTools` (and
+  `gateway.completion_tool` in `serve`) sets the names the brief's footer and `StartTurn.Tools`
+  give, `stage_complete` and `stage_progress` by default, checked by `engine.CheckCompletionTools`.
+- `engine`: `Wake`, `LastTick`, `TickAge`, `Runs`, and `CancelWith` with `CancelOptions{Reason}`,
+  the reason kept in the detail of `run_canceled`; `StageChanged.Handoff` marks the supervisor's stage
+  run a hand-off entered.
+- `adapter/openclaw`: `Adapter.State()` (connected, paired, the pairing request waiting for
+  approval) and `Options.OnLedgerRead`, told of each turn read with whether a ledger row carried it;
+  reports dropped behind a slow callback are told through `OnError`.
+
+### Changed
+
+- `conformance`: thirteen cases, four of them for the supervisor (`supervisor-budget`,
+  `supervisor-exhausted`, `supervisor-resume`, `supervisor-rewind`).
+- `sekaisen` ends a command's context on `SIGINT` and `SIGTERM`, so `serve` stops cleanly.
+
 ### Fixed
 
 - The release workflow publishes the tag's CHANGELOG.md section as the release notes. 0.1.0-rc.1 was

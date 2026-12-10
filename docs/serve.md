@@ -1,0 +1,533 @@
+# Running pipelines with `serve`
+
+`sekaisen serve` runs the engine as a service beside an [OpenClaw](openclaw.md) gateway, configured
+by one file, so a team can run pipelines without writing a Go program. It opens the PostgreSQL
+store, loads every pipeline in a folder, drives the gateway through the OpenClaw adapter, and owns a
+local control socket. Operators start, inspect, cancel and answer runs through that socket, with the
+`sekaisen` operator commands or with the operator tools of `sekaisen-mcp`. A command of the host's
+choosing hears when a gate waits, when a run is handed to its supervisor and when a run ends.
+
+A host that registers its own checks, actions or facts in Go still embeds the engine (see
+[embedding the engine](embedding.md)); `serve` runs the same engine with the wiring of
+[the host example](openclaw.md#the-host-wiring), and nothing more.
+
+## What it runs
+
+`serve` checks each pipeline against an empty host registry and the adapter's capabilities, so it
+runs pipelines whose stages are `agent` stages, operator gates, `wait` stages and `end` stages, with a
+[supervisor](format.md#the-supervisor) if they name one. A pipeline is refused, with its findings,
+when:
+
+- it has a `check` or `action` stage, or a poll gate: their check, action or fact names a host
+  function `serve` does not have;
+- it sets `providers: subscription` or `providers: allow`, which the OpenClaw adapter cannot hold
+  (see [provider policy](openclaw.md#provider-policy));
+- any other check reports an error, as `sekaisen check` would, with the turn cap compared against
+  `gateway.turn_cap`.
+
+## The configuration
+
+`serve` reads one YAML file, named with `--config`. Unknown keys are refused, the file holds one
+document, and every path is absolute. The example is at `~/.config/sekaisen/serve.yaml` for a
+user named `demo`, who owns `/srv/demo`:
+
+```yaml
+store:
+  dsn: "host=/run/postgresql dbname=demo user=demo_owner"   # no password: peer or a passfile
+  schema: demo
+  harness: openclaw@demo
+token_secret_file: /srv/demo/sekaisen/token-secret
+pipelines_dir: /srv/demo/pipelines
+gateway:
+  url: ws://127.0.0.1:18789
+  identity: /srv/demo/sekaisen/device.key
+  device_token: /srv/demo/sekaisen/device.token
+  bootstrap_token: /srv/demo/sekaisen/gateway.token
+  agents: [planner, builder, verifier, operator]
+  turn_cap: 90m
+  completion_tool: stage_complete
+  resettle_on_reconnect: false
+scheduler:
+  wip: { builder: 1, verifier: 1 }
+control:
+  socket: /run/user/1000/sekaisen/control.sock
+notify:
+  command: [/usr/local/bin/pipeline-notify]
+  timeout: 30s
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `store.dsn` | required | The PostgreSQL connection string `serve` connects with, as the role that owns the schema. It must not carry a password (or an `sslpassword`), and `PGPASSWORD` must not be set: the credentials come from peer authentication or a passfile (`PGPASSFILE`) |
+| `store.schema` | `sekaisen` | The schema; `pgstore.Open` creates or migrates it at start (see [the store](store.md)) |
+| `store.harness` | required | The harness instance the schema is bound to, such as `openclaw@demo` |
+| `token_secret_file` | required | The file the completion tokens are derived from (`engine.Options.TokenSecret`). It must exist, be a regular file closed to group and others, and hold at least 32 bytes. It is read once, at start |
+| `pipelines_dir` | required | The [pipelines folder](#the-pipelines-folder); it must exist |
+| `gateway.url` | required | The gateway's WebSocket address: `ws://` on a loopback host, else `wss://` |
+| `gateway.identity` | required | The device identity file, created on the first run |
+| `gateway.device_token` | required | The device token file, written once the gateway issues one after pairing |
+| `gateway.bootstrap_token` | required | The gateway token file, used only while there is no device token |
+| `gateway.agents` | required | The agents pipelines may use; at least one, none empty |
+| `gateway.turn_cap` | `90m` | The longest turn (`openclaw.Options.TurnCap`); a duration such as `90m` |
+| `gateway.completion_tool` | `stage_complete` | The name the brief's footer gives the completion tool, as the agent sees it (see [the completion tools' names](#the-completion-tools-names)) |
+| `gateway.completion_progress_tool` | `stage_progress` | The same for the progress tool |
+| `gateway.resettle_on_reconnect` | `false` | Settle the turns in flight again on each reconnect; set it only after [the rollout check](#the-rollout-check) |
+| `scheduler.wip` | 1 per agent | How many stage runs of each agent may work at once, by agent; each at least 1 |
+| `control.socket` | required | The path of the [control socket](#the-control-socket) |
+| `notify` | none | The [notify command](#the-notify-command); left out, nothing is run |
+| `notify.command` | required with `notify` | The program and its arguments, as a list; the program is an absolute path |
+| `notify.timeout` | `30s` | How long one run of the command may take; `0s` is the default too |
+
+The three gateway files are the [credential files](openclaw.md#pairing-and-the-credential-files) of
+the adapter. Their keys are required, but a file need not exist yet: the adapter writes the identity
+and the device token itself, so their folder must be writable by `serve`. A credential file that
+exists must be a regular file closed to group and others (mode 0600); a link to an open file is
+refused too. `serve` checks these files by their mode and size and never reads them into a message.
+
+The two tool names match `^[A-Za-z0-9_.:-]{1,64}$` and must differ. A configuration that is
+refused prints every problem in one line, `sekaisen: serve: the configuration is refused: <problem>;
+<problem>`, and exits 1. No message quotes the connection string or a value it refuses.
+
+What the file does not set keeps its default: the engine ticks every 5 seconds with a call timeout of
+30 seconds, and the adapter allows 8 turns at once, counts `claude-cli` as the subscription
+provider, waits 10 seconds for a gateway answer and reconnects with a backoff from 1 to 30 seconds.
+The configuration is read once, at start; a change to it needs a restart.
+
+## Starting and stopping
+
+```text
+sekaisen serve --config <file>
+```
+
+`serve` starts in this order, and a step that fails stops the start before the next one, with exit 1:
+
+1. It reads and checks the configuration (above).
+2. It reads the token secret.
+3. It opens the connection pool and the store with `pgstore.Open`, which creates or migrates the
+   schema and binds it to `store.harness`.
+4. It builds the OpenClaw adapter, which connects to nothing yet, and reads its capabilities.
+5. It loads the pipelines folder against those capabilities, and logs each pipeline as `ready` or
+   `refused`.
+6. It starts the adapter, which connects to the gateway and keeps reconnecting from then on.
+7. It builds the engine, and subscribes the notify command to its events.
+8. It reconciles the turns that were in flight when it last stopped (`Engine.Reconcile`).
+9. It opens the control socket.
+10. It runs the engine until it is stopped, and watches the adapter's reconnects.
+
+The adapter connects before the engine reconciles, so a turn in flight is read from the gateway at
+once rather than waited on. A gateway that cannot be reached does not stop the start: the adapter
+keeps trying, the health call reports it, and a turn that cannot be read is left to the engine's
+ticks. A gateway credential file that cannot be used, or a gateway that speaks another protocol
+version, stops `serve` with `serve: the gateway: <error>` and exit 1.
+
+**Signals.** `SIGTERM` or `SIGINT` stops `serve`: the engine stops dispatching, the control calls in
+flight get up to 10 seconds to finish, the notify command in flight runs to its end or its timeout,
+events still waiting are dropped with a line in the log, and `serve` exits 0 once the store calls in
+flight have ended. Its longest stop is therefore 10 seconds + 2 × `notify.timeout` + 1 second (71
+seconds with the default timeout): the event in flight may first read the store, then run the
+command, each bounded by the timeout. `SIGHUP` reloads the pipelines folder, and nothing else.
+
+| Code | When |
+|---|---|
+| 0 | Stopped by `SIGTERM` or `SIGINT`; also `--help` |
+| 1 | The configuration, the token secret, the store, the pipelines folder or the control socket is unusable at start; reconciling failed; the gateway adapter or the control socket stopped on an error it cannot mend |
+| 2 | A usage error: no `--config`, an unknown option or an extra argument |
+
+**The log.** `serve` writes one line per event to stderr: the time, the level and the message, then
+`key=value` pairs:
+
+```text
+time=2026-12-10T09:00:00.000Z level=INFO msg="pipelines loaded: release v1 ready, review refused"
+time=2026-12-10T09:00:00.000Z level=WARN msg="pipeline review: action demo.publish is not registered by the host" ready=false
+time=2026-12-10T09:00:00.120Z level=INFO msg=serving control=/run/user/1000/sekaisen/control.sock
+time=2026-12-10T09:00:12.480Z level=INFO msg="ledger row seen for r_4QJ7WZ2K9M1X:draft:1"
+```
+
+No line holds a credential, the connection string or any part of it the database driver quotes.
+An error the engine or the adapter carried on past is a `WARN` line, the adapter's prefixed
+`openclaw: `.
+
+## The pipelines folder
+
+Each pipeline is a folder of `pipelines_dir`, named by the pipeline's id, with its `pipeline.yaml`
+and the briefs it names:
+
+```text
+pipelines/
+  release/
+    pipeline.yaml
+    briefs/
+      build.md
+      verify.md
+```
+
+Each `pipeline.yaml` is loaded with `format.Load` and checked with `checks.Run` (see
+[what it runs](#what-it-runs)). A pipeline with an error finding is refused: it is logged with its
+findings, the control API lists it as `refused`, and a start of it is refused with the findings'
+messages. The others load. Folders whose name starts with `.` and plain files in `pipelines_dir`
+are ignored. A pipeline is also refused, with a finding of the check `folder`, when its folder has
+no `pipeline.yaml`, when its folder or its `pipeline.yaml` is a link that leads outside the
+pipelines folder or its own folder, or when its `id` is not its folder's name.
+
+**Reloading.** `SIGHUP`, `sekaisen reload` and the control call `POST /v1/reload` read the folder
+again. A pipeline whose new version passes its checks replaces the old one for runs that start from
+then on. A run already started keeps the version it started on: the engine pinned it in the store.
+A new version that fails its checks leaves the last good version in place; the pipeline stays
+`ready`, and its findings start with `a newer version was refused; version <n> stays in place`,
+followed by the new version's own. A folder that was removed takes its pipeline out of the list,
+and new runs of it are refused; its runs already started go on. The folder is never watched: a
+half-written file is read only when someone asks.
+
+A pipeline's `version` in the control API counts the versions `serve` has made current since it
+started, from 1; a reload that finds the same file does not count. It is not the `version:` field
+of the file. The hash names the version exactly.
+
+## The control socket
+
+`serve` answers HTTP/1.1 with JSON bodies on the Unix socket `control.socket`. **Whoever can connect
+to the socket is an operator:** they can start, cancel and answer every run of every pipeline. So:
+
+- The socket's folder must belong to the user `serve` runs as, and be closed to group and others
+  (mode 0700); it must not be a link. A folder that does not exist is created with mode 0700. A
+  folder that is open, owned by another user, or a link is refused, never changed.
+- The socket itself is mode 0600, so only that user and root can connect.
+- `serve` holds an exclusive lock on `<socket>.lock` while it runs. A second `serve` on the same
+  socket is refused (`another process holds the control socket's lock …; is serve already
+  running?`). A socket file left by a `serve` that was killed is removed at the next start; one that
+  another process answers on, or a file that is not a socket, is refused and left alone. The socket is
+  removed when `serve` stops; the lock file stays.
+
+Every call that changes something takes an `actor`, which the engine records in the run's
+transition log. The socket does not check it: an actor is what the caller says it is, so it names
+who asked, not who may ask. A reload writes no transition; its actor is in the log line
+`reload by <actor>: …` (`sighup` for the signal).
+
+| Call | Request body | Answer |
+|---|---|---|
+| `GET /v1/pipelines` | | `{"pipelines": [{id, version, hash, state, findings}]}`, `state` being `ready` or `refused` |
+| `POST /v1/runs` | `{pipeline, inputs?, priority?, actor}` | `{"run_id": "r_…"}` |
+| `GET /v1/runs?status=&pipeline=&limit=` | | `{"runs": [...]}`, newest first |
+| `GET /v1/runs/{id}` | | `{run, live, gate, transitions}`: the run, its live stage run, that stage run's gate and its last 20 transitions, oldest first |
+| `POST /v1/runs/{id}/cancel` | `{actor, reason?}` | `{}` |
+| `POST /v1/runs/{id}/gate` | `{outcome, actor, note?}` | `{}`; answers the run's open operator gate |
+| `POST /v1/reload` | `{actor}` | The pipelines, as `GET /v1/pipelines` |
+| `GET /v1/health` | | `{store, gateway, tick_age_ms}` (below) |
+
+- A start wakes the engine, so the first stage goes out at once rather than at the next tick. The
+  `inputs` must validate against the pipeline's input schema.
+- `status` takes `working`, `input_required`, `completed`, `failed` or `canceled`, repeated or
+  joined by commas; `limit` is 50 when absent, and from 1 to 200.
+- A cancel's `reason` is at most 4096 bytes and is kept as `reason` in the detail of `run_canceled`.
+  A gate's `note` is at most 64 KiB.
+- A body is one JSON object of at most 1 MiB, with no field the call does not take.
+- Stage runs show no token hash and no harness session or turn key.
+
+A refusal is `{"error": {"kind", "message"}}`:
+
+| Kind | Status | When |
+|---|---|---|
+| `invalid` | 400 | A bad body or query, no actor, an unknown pipeline or call, inputs that do not validate, an outcome the gate does not declare |
+| `unknown_run` | 404 | No run with that id |
+| `run_ended` | 409 | The run has ended |
+| `gate` | 409 | The run has no open operator gate |
+| `refused` | 503 | The pipeline is refused, or the store failed. A store failure answers `the store is unavailable`, and its error goes to the log as `control <call>: <error>` |
+
+A fault of `serve` itself answers 500 with the kind `refused` and `the server could not answer;
+see serve's log`.
+
+`curl` reaches the socket directly, which is the way to read the health:
+
+```sh
+curl --unix-socket /run/user/1000/sekaisen/control.sock http://serve/v1/health
+```
+
+```json
+{"store":{"ok":true},"gateway":{"connected":true,"paired":true,"first_read":{"idempotency_key":"r_4QJ7WZ2K9M1X:draft:1","ledger_row":true}},"tick_age_ms":1840}
+```
+
+- `store.ok` is whether the store answered within 2 seconds; when it did not, `store.error` says so
+  and the log has the detail.
+- `gateway.connected` is whether the adapter holds a live connection, `gateway.paired` whether the
+  gateway has accepted the device, and `gateway.pairing_request` the request id to approve with
+  `openclaw devices approve <id>` while the pairing waits.
+- `gateway.first_read` is [the rollout check](#the-rollout-check), once there is a read to report.
+- `tick_age_ms` is how long ago the engine's last pass ended, by the wall clock; -1 before the first.
+  A value that keeps growing past a few tick intervals means the engine is stuck.
+
+## The operator commands
+
+The `sekaisen` command line calls the socket; it holds no database credential. Every flag and
+output is in [the command line](cli.md#the-operator-commands).
+
+```text
+sekaisen pipelines --control <socket> [--json]
+sekaisen start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]
+sekaisen cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]
+sekaisen resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]
+sekaisen reload --control <socket> [--actor <name>]
+```
+
+`--actor` is the OS user's name when absent. `sekaisen runs` and `sekaisen status` read the store
+directly, as before, and need no `serve`.
+
+## MCP entries for an OpenClaw gateway
+
+`sekaisen-mcp` serves one of two sets of tools, never both, so a host can give them to different
+agents:
+
+- **The stage tools**, `stage_complete` and `stage_progress`, for the agents that run stages. This
+  entry connects to the store as the agent-facing role, and needs no socket (see
+  [`sekaisen-mcp`](openclaw.md#completion-through-sekaisen-mcp)). Its `--schema` and `--harness`
+  are `serve`'s `store.schema` and `store.harness`, and its `--owner` is the role `serve` connects
+  as.
+- **The operator tools**, with `--operator`, for an agent that acts for an operator. This entry
+  calls the control socket and holds no database credential: its power is the socket's, so it works
+  only when it runs as a user that can connect (see [a separate user](#a-separate-user-for-serve)).
+- **The read-only operator tools**, with `--operator --read-only`: only `pipeline_list` and
+  `pipeline_status`.
+
+In the gateway's configuration, under `mcp.servers`, the three entries read:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "sekaisen": {
+        "command": "/usr/local/bin/sekaisen-mcp",
+        "args": ["--store", "host=/run/postgresql dbname=demo user=demo_agent",
+                 "--schema", "demo", "--harness", "openclaw@demo", "--owner", "demo_owner"]
+      },
+      "sekaisen-operator": {
+        "command": "/usr/local/bin/sekaisen-mcp",
+        "args": ["--operator", "--control", "/run/user/1000/sekaisen/control.sock", "--actor", "operator"]
+      },
+      "sekaisen-watch": {
+        "command": "/usr/local/bin/sekaisen-mcp",
+        "args": ["--operator", "--control", "/run/user/1000/sekaisen/control.sock", "--actor", "operator",
+                 "--read-only"]
+      }
+    }
+  }
+}
+```
+
+Which agent holds which entry is the gateway's own configuration. Add `--agent <id>` to a stage
+tools entry that serves one agent, so it cannot complete another agent's stage.
+
+| Tool | Arguments | With `--read-only` |
+|---|---|---|
+| `pipeline_list` | `{}` | yes |
+| `pipeline_status` | `{run_id?}`: one run, or the live runs (`working` and `input_required`, at most 200) | yes |
+| `pipeline_start` | `{pipeline, inputs}`, `inputs` an object | no |
+| `pipeline_cancel` | `{run_id, reason}`, `reason` not blank | no |
+| `gate_resolve` | `{run_id, outcome, note?}` | no |
+| `pipeline_reload` | `{}` | no |
+
+No tool takes an actor: every change is recorded as the entry's `--actor`. A refusal of the control
+API is a tool error, `<kind>: <message>`. A socket that cannot be reached, or an answer that cannot
+be read, is the fixed tool error `the control socket did not give a usable answer; read the run's
+status before repeating a call that changes it`: a start or a cancel may have taken effect. The
+socket is dialled for each call, so a restart of `serve` needs no restart of `sekaisen-mcp`.
+
+### The completion tools' names
+
+The brief's footer tells the agent which tool to call, `stage_complete` by default (see
+[the footer](format.md#the-footer)). If the gateway shows an MCP server's tools to the agent under
+other names, for instance prefixed with the server's name, set `gateway.completion_tool` and
+`gateway.completion_progress_tool` to the names the agent sees, such as `sekaisen__stage_complete`
+and `sekaisen__stage_progress`. `openclaw mcp probe <name>` lists a server's tools. `sekaisen-mcp`
+itself always serves `stage_complete` and `stage_progress`; only the names in the brief change.
+
+## The notify command
+
+When `notify` is set, `serve` runs `notify.command` once per event, with the event as one JSON
+object and a newline on its stdin, and nothing added to its command line:
+
+| Event | When |
+|---|---|
+| `gate_opened` | An operator gate opens. A gate first seen at or past its timeout is announced by its first reminder instead |
+| `gate_reminder` | An operator gate without `on_timeout` is still open at its timeout, then every `remind` |
+| `handoff` | A hand-off enters the [supervisor](format.md#the-supervisor); a retry of the supervisor is not one |
+| `run_ended` | A run ends: completed, failed or canceled |
+
+```json
+{"event":"gate_opened","run":"r_4QJ7WZ2K9M1X","stage":"approve","stage_run":"s_8D2NFX0QK7TB","prompt":"Ship release 1.0?","outcomes":["approved","rejected"],"timeout_at":"2026-12-11T09:00:00Z"}
+{"event":"gate_reminder","run":"r_4QJ7WZ2K9M1X","stage":"approve","stage_run":"s_8D2NFX0QK7TB","prompt":"Ship release 1.0?","outcomes":["approved","rejected"],"timeout_at":"2026-12-11T09:00:00Z","reminder":1}
+{"event":"handoff","run":"r_4QJ7WZ2K9M1X","stage":"build","stage_run":"s_1M5RJ3WC6P0H","supervisor":"operate","outcome":"blocked","reason":"the build server is down"}
+{"event":"run_ended","run":"r_4QJ7WZ2K9M1X","stage":"done","status":"completed"}
+```
+
+| Key | Events | Value |
+|---|---|---|
+| `event` | all | The event's name |
+| `run` | all | The run's id |
+| `stage` | all | The gate's stage; for `handoff`, the stage that handed off; for `run_ended`, the end stage |
+| `stage_run` | gates, `handoff` | The gate's stage run; for `handoff`, the stage run that handed off |
+| `prompt`, `outcomes` | gates | The gate's rendered prompt, when it has one, and its outcomes |
+| `timeout_at` | gates | When the gate times out, or reminds first, as an RFC 3339 time in UTC; on `gate_reminder`, the gate's deadline as of the notification |
+| `reminder` | `gate_reminder` | Which reminder this is, from 1 |
+| `supervisor` | `handoff` | The supervisor's stage |
+| `ending`, `outcome` | `handoff` | The ending or the outcome the stage handed off with; at most one is present |
+| `reason` | `handoff` | The outcome's `reason` field when it has one, else the error the move recorded |
+| `status` | `run_ended` | `completed`, `failed` or `canceled` |
+
+A key without a value is left out. Before the command runs, `serve` reads `timeout_at` or `reason`
+from the store, within `notify.timeout`; when that read fails, the event is sent without them and
+the log says so.
+
+The command runs with:
+
+- `serve`'s environment, minus every variable whose name holds `TOKEN`, `SECRET`, `PASSWORD` or
+  `KEY`, in any case;
+- `/` as its working folder;
+- its own process group. At `notify.timeout` the whole group is killed, and so is anything the
+  command left running in its group when it exits.
+
+Commands run one at a time, in the order of the events, never slowing the engine: an event waits in
+a queue of at most 1000, and when the queue is full the oldest is dropped. Each run is logged, as
+`notify ran` or `notify failed`, with the event, the run, how long it took, its exit status (`timed
+out after <timeout>; its process group was killed` past the timeout) and the first 2 KiB of its
+stderr. A failed command is not retried. Dropped events are logged at most once a minute, with the
+count and the oldest dropped event and run.
+
+## The rollout check
+
+A turn the gateway accepted but never wrote to its task ledger reads `unknown`. With
+`gateway.resettle_on_reconnect: true`, every reconnect would end such turns `lost` (see
+[`Engine.Resettle`](openclaw.md#run-reconnected-and-engineresettle)). So `serve` starts with it
+`false`, and shows the evidence for switching it on:
+
+- The first turn `serve` reads from the gateway after it starts is logged: `ledger row seen for
+  <idempotency key>` when its task-ledger row carried it, or `no ledger row for <idempotency key>: the
+  read was unknown` with why.
+- `GET /v1/health` reports the same read as `gateway.first_read`: `{idempotency_key, ledger_row}`.
+- While the setting is `false`, each reconnect is logged as `reconnected to the gateway; the turns in
+  flight were not settled again`, with the reason.
+
+Run one pipeline with an agent stage. Once the log shows `ledger row seen for` (or the health shows
+`"ledger_row": true`), set `resettle_on_reconnect: true` and restart `serve`. Each reconnect then
+logs `reconnected to the gateway; settling the turns in flight again`.
+
+## Running it under systemd
+
+A user unit, at `~/.config/systemd/user/sekaisen.service`, runs `serve` as the user who operates it:
+
+```ini
+[Unit]
+Description=sekaisen serve
+
+[Service]
+ExecStart=/usr/local/bin/sekaisen serve --config %h/.config/sekaisen/serve.yaml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+# 10 s for the control calls in flight, 2 x notify.timeout (30 s) for the event in flight, 1 s
+TimeoutStopSec=80s
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now sekaisen
+systemctl --user reload sekaisen      # read the pipelines folder again
+journalctl --user -u sekaisen         # the log
+loginctl enable-linger "$USER"        # keep it running without a login session
+```
+
+`control.socket` must be a literal path in the configuration (`%t` is not expanded there):
+`/run/user/<uid>/sekaisen/control.sock` is the user's runtime folder. Set `TimeoutStopSec` to at
+least 10 seconds + 2 × `notify.timeout` + 1 second, so systemd does not kill a stop that is still
+within its bounds.
+
+**A same-user set-up gives every process of that user operator power.** Any program running as the
+user `serve` runs as can connect to the control socket, and to the database as the owner role. When
+the gateway's agents run as that user too, an agent with a shell can start, cancel and answer runs,
+and write the schema as its owner. Use it for a single person's machine; for anything shared, run
+`serve` as a user of its own.
+
+## A separate user for `serve`
+
+In production, `serve` runs as a system user of its own, here `sekaisen`, that no agent runs as.
+The gateway and its agents run as another user. The control socket admits only `sekaisen` and root,
+and the owner role's credentials are reachable only by `sekaisen`.
+
+A system unit, at `/etc/systemd/system/sekaisen.service`:
+
+```ini
+[Unit]
+Description=sekaisen serve
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=sekaisen
+Group=sekaisen
+ExecStart=/usr/local/bin/sekaisen serve --config /etc/sekaisen/serve.yaml
+ExecReload=/bin/kill -HUP $MAINPID
+RuntimeDirectory=sekaisen
+RuntimeDirectoryMode=0700
+StateDirectory=sekaisen
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=80s
+
+[Install]
+WantedBy=multi-user.target
+```
+
+with, in `/etc/sekaisen/serve.yaml`:
+
+```yaml
+store:
+  dsn: "host=/run/postgresql dbname=demo user=demo_owner"
+  schema: demo
+  harness: openclaw@demo
+token_secret_file: /var/lib/sekaisen/token-secret
+pipelines_dir: /srv/pipelines
+gateway:
+  url: ws://127.0.0.1:18789
+  identity: /var/lib/sekaisen/device.key
+  device_token: /var/lib/sekaisen/device.token
+  bootstrap_token: /var/lib/sekaisen/gateway.token
+  agents: [planner, builder, verifier, operator]
+control:
+  socket: /run/sekaisen/control.sock
+```
+
+- `RuntimeDirectoryMode=0700` matters: systemd makes `RuntimeDirectory` 0755 by default, and
+  `serve` refuses a socket folder open to others.
+- The token secret is any 32 bytes or more, made once, for instance with
+  `sudo -u sekaisen sh -c 'umask 077; head -c 32 /dev/urandom > /var/lib/sekaisen/token-secret'`.
+- PostgreSQL maps the OS user `sekaisen` to the owner role with peer authentication
+  (`pg_ident.conf`); the agents' role gets only the grants of
+  [roles and grants](store.md#roles-and-grants).
+- `pipelines_dir` and its files need only be readable by `sekaisen`. Whoever may write them decides
+  what the next reload runs.
+- The notify command runs as `sekaisen` too.
+
+**Operators** run the commands as `sekaisen`, and name themselves, since the OS user is now
+`serve`'s:
+
+```sh
+sudo -u sekaisen sekaisen start release --control /run/sekaisen/control.sock \
+  --input version=1.0 --actor "$USER"
+sudo -u sekaisen sekaisen resolve r_4QJ7WZ2K9M1X approved --control /run/sekaisen/control.sock \
+  --actor "$USER"
+```
+
+**The stage tools entry** runs as the gateway's user, as before: it reaches the store as the agent
+role and never touches the socket.
+
+**An operator tools entry** reaches the socket only when it runs as `sekaisen`. Starting it that
+way is the host's configuration, for instance a sudo rule that lets the gateway's user run exactly
+`/usr/local/bin/sekaisen-mcp --operator --control /run/sekaisen/control.sock --actor operator
+--read-only` as `sekaisen`, and the entry's `command` running that through `sudo -n -u sekaisen`.
+Every process of the gateway's user can then use that rule, so it hands the power of that entry,
+and no more, to all of them. `--read-only` limits the tools that one process serves; it is not a
+limit on the socket, which answers every call to any process running as `sekaisen`.

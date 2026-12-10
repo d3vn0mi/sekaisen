@@ -36,7 +36,7 @@ func caseNames(t *testing.T) []string {
 	return names
 }
 
-// The list is pinned, so a missing folder cannot pass as 8 of 8; a new case
+// The list is pinned, so a missing folder cannot pass as a full run; a new case
 // means a new name here.
 func TestSuiteHasEveryCase(t *testing.T) {
 	want := []string{

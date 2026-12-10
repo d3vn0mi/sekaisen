@@ -589,7 +589,8 @@ off once its own loop is spent. `operate` retries the stage that handed off at m
 then asks a person; the gate `ask` can resume that stage too.
 
 `supervisor: operate` is short for `supervisor: { stage: operate, max: 5 }`. The stage must be an
-`agent` stage of the definition. Everything in this section applies only to a pipeline that
+`agent` stage of the definition, and may be neither `start` nor `on_cancel`: a run that began there
+would have no hand-off to read or resume. Everything in this section applies only to a pipeline that
 declares a `supervisor`; one that does not behaves as if this section did not exist, and may not use
 `$supervisor` or `$resume`.
 
@@ -602,7 +603,8 @@ declares a `supervisor`; one that does not behaves as if this section did not ex
    `failed` end, never to itself.
 2. **An explicit hand-off.** Any [target](#outcomes-and-next) may be `$supervisor`: an outcome's
    `next`, a branch's `to`, a check's outcome, an action's or a wait's `next`, `on_exhausted`, and
-   a gate's `on_timeout.next`. An outcome of the supervisor itself may not target `$supervisor` or its own id.
+   a gate's `on_timeout.next`. No edge of the supervisor itself (an outcome, a branch or its
+   `on_exhausted`) may target `$supervisor` or its own id.
 3. **Gates are unchanged.** A gate without `on_timeout.next` keeps reminding. A gate times out to
    the supervisor only when it says `on_timeout: { next: $supervisor }`.
 
@@ -649,7 +651,8 @@ engine finds the stage from the latest transition into the supervisor that carri
 
 `$resume` is valid only on an outcome of the supervisor stage, or of a stage the run reaches from
 the supervisor without passing another stage that hands off, such as a gate the supervisor
-escalates to. A run with no hand-off recorded cannot reach `$resume`; the checker makes that
+escalates to. That stage must not hand off itself, and every way into it from `start` and from
+`on_cancel` must pass the supervisor. A run with no hand-off recorded cannot reach `$resume`; the checker makes that
 unreachable, and if it happens anyway the run fails with `unknown_stage`.
 
 ### The supervisor's note
@@ -856,7 +859,7 @@ finding is an error, a warning or information.
 | Check | Verifies |
 |---|---|
 | Schema | The file is YAML and matches the format's JSON Schema; durations parse; field shorthand and schemas are valid; the pipeline id, stage ids, outcome names and agents are [identifiers](#identifiers); stage ids and outcome names are not [reserved](#reserved-names); a gate has exactly one of `who: operator` and `poll`, and a poll gate exactly one outcome; a wait has exactly one of `for` and `until`; an `allow` list names at least one provider; no reserved stage type; `supervisor` is a stage id or `{ stage, max? }` with `max` at least 1; no [target](#outcomes-and-next) but a check stage's outcome is a `$` name other than `$supervisor` and `$resume` |
-| References | `start`, `on_cancel` and every `next`, `on_exhausted` and `on_timeout` target exist (no other `$` name is a target, in a check stage's outcomes too); `supervisor` names an `agent` stage of the definition; `$supervisor` and `$resume` appear only in a pipeline with a `supervisor`, `$resume` only on an outcome of the supervisor or of a stage reached from it without passing another stage that hands off, and no outcome of the supervisor targets `$supervisor`; every guard parses, names existing stages, counts only declared outcomes and takes `attempts` only of agent or action stages; every check, action and fact is registered by the host; every brief exists; every placeholder names `inputs.<x>`, `run.id`, `stage.outcomes`, `handoff.<name>` (one of the [hand-off placeholders](#the-hand-off)) or a field of an existing stage (a warning when that stage is not on every path to the one that reads it; `$resume` edges are not followed for this) |
+| References | `start`, `on_cancel` and every `next`, `on_exhausted` and `on_timeout` target exist (no other `$` name is a target, in a check stage's outcomes too); `supervisor` names an `agent` stage of the definition that is neither `start` nor `on_cancel` (`supervisor: stage <id> cannot be the start stage`, `… cannot be the on_cancel stage`); `$supervisor` and `$resume` appear only in a pipeline with a `supervisor`; `$resume` only on an outcome of the supervisor or of a stage reached from it without passing another stage that hands off, on a stage that does not hand off itself and that no way from `start` or `on_cancel` reaches without passing the supervisor (`… next target $resume is outside the supervisor's reach`); no edge of the supervisor (outcome, branch or `on_exhausted`) targets `$supervisor` or its own id (`… is the supervisor itself`); every guard parses, names existing stages, counts only declared outcomes and takes `attempts` only of agent or action stages; every check, action and fact is registered by the host; every brief exists; every placeholder names `inputs.<x>`, `run.id`, `stage.outcomes`, `handoff.<name>` (one of the [hand-off placeholders](#the-hand-off)) or a field of an existing stage (a warning when that stage is not on every path to the one that reads it; `$resume` edges are not followed for this) |
 | Graph | Every stage is reachable from `start` (or from `on_cancel`); an end is reachable from every stage; every agent and gate stage has an outcome; every outcome has a `next`; the last branch has no guard. A stage that can fail counts as leading to its `on_exhausted`, else the supervisor, else the first `failed` end. `$supervisor` counts as an edge to the supervisor stage and `$resume` as an edge to every stage that can hand off; these checks, termination and timing all see those edges, except that reachability from `start` does not follow `$resume` edges: they return only to a stage the run has already reached |
 | Termination | Every cycle in the graph is broken by an answered operator gate (one of its declared outcomes; a timeout edge does not count), or by an edge whose guard bounds a `count` or `attempts` term against an integer literal, where every way round the cycle passes what the term counts. Only bounds in the guard's top-level `and` count; under `or` or `not` a term bounds nothing. A cycle that passes through the supervisor needs no guard: the [hand-off budget](#the-hand-off-budget) bounds it |
 | Policy | Reports the provider policy. A stage with `deploys: true` cannot be reached from `start` or `on_cancel` without passing an operator gate's answered outcome. `$resume` returns only to a stage the run has already reached, so this check does not follow `$resume` edges; ordinary edges out of the supervisor, such as a rewind, are followed |

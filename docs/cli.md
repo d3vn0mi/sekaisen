@@ -3,8 +3,12 @@
 Two binaries come with sekaisen:
 
 - `sekaisen` checks, draws and simulates pipeline definitions, and lists and shows the runs a
-  PostgreSQL store holds. It never writes to a store and never dispatches a turn.
-- `sekaisen-mcp` serves the two completion tools to an agent over MCP on stdio. It is described
+  PostgreSQL store holds; those commands never write to a store and never dispatch a turn.
+  `sekaisen serve` runs the engine as a service beside an OpenClaw gateway, and the operator commands
+  (`pipelines`, `start`, `cancel`, `resolve`, `reload`) call a running `serve` through its control
+  socket (see [running pipelines with `serve`](serve.md)).
+- `sekaisen-mcp` serves the two completion tools to an agent over MCP on stdio, or, with
+  `--operator`, the operator tools over `serve`'s control socket. It is described
   [at the end](#sekaisen-mcp).
 
 ```sh
@@ -13,8 +17,9 @@ go install github.com/d3vn0mi/sekaisen/cmd/sekaisen-mcp@latest
 ```
 
 Every command of `sekaisen` is also a Go function in package `cli` (`cli.Check`, `cli.Render`,
-`cli.Simulate`, `cli.Runs`, `cli.Status`, and `cli.Main` for the whole command line), so a host can
-call one or wrap it in its own binary.
+`cli.Simulate`, `cli.Runs`, `cli.Status`, `cli.Serve`, `cli.Pipelines`, `cli.Start`, `cli.Cancel`,
+`cli.Resolve`, `cli.Reload`, and `cli.Main` for the whole command line), so a host can call one or
+wrap it in its own binary.
 
 ## Usage
 
@@ -34,6 +39,17 @@ commands:
                              list runs, most recently updated first
   status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid]
                              show one run (read in a read-only transaction)
+  serve --config <file>      run the engine as a service
+  pipelines --control <socket> [--json]
+                             list the pipelines of a running serve
+  start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]
+                             start a run
+  cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]
+                             cancel a run
+  resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]
+                             answer a run's operator gate
+  reload --control <socket> [--actor <name>]
+                             read the pipelines folder again
 
   --help                     show this text
   --version                  print the version
@@ -60,7 +76,8 @@ Each command reads its arguments by the same rules:
   a dash and is longer than one character must be written `--name=-x`. A bare `-` is an ordinary
   argument.
 - A flag (`--json`, `--mermaid`, `--explore`, `--help`) takes no value. Repeating a flag is allowed.
-- An option given twice keeps its last value, except `--status`, which keeps every value.
+- An option given twice keeps its last value, except `--status` and `--input`, which keep every
+  value.
 - There are no short options after the command: `-h` there is an unknown option, and `-ab` is
   reported as `-a`.
 
@@ -75,7 +92,7 @@ exits 0, whatever else was given, unless an argument cannot be read: that is a u
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | A finding, a run that did not reach an end, a problem, or a failure (a file or a store that cannot be read) |
+| 1 | A finding, a run that did not reach an end, a problem, or a failure (a file or a store that cannot be read, a `serve` that cannot start, a call the control socket refused) |
 | 2 | A usage error |
 
 The result goes to stdout; usage errors and failures go to stderr. A command builds its whole output
@@ -302,11 +319,68 @@ definition is not in the store, or does not load, is
 `<schema>: error store the definition <hash> of run <run_id> is not in the store`, or
 `... cannot be loaded: <why>`, exit 1. It exits 0 otherwise.
 
+## `serve`
+
+```text
+usage: sekaisen serve --config <file>
+```
+
+Runs the engine as a service beside an OpenClaw gateway, on the configuration file `--config` names,
+until `SIGTERM` or `SIGINT`; `SIGHUP` reads its pipelines folder again. The configuration, the
+start-up, the control socket, the notify command and the set-up under systemd are in
+[running pipelines with `serve`](serve.md). It logs one line per event to stderr.
+
+A configuration that is refused is `sekaisen: serve: the configuration is refused: <problem>;
+<problem>`, exit 1; a start that fails, or a `serve` that stops on an error it cannot mend, is
+`sekaisen: serve: <what>: <error>`, exit 1. It exits 0 when it was stopped by a signal, and 2 on a
+usage error.
+
+## The operator commands
+
+```text
+usage: sekaisen pipelines --control <socket> [--json]
+usage: sekaisen start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]
+usage: sekaisen cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]
+usage: sekaisen resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]
+usage: sekaisen reload --control <socket> [--actor <name>]
+```
+
+These commands call a running `serve` through its [control socket](serve.md#the-control-socket),
+named by `--control`, which every one of them requires; they hold no database credential. Whoever can
+connect to the socket is an operator. `--actor` names who asks, recorded in the run's transition log
+(and in `serve`'s log for a reload); it is the OS user's name when absent.
+
+| Command | What it does | Prints |
+|---|---|---|
+| `pipelines` | Lists the pipelines of the pipelines folder | One line per pipeline, `<id> v<version> <state> <first 12 characters of the hash>`, then `  <severity> <check> <message>` for each finding; with `--json`, an indented JSON array of `{"id", "version", "hash", "state", "findings"}` |
+| `start` | Starts a run of a ready pipeline | The run id |
+| `cancel` | Cancels a run that has not ended, with `--reason` kept in the log (at most 4096 bytes) | Nothing |
+| `resolve` | Answers the run's open operator gate with one of its outcomes, and `--note` (at most 64 KiB) | Nothing |
+| `reload` | Reads the pipelines folder again; a pipeline whose new version fails its checks keeps its last good one | The pipelines, as `pipelines` prints them |
+
+A pipeline's `version` here counts the versions `serve` has made current since it started; it is
+not the file's `version:` field.
+
+`start` takes its inputs from `--input key=value`, repeated, each value a string, split at the first
+`=`; or from `--inputs-file`, a JSON file sent as it is. Both together are a usage error, and so is
+an `--input` without `=` or with an empty key. A file that cannot be read or is not JSON is a
+`sekaisen: ` line naming the file, exit 1. The inputs must validate against the pipeline's input schema.
+
+A call the control API refuses prints `<kind>: <message>` to stderr, the kind being `invalid`,
+`unknown_run`, `run_ended`, `gate` or `refused` (see [the control
+socket](serve.md#the-control-socket)), and exits 1; a socket that cannot be reached is
+`sekaisen: <error>`, exit 1. In the text output every value from the socket is made printable, as
+`status` does. Each command exits 0 on success and 2 on a usage error, including a missing
+`--control` or a wrong number of arguments.
+
 ## `sekaisen-mcp`
 
 ```text
 usage: sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]
+       sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]
 ```
+
+The first form serves the stage tools, the second [the operator tools](#the-operator-mode).
 
 Serves `stage_complete` and `stage_progress` to an agent over MCP on stdin and stdout, from a
 completion-only engine on the schema a dispatching engine owns (see [the adapter
@@ -349,3 +423,23 @@ sekaisen-mcp: PGPASSWORD is set; an agent's environment must not hold the databa
 | 0 | Its input ended or its output closed, or it was stopped with `SIGINT` or `SIGTERM`; also `--help` and `--version` |
 | 1 | The store cannot be opened (`sekaisen-mcp: cannot open the store: <error>`), serving failed, or `--version` could not write its line. A `--store` the password check reads but the connection pool refuses, such as one with `pool_max_conns=abc`, is reported here too, as `the connection string cannot be read` |
 | 2 | A bad or missing flag, an extra argument, a `--store` that cannot be read as a connection string at all, a password in `--store`, or a `PGPASSWORD` |
+
+### The operator mode
+
+With `--operator`, `sekaisen-mcp` serves the operator tools over a running `serve`'s control socket
+instead of the stage tools: `pipeline_list`, `pipeline_status`, `pipeline_start`, `pipeline_cancel`,
+`gate_resolve` and `pipeline_reload` (see [the MCP entries](serve.md#mcp-entries-for-an-openclaw-gateway)).
+It holds no database credential: its power is the socket's, so it works only as a user that can
+connect to the socket.
+
+| Flag | Meaning |
+|---|---|
+| `--operator` | Serve the operator tools. It excludes `--store`, `--schema`, `--harness`, `--owner` and `--agent` |
+| `--control <socket>` | The control socket of a running `serve`. Required |
+| `--actor <name>` | The name every change is recorded under. Required and not blank; no tool takes an actor |
+| `--read-only` | Serve only `pipeline_list` and `pipeline_status` |
+
+`--control`, `--actor` and `--read-only` without `--operator`, `--operator` with a store flag, or
+`--operator` without `--control` or `--actor`, is a usage error, exit 2. `PGPASSWORD` is not checked
+in this mode, which opens no database. The socket is dialled for each call, so a restart of `serve`
+needs no restart of `sekaisen-mcp`.

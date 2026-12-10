@@ -16,7 +16,7 @@ import (
 func TestLinksResolve(t *testing.T) {
 	root, tracked := repository(t)
 	docs := linkScope(tracked)
-	if err := checkScope(docs, []string{"README.md", "docs/format.md", "testdata/ts-golden/README.md"}, linkFloor); err != nil {
+	if err := checkScope(docs, []string{"README.md", "docs/format.md", "docs/serve.md", "testdata/ts-golden/README.md"}, linkFloor); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range checkLinks(root, tracked, docs) {

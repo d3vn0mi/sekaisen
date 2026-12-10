@@ -191,6 +191,14 @@ credentials come from peer authentication or a passfile. `sekaisen-mcp` takes th
 `--agent` alone, so pass `--agent <id>` when a server entry serves one agent; without it, any agent
 that holds a stage's token may complete it.
 
+The brief's footer tells the agent to call `stage_complete`, and `StartTurn.Tools` lists
+`stage_complete` and `stage_progress`. If the gateway shows the server's tools to the agent under
+other names, for instance prefixed with the server's name (`openclaw mcp probe <name>` lists them),
+give the engine those names in `engine.Options.CompletionTools`, such as
+`{Complete: "sekaisen__stage_complete", Progress: "sekaisen__stage_progress"}`; `serve` takes them
+as `gateway.completion_tool` and `gateway.completion_progress_tool`. The server itself keeps serving
+`stage_complete` and `stage_progress`: only the names the engine writes change.
+
 Through `sekaisen-mcp` a caller can complete, or report progress on, only the stage whose live
 token it presents, and only its own stage when the entry passes `--agent`. The role itself is
 broader: it can insert and update rows of `runs`, `stage_runs` and `transitions` with plain SQL, and
@@ -229,10 +237,19 @@ A host can collect the same evidence from its own turns with `Options.OnLedgerRe
 each turn `ReadRunOutcome` reads, with the turn's idempotency key and whether a ledger row carried
 it (false when the read was `unknown`). A read that fails, or of a run id this adapter did not hand
 out, is not reported. The callback runs on a goroutine of its own, one report at a time in the order
-of the reads, so it never holds up a read; reports that pile up behind a slow callback past a queue
-of 64 are dropped, and a callback that panics is ignored. `State()` reports the connection (live or
+of the reads, so it never holds up a read. Reports that pile up behind a slow callback past a queue
+of 64 are dropped, and told through `Options.OnError` at most once a minute, as
+`1 ledger read report was dropped: the OnLedgerRead callback is behind` or
+`<n> ledger read reports were dropped: the OnLedgerRead callback is behind`; a callback that panics
+is ignored. `State()` reports the connection (live or
 not), whether the gateway has accepted the device, and the pairing request waiting for approval; it
 holds no credential and is safe to call from any goroutine.
+
+[`sekaisen serve`](serve.md#the-rollout-check) makes this check visible without a program of its
+own: it logs the first turn it reads after it starts, as `ledger row seen for <idempotency key>` or
+`no ledger row for <idempotency key>: the read was unknown`, reports the same read in its health
+call, and calls `Resettle` on each reconnect only once its configuration sets
+`gateway.resettle_on_reconnect: true`.
 
 ## Provider policy
 
@@ -271,7 +288,8 @@ gateway granted on the live connection, and `Adapter.DeviceID` the device's id.
 ## The host wiring
 
 A host opens the store, builds the adapter and the engine, reconciles, runs both, and calls
-`Resettle` on each reconnect. The file is `adapter/openclaw/example_host_test.go`; `go vet` compiles
+`Resettle` on each reconnect. [`sekaisen serve`](serve.md) is this wiring as a ready-made program,
+configured by a file, for a host that registers no Go functions of its own. The file is `adapter/openclaw/example_host_test.go`; `go vet` compiles
 it with the rest of the package, and it is not run, since it needs a gateway and a database.
 
 <!-- example: adapter/openclaw/example_host_test.go -->

@@ -23,7 +23,8 @@ restart, and every step is written to an append-only transition log.
   mapping, not a rewrite.
 
 **Status:** 0.x. sekaisen is a Go module: the engine, a PostgreSQL store, simulation, the
-`sekaisen` command, the `sekaisen-mcp` completion server and an adapter for OpenClaw. Building it
+`sekaisen` command, `sekaisen serve` to run pipelines on OpenClaw without writing Go, the
+`sekaisen-mcp` completion and operator server and an adapter for OpenClaw. Building it
 needs Go 1.26 or later. A store whose runs outlive the process needs PostgreSQL 15 or later;
 simulation and tests run on an in-memory store. It is not a distributed workflow engine. There is no
 visual editor, and stages cannot run in parallel yet.
@@ -35,6 +36,7 @@ visual editor, and stages cannot run in parallel yet.
 
 [Install](#install) ·
 [How it works](#how-it-works) ·
+[Running pipelines with serve](#running-pipelines-with-serve) ·
 [Embedding](#embedding) ·
 [The command line](#the-command-line) ·
 [Roadmap](#roadmap) ·
@@ -43,6 +45,7 @@ visual editor, and stages cannot run in parallel yet.
 [Format](docs/format.md) ·
 [Embedding the engine](docs/embedding.md) ·
 [CLI](docs/cli.md) ·
+[Serve](docs/serve.md) ·
 [Store](docs/store.md) ·
 [Adapters](docs/adapter.md) ·
 [OpenClaw](docs/openclaw.md) ·
@@ -224,6 +227,51 @@ A run's own status uses the same words: `working`, `input_required`, `completed`
 contract, retries, gates, restart reconciliation, the scheduler, simulation and the adapter
 interface.
 
+## Running pipelines with serve
+
+A team whose agents run on an [OpenClaw](docs/openclaw.md) gateway can run pipelines without writing
+Go. `sekaisen serve` runs the engine beside the gateway on a PostgreSQL schema, takes every pipeline
+from a folder (`<folder>/<id>/pipeline.yaml` with its briefs), and owns a local control socket that
+the operators use. A configuration, here at `~/.config/sekaisen/serve.yaml`:
+
+```yaml
+store:
+  dsn: "host=/run/postgresql dbname=demo user=demo_owner"   # no password: peer or a passfile
+  schema: demo
+  harness: openclaw@demo
+token_secret_file: /srv/demo/sekaisen/token-secret   # 32 bytes or more, mode 0600
+pipelines_dir: /srv/demo/pipelines
+gateway:
+  url: ws://127.0.0.1:18789
+  identity: /srv/demo/sekaisen/device.key
+  device_token: /srv/demo/sekaisen/device.token
+  bootstrap_token: /srv/demo/sekaisen/gateway.token
+  agents: [planner, builder, verifier]
+control:
+  socket: /run/user/1000/sekaisen/control.sock
+```
+
+Then run it, and operate runs through the socket. `serve` runs pipelines of agent stages, operator
+gates, waits and ends; a check, an action or a poll gate needs a host function, so a pipeline that
+names one, such as the release notes pipeline [above](#how-it-works), needs [a host of its
+own](#embedding).
+
+```sh
+sekaisen serve --config ~/.config/sekaisen/serve.yaml &
+S=/run/user/1000/sekaisen/control.sock
+sekaisen pipelines --control $S                            # release v1 ready …
+sekaisen start release --control $S --input version=1.0    # prints the run id
+sekaisen resolve <run_id> approved --control $S --note "Looks good"
+kill -HUP %1                                               # read the pipelines folder again
+```
+
+The agents finish their stages through `sekaisen-mcp` in the gateway's MCP servers, and an agent
+acting for an operator can hold the same commands as MCP tools with `sekaisen-mcp --operator`. A
+notify command hears when a gate waits, when a run is handed to its supervisor and when a run ends.
+[Running pipelines with `serve`](docs/serve.md) has every key, the socket's security, the MCP
+entries, the notify events, the rollout check, a systemd unit and the separate-user set-up for
+production.
+
 ## Embedding
 
 The engine is a Go library: `go get github.com/d3vn0mi/sekaisen`. A host builds it from a store, a
@@ -357,18 +405,23 @@ gateway.
 | `sekaisen simulate <file> --explore` | Walks every path up to a bound |
 | `sekaisen runs --store <dsn>` | Lists the runs a PostgreSQL schema holds, read only |
 | `sekaisen status <run_id> --store <dsn>` | Shows one run, read only |
+| `sekaisen serve --config <file>` | Runs the engine as a service beside an OpenClaw gateway |
+| `sekaisen pipelines \| start \| cancel \| resolve \| reload --control <socket>` | Lists the pipelines of a running `serve`, starts, cancels and answers runs, and reloads the pipelines folder |
 | `sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]` | Serves `stage_complete` and `stage_progress` to an agent over MCP on stdio |
+| `sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]` | Serves the operator tools over `serve`'s control socket |
 
-`sekaisen` never writes to a store and never dispatches a turn. Neither command takes a password on
-its command line: `sekaisen` reads one from `PGPASSWORD`, a passfile or peer authentication, and
-`sekaisen-mcp` refuses `PGPASSWORD` too, so an agent's environment holds no database secret.
+Only `serve` writes to a store and dispatches turns; the other commands of `sekaisen` read, and the
+operator commands go through `serve`. Neither binary takes a password on its command line: `runs`
+and `status` read one from `PGPASSWORD`, a passfile or peer authentication, while `serve` and
+`sekaisen-mcp` refuse `PGPASSWORD` too, so neither `serve`'s nor an agent's environment holds a
+database secret.
 [The command line](docs/cli.md) has every flag, the output and the exit codes.
 
 ## Roadmap
 
 | Version | Scope | Status |
 |---|---|---|
-| **0.1** | The format, the checks, the engine on PostgreSQL, typed completion, the scheduler, simulation, the conformance suite, the CLI, the MCP completion server, the first adapter and the release workflow | **Release candidate 0.1.0-rc.1; 0.1.0 follows its first live run on a host** |
+| **0.1** | The format, the checks, the engine on PostgreSQL, typed completion, the scheduler, simulation, the conformance suite, the CLI, the MCP completion server, the first adapter, the pipeline-wide supervisor, `sekaisen serve` and the release workflow | **Release candidate 0.1.0-rc.1; 0.1.0 follows its first live run on a host** |
 | **0.2** | Cost budgets per stage and per pipeline, with a transition when a budget runs out. An XState export | Planned |
 | **0.3** | Crystallization reports: decision points whose outcome never varies in the transition log, with the evidence, as candidates to turn into code | Planned |
 | **0.4** | Subpipelines: a pipeline as one stage of another. Each pipeline exposed as an A2A agent with its own agent card, and an A2A adapter for remote agents | Planned |
@@ -402,6 +455,13 @@ The road to 0.1:
 - [x] **Release workflow.** A tag builds archives for Linux and macOS with SBOMs and checksums, and
       attests their build provenance on GitHub Actions.
 - [x] **Release candidate 0.1.0-rc.1.**
+- [x] **The supervisor.** One `agent` stage per pipeline that every failure and hand-off reaches,
+      `$resume` into the stage that handed off, and a hand-off budget per run:
+      [`docs/format.md`](docs/format.md#the-supervisor).
+- [x] **`sekaisen serve`.** The engine as a service on OpenClaw, configured by one file, with a
+      control socket, the operator commands, `sekaisen-mcp --operator` and a notify command:
+      [`docs/serve.md`](docs/serve.md).
+- [ ] **Release candidate 0.1.0-rc.2.**
 - [ ] **Release 0.1.0.**
 
 sekaisen stays at 0.x until the format and the adapter interface are settled. A change to the format
