@@ -350,6 +350,25 @@ func TestConfigScrubsBacktickValues(t *testing.T) {
 	}
 }
 
+// Each quoted value is cut on its own, also when it holds a newline: the
+// decoder quotes up to seven characters, and one of them can be a newline.
+func TestConfigScrubsValuesThatSpanLines(t *testing.T) {
+	e := newCfgEnv(t)
+	_, err := load(t, e.minimal()+"scheduler:\n  wip: { builder: \"x\\nqzv\", verifier: \"a`\\nwkj\" }\n", nil)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	msg := err.Error()
+	for _, secret := range []string{"qzv", "wkj", "`"} {
+		if strings.Contains(msg, secret) {
+			t.Errorf("%q in %q", secret, msg)
+		}
+	}
+	if strings.Count(msg, "line ") != 2 || strings.Count(msg, "a value") != 2 {
+		t.Errorf("each entry is not scrubbed on its own: %q", msg)
+	}
+}
+
 // The owner check is tested on the function: a folder of another user cannot
 // be made without root.
 func TestSocketDirOfAnotherUserIsRefused(t *testing.T) {

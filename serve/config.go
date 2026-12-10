@@ -122,9 +122,22 @@ func LoadConfig(path string, env func(string) string) (*Config, error) {
 // still cut whole.
 var quotedValue = regexp.MustCompile("`.*`")
 
+// quotedEntry is the same within one entry of a type error, across lines:
+// the quoted value can hold a newline.
+var quotedEntry = regexp.MustCompile("(?s)`.*`")
+
 // scrub is a decoding error without the values it quotes: a value of the
-// wrong type could be a secret.
+// wrong type could be a secret. A type error is cut entry by entry, so a
+// value that spans lines is cut whole and the entries between stay.
 func scrub(err error) string {
+	var te *yaml.TypeError
+	if errors.As(err, &te) {
+		entries := make([]string, len(te.Errors))
+		for i, e := range te.Errors {
+			entries[i] = quotedEntry.ReplaceAllString(e, "a value")
+		}
+		return "unmarshal errors:\n  " + strings.Join(entries, "\n  ")
+	}
 	return quotedValue.ReplaceAllString(strings.TrimPrefix(err.Error(), "yaml: "), "a value")
 }
 
