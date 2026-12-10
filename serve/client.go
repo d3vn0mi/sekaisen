@@ -84,7 +84,7 @@ func (c *Client) Start(ctx context.Context, req StartRequest) (string, error) {
 }
 
 // Runs lists runs, newest first.
-func (c *Client) Runs(ctx context.Context, q RunsQuery) ([]Run, error) {
+func (c *Client) Runs(ctx context.Context, q RunsQuery) ([]RunInfo, error) {
 	v := url.Values{}
 	if len(q.Status) > 0 {
 		v.Set("status", strings.Join(q.Status, ","))

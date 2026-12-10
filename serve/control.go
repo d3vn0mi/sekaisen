@@ -59,8 +59,8 @@ type Pipeline struct {
 	Findings []diag.Finding `json:"findings,omitempty"`
 }
 
-// Run is a run as the control API shows it.
-type Run struct {
+// RunInfo is a run as the control API shows it.
+type RunInfo struct {
 	ID       string          `json:"id"`
 	Pipeline string          `json:"pipeline"`
 	DefHash  string          `json:"def_hash"`
@@ -117,7 +117,7 @@ type Transition struct {
 // RunView is one run: the run, its live stage run, that stage run's gate
 // and the last 20 transitions, oldest first.
 type RunView struct {
-	Run         Run          `json:"run"`
+	Run         RunInfo      `json:"run"`
 	Live        *StageRun    `json:"live,omitempty"`
 	Gate        *Gate        `json:"gate,omitempty"`
 	Transitions []Transition `json:"transitions"`
@@ -145,6 +145,9 @@ type GatewayHealth struct {
 	// PairingRequest is the request id the gateway's operator approves,
 	// while the pairing waits for approval.
 	PairingRequest string `json:"pairing_request,omitempty"`
+	// FirstRead is the first turn read from the gateway since serve
+	// started, once there is one.
+	FirstRead *LedgerRead `json:"first_read,omitempty"`
 }
 
 // The request bodies.
@@ -174,7 +177,7 @@ type (
 		Pipelines []Pipeline `json:"pipelines"`
 	}
 	runsReply struct {
-		Runs []Run `json:"runs"`
+		Runs []RunInfo `json:"runs"`
 	}
 	errorReply struct {
 		Error ControlError `json:"error"`
@@ -317,6 +320,8 @@ type control struct {
 	f       *Folder
 	health  func() Health
 	onError func(op string, err error)
+	// reloadFor reloads the folder for the actor and returns the states.
+	reloadFor func(actor string) []PipelineState
 }
 
 // NewControlHandler is the control API over e and f; health reports
@@ -328,10 +333,21 @@ type control struct {
 // and its tables, and a client may pass it on to an agent. onError gets
 // the call's name and that error, for serve's log; nil drops it.
 func NewControlHandler(e *engine.Engine, f *Folder, health func() Health, onError func(op string, err error)) http.Handler {
+	return newControlHandler(e, f, health, onError, nil)
+}
+
+// newControlHandler is NewControlHandler with the reload the reload call
+// makes: serve's logs it with its actor. nil reloads f.
+func newControlHandler(e *engine.Engine, f *Folder, health func() Health, onError func(op string, err error),
+	reload func(actor string) []PipelineState,
+) http.Handler {
 	if onError == nil {
 		onError = func(string, error) {}
 	}
-	c := &control{e: e, f: f, health: health, onError: onError}
+	if reload == nil {
+		reload = func(string) []PipelineState { return f.Reload() }
+	}
+	c := &control{e: e, f: f, health: health, onError: onError, reloadFor: reload}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/pipelines", c.pipelines)
 	mux.HandleFunc("POST /v1/runs", c.start)
@@ -436,7 +452,7 @@ func (c *control) runs(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, "runs", err)
 		return
 	}
-	out := make([]Run, len(runs))
+	out := make([]RunInfo, len(runs))
 	for i, run := range runs {
 		out[i] = runOf(run)
 	}
@@ -497,7 +513,7 @@ func (c *control) reload(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) || !needActor(w, b.Actor, "reload") {
 		return
 	}
-	reply(w, http.StatusOK, pipelinesReply{pipelinesOf(c.f.Reload())})
+	reply(w, http.StatusOK, pipelinesReply{pipelinesOf(c.reloadFor(b.Actor))})
 }
 
 func (c *control) healthz(w http.ResponseWriter, _ *http.Request) {
@@ -599,8 +615,8 @@ func when(t time.Time) *time.Time {
 	return &t
 }
 
-func runOf(r store.Run) Run {
-	return Run{
+func runOf(r store.Run) RunInfo {
+	return RunInfo{
 		ID: r.ID, Pipeline: r.PipelineID, DefHash: r.DefHash, Status: string(r.Status), Stage: r.CurrentStage,
 		Priority: r.Priority, Inputs: r.Inputs, Created: r.CreatedAt, Updated: r.UpdatedAt, Ended: when(r.EndedAt),
 	}
