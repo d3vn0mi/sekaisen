@@ -1,0 +1,543 @@
+package serve
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/d3vn0mi/sekaisen/diag"
+	"github.com/d3vn0mi/sekaisen/engine"
+	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/store"
+)
+
+// The error kinds of the control API, one per kind of engine refusal, and
+// refused for what the server cannot do now: a pipeline whose definition
+// was refused, or a store that failed.
+const (
+	KindInvalid    = "invalid"
+	KindUnknownRun = "unknown_run"
+	KindRunEnded   = "run_ended"
+	KindGate       = "gate"
+	KindRefused    = "refused"
+)
+
+// ControlError is an error the control API answered with.
+type ControlError struct {
+	Kind    string `json:"kind"`
+	Message string `json:"message"`
+}
+
+func (e *ControlError) Error() string { return e.Kind + ": " + e.Message }
+
+// controlStatus is the HTTP status of each error kind.
+var controlStatus = map[string]int{
+	KindInvalid:    http.StatusBadRequest,
+	KindUnknownRun: http.StatusNotFound,
+	KindRunEnded:   http.StatusConflict,
+	KindGate:       http.StatusConflict,
+	KindRefused:    http.StatusServiceUnavailable,
+}
+
+// Pipeline is one pipeline of the folder, as the control API lists it.
+type Pipeline struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+	Hash    string `json:"hash,omitempty"`
+	// State is "ready" or "refused".
+	State    string         `json:"state"`
+	Findings []diag.Finding `json:"findings,omitempty"`
+}
+
+// Run is a run as the control API shows it.
+type Run struct {
+	ID       string          `json:"id"`
+	Pipeline string          `json:"pipeline"`
+	DefHash  string          `json:"def_hash"`
+	Status   string          `json:"status"`
+	Stage    string          `json:"stage"`
+	Priority int             `json:"priority"`
+	Inputs   json.RawMessage `json:"inputs,omitempty"`
+	Created  time.Time       `json:"created_at"`
+	Updated  time.Time       `json:"updated_at"`
+	Ended    *time.Time      `json:"ended_at,omitempty"`
+}
+
+// StageRun is a stage run as the control API shows it: no token hash and
+// no harness keys.
+type StageRun struct {
+	ID           string     `json:"id"`
+	Stage        string     `json:"stage"`
+	Attempt      int        `json:"attempt"`
+	Visit        int        `json:"visit"`
+	State        string     `json:"state"`
+	Outcome      string     `json:"outcome,omitempty"`
+	Ending       string     `json:"ending,omitempty"`
+	WaitReason   string     `json:"wait_reason,omitempty"`
+	ProgressNote string     `json:"progress_note,omitempty"`
+	Created      time.Time  `json:"created_at"`
+	Started      *time.Time `json:"started_at,omitempty"`
+	Deadline     *time.Time `json:"deadline_at,omitempty"`
+}
+
+// Gate is the gate of a run's live stage.
+type Gate struct {
+	// Kind is "operator" or "poll".
+	Kind       string     `json:"kind"`
+	Prompt     *string    `json:"prompt,omitempty"`
+	Outcomes   []string   `json:"outcomes,omitempty"`
+	WaitingOn  string     `json:"waiting_on,omitempty"`
+	RemindAt   *time.Time `json:"remind_at,omitempty"`
+	ResolvedBy string     `json:"resolved_by,omitempty"`
+}
+
+// Transition is one line of a run's transition log.
+type Transition struct {
+	ID       int64           `json:"id"`
+	StageRun string          `json:"stage_run_id,omitempty"`
+	From     string          `json:"from,omitempty"`
+	To       string          `json:"to"`
+	Event    string          `json:"event"`
+	Outcome  string          `json:"outcome,omitempty"`
+	Actor    string          `json:"actor"`
+	At       time.Time       `json:"at"`
+	Detail   json.RawMessage `json:"detail,omitempty"`
+}
+
+// RunView is one run: the run, its live stage run, that stage run's gate
+// and the last 20 transitions, oldest first.
+type RunView struct {
+	Run         Run          `json:"run"`
+	Live        *StageRun    `json:"live,omitempty"`
+	Gate        *Gate        `json:"gate,omitempty"`
+	Transitions []Transition `json:"transitions"`
+}
+
+// Health is what serve reports of itself.
+type Health struct {
+	Store   StoreHealth   `json:"store"`
+	Gateway GatewayHealth `json:"gateway"`
+	// TickAgeMS is how long ago the engine's last pass ended, in
+	// milliseconds; -1 before the first.
+	TickAgeMS int64 `json:"tick_age_ms"`
+}
+
+// StoreHealth is whether the store answers.
+type StoreHealth struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// GatewayHealth is the harness gateway's connection.
+type GatewayHealth struct {
+	Connected bool `json:"connected"`
+	Paired    bool `json:"paired"`
+	// PairingRequest is the request id the gateway's operator approves,
+	// while the pairing waits for approval.
+	PairingRequest string `json:"pairing_request,omitempty"`
+}
+
+// The request bodies.
+type (
+	startBody struct {
+		Pipeline string          `json:"pipeline"`
+		Inputs   json.RawMessage `json:"inputs,omitempty"`
+		Priority *int            `json:"priority,omitempty"`
+		Actor    string          `json:"actor"`
+	}
+	cancelBody struct {
+		Actor  string `json:"actor"`
+		Reason string `json:"reason,omitempty"`
+	}
+	gateBody struct {
+		Outcome string  `json:"outcome"`
+		Actor   string  `json:"actor"`
+		Note    *string `json:"note,omitempty"`
+	}
+	reloadBody struct {
+		Actor string `json:"actor"`
+	}
+	startReply struct {
+		RunID string `json:"run_id"`
+	}
+	pipelinesReply struct {
+		Pipelines []Pipeline `json:"pipelines"`
+	}
+	runsReply struct {
+		Runs []Run `json:"runs"`
+	}
+	errorReply struct {
+		Error ControlError `json:"error"`
+	}
+)
+
+const (
+	// maxBodyBytes is the most a request body may hold.
+	maxBodyBytes = 1 << 20
+	// defaultRunsLimit is how many runs GET /v1/runs lists without a limit;
+	// maxRunsLimit is the most it lists.
+	defaultRunsLimit = 50
+	maxRunsLimit     = 1000
+	// liveDialTimeout is how long ListenControl waits for an answer on a
+	// socket file it finds.
+	liveDialTimeout = time.Second
+)
+
+// ListenControl opens the control socket at path. A missing folder is made
+// 0700; the folder, made or found, must be a folder, not a link, owned by
+// this user and closed to group and others. A socket file left by a
+// process that is gone is removed; one another process answers on is
+// refused, as is anything at path that is not a socket. The socket is
+// mode 0600, and is removed when the listener closes.
+func ListenControl(path string) (net.Listener, error) {
+	if !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("serve: the control socket %s must be an absolute path", path)
+	}
+	dir := filepath.Dir(path)
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("serve: the control socket's folder: %w", err)
+		}
+	}
+	if msg := checkSocketDir(dir, os.Geteuid()); msg != "" {
+		return nil, fmt.Errorf("serve: control socket %s: %s", path, msg)
+	}
+	if err := clearStaleSocket(path); err != nil {
+		return nil, err
+	}
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, fmt.Errorf("serve: open the control socket: %w", err)
+	}
+	// Between the bind and the chmod the socket has the umask's mode; the
+	// folder, 0700 and this user's, keeps everyone else out meanwhile.
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = l.Close() // the chmod's error is the one to report
+		return nil, fmt.Errorf("serve: the control socket's mode: %w", err)
+	}
+	return l, nil
+}
+
+// clearStaleSocket removes a socket file at path that nothing answers on,
+// and refuses one that answers, a link, or any other file.
+func clearStaleSocket(path string) error {
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("serve: the control socket: %w", err)
+	case info.Mode()&os.ModeSymlink != 0:
+		return fmt.Errorf("serve: the control socket %s is a link; remove it or name another path", path)
+	case info.Mode()&os.ModeSocket == 0:
+		return fmt.Errorf("serve: %s exists and is not a socket; remove it or name another path", path)
+	}
+	conn, err := net.DialTimeout("unix", path, liveDialTimeout)
+	if err == nil {
+		_ = conn.Close() // only the answer mattered
+		return fmt.Errorf("serve: another process answers on the control socket %s; is serve already running?", path)
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return fmt.Errorf("serve: the control socket %s cannot be checked: %w", path, err)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("serve: remove the stale control socket: %w", err)
+	}
+	return nil
+}
+
+// control serves the control API.
+type control struct {
+	e      *engine.Engine
+	f      *Folder
+	health func() Health
+}
+
+// NewControlHandler is the control API over e and f; health reports
+// GET /v1/health. Every call that changes something needs an actor, which
+// the engine records in the run's transition log.
+func NewControlHandler(e *engine.Engine, f *Folder, health func() Health) http.Handler {
+	c := &control{e: e, f: f, health: health}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/pipelines", c.pipelines)
+	mux.HandleFunc("POST /v1/runs", c.start)
+	mux.HandleFunc("GET /v1/runs", c.runs)
+	mux.HandleFunc("GET /v1/runs/{id}", c.run)
+	mux.HandleFunc("POST /v1/runs/{id}/cancel", c.cancel)
+	mux.HandleFunc("POST /v1/runs/{id}/gate", c.gate)
+	mux.HandleFunc("POST /v1/reload", c.reload)
+	mux.HandleFunc("GET /v1/health", c.healthz)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		fail(w, &ControlError{KindInvalid, fmt.Sprintf("no call %s %s", r.Method, r.URL.Path)})
+	})
+	return mux
+}
+
+func (c *control) pipelines(w http.ResponseWriter, _ *http.Request) {
+	reply(w, http.StatusOK, pipelinesReply{pipelinesOf(c.f.States())})
+}
+
+func pipelinesOf(states []PipelineState) []Pipeline {
+	out := make([]Pipeline, len(states))
+	for i, s := range states {
+		p := Pipeline{ID: s.ID, Version: s.Version, Hash: s.Hash, State: "refused", Findings: s.Findings}
+		if s.Ready {
+			p.State = "ready"
+		}
+		out[i] = p
+	}
+	return out
+}
+
+func (c *control) start(w http.ResponseWriter, r *http.Request) {
+	var b startBody
+	if !decode(w, r, &b) || !needActor(w, b.Actor, "start") {
+		return
+	}
+	if b.Pipeline == "" {
+		fail(w, &ControlError{KindInvalid, "start needs a pipeline"})
+		return
+	}
+	st, ok := c.f.State(b.Pipeline)
+	if !ok {
+		fail(w, &ControlError{KindInvalid, fmt.Sprintf("no pipeline %s in the pipelines folder", b.Pipeline)})
+		return
+	}
+	if !st.Ready {
+		fail(w, &ControlError{KindRefused, fmt.Sprintf("pipeline %s is refused: %s", b.Pipeline, errorsOf(st.Findings))})
+		return
+	}
+	var inputs any
+	if len(b.Inputs) > 0 && !bytes.Equal(b.Inputs, []byte("null")) {
+		v, err := format.DecodeJSON(b.Inputs)
+		if err != nil {
+			fail(w, &ControlError{KindInvalid, "invalid inputs: " + err.Error()})
+			return
+		}
+		inputs = v
+	}
+	id, err := c.e.StartRun(r.Context(), b.Pipeline, inputs, engine.StartOptions{Priority: b.Priority, Actor: b.Actor})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	c.e.Wake() // the first stage goes out now, not at the next interval
+	reply(w, http.StatusOK, startReply{id})
+}
+
+// errorsOf joins the messages of the error findings.
+func errorsOf(fs []diag.Finding) string {
+	var msgs []string
+	for _, f := range fs {
+		if f.Severity == diag.Error {
+			msgs = append(msgs, f.Message)
+		}
+	}
+	if len(msgs) == 0 {
+		return "no version passed its checks"
+	}
+	return strings.Join(msgs, "; ")
+}
+
+func (c *control) runs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	f := store.RunFilter{PipelineID: q.Get("pipeline"), Recent: true, Limit: defaultRunsLimit}
+	for _, v := range q["status"] {
+		for s := range strings.SplitSeq(v, ",") {
+			if s != "" {
+				f.Status = append(f.Status, store.RunStatus(s))
+			}
+		}
+	}
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxRunsLimit {
+			fail(w, &ControlError{KindInvalid, fmt.Sprintf("limit must be a whole number from 1 to %d", maxRunsLimit)})
+			return
+		}
+		f.Limit = n
+	}
+	runs, err := c.e.Runs(r.Context(), f)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	out := make([]Run, len(runs))
+	for i, run := range runs {
+		out[i] = runOf(run)
+	}
+	reply(w, http.StatusOK, runsReply{out})
+}
+
+func (c *control) run(w http.ResponseWriter, r *http.Request) {
+	v, err := c.e.Status(r.Context(), r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, viewOf(v))
+}
+
+func (c *control) cancel(w http.ResponseWriter, r *http.Request) {
+	var b cancelBody
+	if !decode(w, r, &b) || !needActor(w, b.Actor, "cancel") {
+		return
+	}
+	if err := c.e.CancelWith(r.Context(), r.PathValue("id"), b.Actor, engine.CancelOptions{Reason: b.Reason}); err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, struct{}{})
+}
+
+// gate answers the run's open operator gate.
+func (c *control) gate(w http.ResponseWriter, r *http.Request) {
+	var b gateBody
+	if !decode(w, r, &b) || !needActor(w, b.Actor, "gate") {
+		return
+	}
+	id := r.PathValue("id")
+	v, err := c.e.Status(r.Context(), id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	switch s := v.Run.Status; {
+	case s != store.RunWorking && s != store.RunInputRequired:
+		fail(w, &ControlError{KindRunEnded, fmt.Sprintf("run %s already ended (%s)", id, s)})
+		return
+	case v.Live == nil || v.Gate == nil || v.Gate.Kind != "operator" || v.Gate.ResolvedBy != "":
+		fail(w, &ControlError{KindGate, fmt.Sprintf("run %s has no open operator gate", id)})
+		return
+	}
+	err = c.e.ResolveGate(r.Context(), engine.GateAnswer{StageRunID: v.Live.ID, Outcome: b.Outcome, By: b.Actor, Note: b.Note})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, http.StatusOK, struct{}{})
+}
+
+func (c *control) reload(w http.ResponseWriter, r *http.Request) {
+	var b reloadBody
+	if !decode(w, r, &b) || !needActor(w, b.Actor, "reload") {
+		return
+	}
+	reply(w, http.StatusOK, pipelinesReply{pipelinesOf(c.f.Reload())})
+}
+
+func (c *control) healthz(w http.ResponseWriter, _ *http.Request) {
+	if c.health == nil {
+		fail(w, &ControlError{KindRefused, "health is not reported"})
+		return
+	}
+	reply(w, http.StatusOK, c.health())
+}
+
+// decode reads the JSON body into v; it answers the error itself and
+// returns false when the body is not one JSON object of v's fields.
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	if err == nil && dec.More() {
+		err = errors.New("text after the object")
+	}
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			err = errors.New("the body is empty")
+		}
+		fail(w, &ControlError{KindInvalid, "invalid request body: " + err.Error()})
+		return false
+	}
+	return true
+}
+
+func needActor(w http.ResponseWriter, actor, call string) bool {
+	if strings.TrimSpace(actor) == "" {
+		fail(w, &ControlError{KindInvalid, call + " needs an actor: who asks"})
+		return false
+	}
+	return true
+}
+
+func reply(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false) // inputs and details as the store holds them
+	_ = enc.Encode(v)        // the client may be gone; nothing to tell it
+}
+
+// fail answers err as {error: {kind, message}} with its kind's status.
+func fail(w http.ResponseWriter, err error) {
+	var ce *ControlError
+	if !errors.As(err, &ce) {
+		ce = &ControlError{Kind: kindOf(err), Message: err.Error()}
+	}
+	reply(w, controlStatus[ce.Kind], errorReply{*ce})
+}
+
+// kindOf is the kind of an engine error; any error the engine did not
+// refuse, such as the store's, is refused.
+func kindOf(err error) string {
+	switch {
+	case errors.Is(err, engine.ErrInvalid):
+		return KindInvalid
+	case errors.Is(err, engine.ErrUnknownRun):
+		return KindUnknownRun
+	case errors.Is(err, engine.ErrRunEnded):
+		return KindRunEnded
+	case errors.Is(err, engine.ErrGate):
+		return KindGate
+	}
+	return KindRefused
+}
+
+func when(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+func runOf(r store.Run) Run {
+	return Run{
+		ID: r.ID, Pipeline: r.PipelineID, DefHash: r.DefHash, Status: string(r.Status), Stage: r.CurrentStage,
+		Priority: r.Priority, Inputs: r.Inputs, Created: r.CreatedAt, Updated: r.UpdatedAt, Ended: when(r.EndedAt),
+	}
+}
+
+func viewOf(v engine.StatusView) RunView {
+	out := RunView{Run: runOf(v.Run), Transitions: make([]Transition, len(v.Transitions))}
+	if sr := v.Live; sr != nil {
+		out.Live = &StageRun{
+			ID: sr.ID, Stage: sr.Stage, Attempt: sr.Attempt, Visit: sr.Visit, State: string(sr.State),
+			Outcome: sr.Outcome, Ending: string(sr.Ending), WaitReason: sr.WaitReason, ProgressNote: sr.ProgressNote,
+			Created: sr.CreatedAt, Started: when(sr.StartedAt), Deadline: when(sr.DeadlineAt),
+		}
+	}
+	if g := v.Gate; g != nil {
+		out.Gate = &Gate{
+			Kind: g.Kind, Prompt: g.Prompt, Outcomes: g.Outcomes, WaitingOn: g.WaitingOn,
+			RemindAt: when(g.RemindAt), ResolvedBy: g.ResolvedBy,
+		}
+	}
+	for i, t := range v.Transitions {
+		out.Transitions[i] = Transition{
+			ID: t.ID, StageRun: t.StageRunID, From: t.From, To: t.To, Event: t.Event, Outcome: t.Outcome,
+			Actor: t.Actor, At: t.At, Detail: t.Detail,
+		}
+	}
+	return out
+}
