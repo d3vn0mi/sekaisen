@@ -191,7 +191,7 @@ that targets `$supervisor` is a references problem.
 - A definition with a supervisor has at least one end with status `failed`: the hand-off after the
   budget, and any `$supervisor` target past it, goes there when the stage names no `on_exhausted`.
   The check is an error otherwise.
-- `render` draws the default failure edges to the supervisor dashed, and `$resume` edges dotted.
+- `render` labels the default failure edges to the supervisor `(default)` and the `$resume` edges `($resume)` (Mermaid `stateDiagram-v2` has no dashed or dotted transitions).
 - `simulate` and `simulate --explore` follow the same edges; scripts can answer the supervisor like
   any agent stage.
 
