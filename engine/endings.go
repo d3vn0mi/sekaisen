@@ -41,7 +41,7 @@ func exhaustedTarget(def *format.Definition, stageID string, p attemptPolicy) (s
 	if p.onExhausted != nil {
 		return *p.onExhausted, true
 	}
-	if defaultsToSupervisor(def, stageID) {
+	if format.DefaultsToSupervisor(def, stageID) {
 		return format.TargetSupervisor, true
 	}
 	return format.FailedEnd(def)

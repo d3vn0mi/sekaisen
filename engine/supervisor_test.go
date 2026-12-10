@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
+	"github.com/d3vn0mi/sekaisen/checks"
+	"github.com/d3vn0mi/sekaisen/diag"
 	"github.com/d3vn0mi/sekaisen/host"
+	"github.com/d3vn0mi/sekaisen/internal/token"
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
@@ -647,5 +651,149 @@ func TestResumeWithoutHandoff(t *testing.T) {
 	}
 	if got := r.find(t, id, "unknown_stage"); got != `working>failed engine  {"stage":"$resume"}` {
 		t.Errorf("unknown_stage: %s", got)
+	}
+}
+
+func TestSupervisorSelfEdgeKeepsBudget(t *testing.T) {
+	// The checker refuses an edge of the supervisor to its own id; the
+	// engine still bounds a run whose definition has one.
+	src := strings.Replace(supervised("sup", "build", "{ stage: operate, max: 2 }", "", ""),
+		"      escalate: { next: ask }\n", "      escalate: { next: ask }\n      think: { next: operate }\n", 1)
+
+	t.Run("resume skips the supervisor's own hand-off", func(t *testing.T) {
+		r := newRig(t, src, supervisedHost)
+		id := r.start(t, "sup", nil)
+		outcomeOf(t, r, id, "blocked")
+		outcomeOf(t, r, id, "think")
+		operate := stageRows(t, r, id, "operate")[0]
+		if got, want := lastDetail(t, r, id, "stage_completed"), `{"next":"operate",`+handoffOf(operate, "null", `"think"`)+"}"; got != want {
+			t.Errorf("self hand-off:\n got %s\nwant %s", got, want)
+		}
+		outcomeOf(t, r, id, "retry")
+		if got := lastDetail(t, r, id, "stage_completed"); got != `{"next":"build","resume":true}` {
+			t.Errorf("resume: %s", got)
+		}
+		outcomeOf(t, r, id, "blocked")
+		if got := lastDetail(t, r, id, "stage_completed"); got != `{"next":"failed","handoff_limit":true}` {
+			t.Errorf("past the budget: %s", got)
+		}
+		if run, rows := r.run(t, id), len(stageRows(t, r, id, "operate")); run.Status != store.RunFailed || rows != 2 {
+			t.Errorf("run %+v, operate rows %d", run, rows)
+		}
+	})
+
+	t.Run("a self-loop spends the budget", func(t *testing.T) {
+		r := newRig(t, src, supervisedHost)
+		id := r.start(t, "sup", nil)
+		outcomeOf(t, r, id, "blocked")
+		outcomeOf(t, r, id, "think")
+		outcomeOf(t, r, id, "think")
+		if got := lastDetail(t, r, id, "stage_completed"); got != `{"next":"failed","handoff_limit":true}` {
+			t.Errorf("past the budget: %s", got)
+		}
+		if run := r.run(t, id); run.Status != store.RunFailed {
+			t.Errorf("run %+v", run)
+		}
+	})
+}
+
+func TestPollGateToSupervisor(t *testing.T) {
+	r := newRig(t, supervised("sup", "poll", "operate", "",
+		"  poll: { type: gate, poll: { fact: demo.up, every: 1m }, timeout: 1h, outcomes: { up: { next: $supervisor } } }\n"),
+		func(reg *host.Registry) {
+			supervisedHost(reg)
+			_ = reg.RegisterFact("demo.up", func(context.Context, host.StageCtx) (bool, error) { return true, nil })
+		})
+	id := r.start(t, "sup", nil)
+	r.tick(t)
+	r.tick(t)
+	poll := stageRows(t, r, id, "poll")[0]
+	want := `{"next":"operate",` + handoffOf(poll, "null", `"up"`) + "}"
+	if got := detailOf(t, r, id, "gate_passed"); got != want {
+		t.Errorf("gate_passed:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestUnreadableHandoffDetail(t *testing.T) {
+	r := supRig(t, "operate", "", "")
+	id := r.start(t, "sup", nil)
+	err := r.st.InTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		_, err := tx.AppendTransition(ctx, store.Transition{
+			RunID: id, From: "working", To: "working", Event: "progress", Actor: "engine",
+			Detail: []byte(`{"handoff":"build"}`), At: t0,
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatch(t, r, id)
+	tok := token.Derive(r.e.secret, r.live(t, id).IdempotencyKey)
+	if _, err := r.e.Complete(context.Background(), CompleteParams{Token: tok, Outcome: "blocked"}); err == nil ||
+		!strings.Contains(err.Error(), "hand-off") {
+		t.Errorf("complete: %v", err)
+	}
+}
+
+// docsExample is the supervised pipeline of docs/format.md, "The supervisor".
+func docsExample(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("../docs/format.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(b)
+	_, after, ok := strings.Cut(doc, "\n## The supervisor\n")
+	if !ok {
+		t.Fatal("docs/format.md has no supervisor section")
+	}
+	_, after, ok = strings.Cut(after, "```yaml\n")
+	src, _, ok2 := strings.Cut(after, "```\n")
+	if !ok || !ok2 {
+		t.Fatal("no yaml example in the supervisor section")
+	}
+	return src
+}
+
+func TestDocsSupervisorExample(t *testing.T) {
+	briefs := map[string][]byte{
+		"briefs/build.md": []byte("Build.\n"), "briefs/test.md": []byte("Test.\n"), "briefs/operate.md": []byte("Operate.\n"),
+	}
+	l := loadYAML(t, docsExample(t), briefs)
+	findings, err := checks.Run(context.Background(), l, checks.Options{Registry: host.NewRegistry()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findings {
+		if f.Severity == diag.Error {
+			t.Errorf("check: %+v", f)
+		}
+	}
+
+	r := newRig(t, unsupervised, nil)
+	r.src[l.Def.ID] = l
+	id := r.start(t, l.Def.ID, nil)
+	failTurn(t, r, id)
+	if live := r.live(t, id); live.Stage != "operate" {
+		t.Fatalf("live: %+v", live)
+	}
+	live := dispatch(t, r, id)
+	tok := token.Derive(r.e.secret, live.IdempotencyKey)
+	if res, err := r.e.Complete(context.Background(), CompleteParams{
+		Token: tok, Outcome: "retry", Fields: raw(`{"note":"try again"}`),
+	}); err != nil || !res.OK || res.Next != "build" {
+		t.Fatalf("retry: %+v %v", res, err)
+	}
+	r.h.SetOutcome(live.AdapterRunID, ok)
+	r.tick(t)
+	if got := lastDetail(t, r, id, "stage_completed"); got != `{"next":"build","branch":0,"resume":true}` {
+		t.Errorf("resume: %s", got)
+	}
+	outcomeOf(t, r, id, "built")
+	outcomeOf(t, r, id, "fail")
+	outcomeOf(t, r, id, "built")
+	outcomeOf(t, r, id, "pass")
+	if run := r.run(t, id); run.Status != store.RunCompleted || handoffCount(t, r, id) != 1 {
+		t.Errorf("run %+v, hand-offs %d", run, handoffCount(t, r, id))
 	}
 }

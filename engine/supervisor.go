@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/d3vn0mi/sekaisen/format"
 	"github.com/d3vn0mi/sekaisen/store"
@@ -93,7 +94,7 @@ func (rc *runc) handOff(from store.StageRun, ending, outcome *string, fallback s
 func (rc *runc) fallback(stageID string) string {
 	def := rc.pin.def
 	stage, _ := def.Stages.Get(stageID)
-	if to := policyOf(stage).onExhausted; to != nil && *to != "" && !isDollar(*to) && *to != def.Supervisor.Stage {
+	if to := format.OnExhausted(stage); to != nil && *to != "" && !isDollar(*to) && *to != def.Supervisor.Stage {
 		return *to
 	}
 	end, _ := format.FailedEnd(def)
@@ -112,7 +113,9 @@ type handoffDetail struct {
 	} `json:"handoff"`
 }
 
-// recordedHandoffs are the stages of the run's hand-offs, oldest first.
+// recordedHandoffs are the stages of the run's hand-offs, oldest first. A
+// detail that does not parse is an error, not a hand-off less: the budget
+// would come out short.
 func (rc *runc) recordedHandoffs() ([]string, error) {
 	ts, err := rc.tx.Transitions(rc.ctx, rc.run.ID, 0)
 	if err != nil {
@@ -120,51 +123,41 @@ func (rc *runc) recordedHandoffs() ([]string, error) {
 	}
 	var stages []string
 	for _, t := range ts {
-		var d handoffDetail
-		if len(t.Detail) == 0 || json.Unmarshal(t.Detail, &d) != nil || d.Handoff == nil {
+		if len(t.Detail) == 0 {
 			continue
 		}
-		stages = append(stages, d.Handoff.Stage)
+		var d handoffDetail
+		if err := json.Unmarshal(t.Detail, &d); err != nil {
+			return nil, fmt.Errorf("transition %d of run %s: its hand-off cannot be read: %w", t.ID, rc.run.ID, err)
+		}
+		if d.Handoff != nil {
+			stages = append(stages, d.Handoff.Stage)
+		}
 	}
 	return stages, nil
 }
 
 // resumeTarget is the stage of the run's latest hand-off, the transition
-// into the supervisor that carries handoff; "" when the run has none.
+// into the supervisor that carries handoff; "" when the run has none. A
+// hand-off from the supervisor to itself is skipped: resuming it would
+// re-enter the supervisor without spending the budget.
 func (rc *runc) resumeTarget() (string, error) {
 	stages, err := rc.recordedHandoffs()
-	if err != nil || len(stages) == 0 {
+	if err != nil {
 		return "", err
 	}
-	return stages[len(stages)-1], nil
+	for i := len(stages) - 1; i >= 0; i-- {
+		if stages[i] != rc.pin.def.Supervisor.Stage {
+			return stages[i], nil
+		}
+	}
+	return "", nil
 }
 
 // handoffs is how many hand-offs the run has made.
 func (rc *runc) handoffs() (int, error) {
 	stages, err := rc.recordedHandoffs()
 	return len(stages), err
-}
-
-// defaultsToSupervisor reports whether a stage that is exhausted goes to
-// the supervisor: the run has one, the stage is not it, the stage names no
-// on_exhausted, and it is a stage type that can fail (an agent, a check,
-// an action, a wait with until). A gate keeps its old rule.
-func defaultsToSupervisor(def *format.Definition, stageID string) bool {
-	if def.Supervisor == nil || stageID == def.Supervisor.Stage {
-		return false
-	}
-	stage, _ := def.Stages.Get(stageID)
-	switch s := stage.(type) {
-	case *format.AgentStage:
-		return s.OnExhausted == nil
-	case *format.ActionStage:
-		return s.OnExhausted == nil
-	case *format.CheckStage:
-		return true
-	case *format.WaitStage:
-		return s.Until != ""
-	}
-	return false
 }
 
 // orNull is s for a detail: its value, or null.
