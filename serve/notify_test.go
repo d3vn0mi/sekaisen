@@ -606,3 +606,112 @@ func TestNotifyNeverSlowsTick(t *testing.T) {
 		t.Fatalf("%d events wait; the hung command should hold nearly all 200", waiting)
 	}
 }
+
+// TestNotifyHandoffByGate: a gate answer that leads to the supervisor is a
+// hand-off with the gate's stage and the answer as its outcome.
+func TestNotifyHandoffByGate(t *testing.T) {
+	const src = `format: 1
+id: asked
+version: 1
+supervisor: operate
+start: ask
+stages:
+  ask:
+    type: gate
+    who: operator
+    prompt: "Ship it?"
+    timeout: 1h
+    outcomes:
+      approve: { next: done }
+      escalate: { next: $supervisor }
+  operate:
+    type: agent
+    agent: operator
+    brief: briefs/operate.md
+    outcomes:
+      give_up: { next: failed }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+	dir := pipelinesCopy(t)
+	write(t, filepath.Join(dir, "asked", "pipeline.yaml"), src)
+	write(t, filepath.Join(dir, "asked", "briefs", "operate.md"), "Decide.\n")
+	f, err := OpenFolder(dir, nil, testCaps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := f.State("asked"); !st.Ready {
+		t.Fatalf("asked refused: %+v", st.Findings)
+	}
+	st := memstore.New()
+	h := fakeharness.New()
+	h.SetCapabilities(testCaps)
+	e, err := engine.New(engine.Options{Store: st, Harness: h, Definitions: f, OnError: func(string, error) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	seen := filepath.Join(work, "seen")
+	n := NewNotifier(script(t, work, "cat >> "+seen+"\necho >> "+seen+"\n"), 5*time.Second, &syncBuffer{})
+	defer n.Close()
+	b := &notifyBridge{n: n, st: st, f: f}
+	defer e.Subscribe(b.listen)()
+
+	ctx := context.Background()
+	runID, err := e.StartRun(ctx, "asked", nil, engine.StartOptions{Actor: "operator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v, err := e.Status(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateRun := v.Live.ID
+	if err := e.ResolveGate(ctx, engine.GateAnswer{StageRunID: gateRun, Outcome: "escalate", By: "operator"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "two events", func() bool { return len(seenEvents(t, seen)) >= 2 })
+	n.Close()
+	got := seenEvents(t, seen)
+	want := []map[string]any{
+		{"event": "gate_opened", "run": runID, "stage": "ask", "stage_run": gateRun, "prompt": "Ship it?",
+			"outcomes": []any{"approve", "escalate"}, "timeout_at": got[0]["timeout_at"]},
+		{"event": "handoff", "run": runID, "stage": "ask", "stage_run": gateRun, "supervisor": "operate", "outcome": "escalate"},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("events\n got %v\nwant %v", got, want)
+	}
+}
+
+// TestNotifyHandoffFillFails: when the store cannot say which stage
+// handed off, the event goes out with the run and the supervisor only.
+func TestNotifyHandoffFillFails(t *testing.T) {
+	st := &switchStore{Store: memstore.New()}
+	st.fail(errors.New("the store is down"))
+	b := &notifyBridge{st: st}
+	ev := NotifyEvent{Event: EventHandoff, Run: "r_1", Supervisor: "operate", supervisorRun: "s_1"}
+	ok, err := b.fillHandoff(context.Background(), &ev)
+	if !ok || err == nil || ev.StageRun != "" || ev.Stage != "" {
+		t.Fatalf("fill = %v, %v; event %+v", ok, err, ev)
+	}
+	var logs syncBuffer
+	n := NewNotifier([]string{"/bin/true"}, time.Second, &logs)
+	var sent []byte
+	n.exec = func(_ context.Context, _ NotifyEvent, body []byte) notifyResult { sent = body; return notifyResult{} }
+	ev.fill = b.fillHandoff
+	n.Send(ev)
+	waitFor(t, "the event", func() bool { return len(logs.lines("notify ran")) == 1 })
+	n.Close()
+	if string(sent) != `{"event":"handoff","run":"r_1","supervisor":"operate"}`+"\n" {
+		t.Fatalf("sent %s", sent)
+	}
+	if l := logs.lines("could not be read in full"); len(l) != 1 {
+		t.Fatalf("no line of the failed read:\n%s", logs.String())
+	}
+}

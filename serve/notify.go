@@ -69,6 +69,9 @@ type NotifyEvent struct {
 	// fill completes the event from the store before the command runs; it
 	// returns false when the event turns out not to be one.
 	fill func(ctx context.Context, ev *NotifyEvent) (bool, error)
+	// supervisorRun is the supervisor's new stage run a possible hand-off
+	// entered; fillHandoff reads the move that made it.
+	supervisorRun string
 }
 
 // notifyResult is how one run of the command went.
@@ -342,7 +345,7 @@ func (b *notifyBridge) listen(ev engine.Event) {
 		// A new stage run of a supervisor's stage may be a hand-off; the
 		// move that made it says whether it is.
 		if ev.From == "" && b.isSupervisor(ev.Stage) {
-			b.n.Send(NotifyEvent{Event: EventHandoff, Run: ev.RunID, Supervisor: ev.Stage, StageRun: ev.StageRunID, fill: b.fillHandoff})
+			b.n.Send(NotifyEvent{Event: EventHandoff, Run: ev.RunID, Supervisor: ev.Stage, supervisorRun: ev.StageRunID, fill: b.fillHandoff})
 		}
 	}
 }
@@ -372,7 +375,7 @@ func (b *notifyBridge) fillGate(ctx context.Context, ev *NotifyEvent) (bool, err
 }
 
 // fillHandoff finds the move that entered the supervisor's stage run
-// ev.StageRun. It is a hand-off when its detail records one; ev then names
+// ev.supervisorRun. It is a hand-off when its detail records one; ev then names
 // the stage that handed off, its stage run, its ending or outcome, and the
 // reason, as the brief's handoff.reason reads it: the reason field of the
 // stage's outcome, else the error the move recorded.
@@ -384,7 +387,7 @@ func (b *notifyBridge) fillHandoff(ctx context.Context, ev *NotifyEvent) (bool, 
 			return err
 		}
 		i := 0
-		for i < len(ts) && (ts[i].StageRunID != ev.StageRun || ts[i].From != "") {
+		for i < len(ts) && (ts[i].StageRunID != ev.supervisorRun || ts[i].From != "") {
 			i++
 		}
 		if i == 0 || i == len(ts) {
