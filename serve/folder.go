@@ -48,8 +48,11 @@ type Folder struct {
 	caps adapter.Capabilities
 
 	reloadMu sync.Mutex // one reload at a time
-	mu       sync.RWMutex
-	entries  map[string]*entry
+	// removed holds the last version of each pipeline whose sub-folder is
+	// gone, so one added back counts on from it. Under reloadMu.
+	removed map[string]int
+	mu      sync.RWMutex
+	entries map[string]*entry
 }
 
 // OpenFolder loads the folder dir: each sub-folder <id> holds a
@@ -70,7 +73,7 @@ func OpenFolder(dir string, reg *host.Registry, caps adapter.Capabilities) (*Fol
 	if _, err := os.ReadDir(dir); err != nil {
 		return nil, fmt.Errorf("serve: pipelines folder: %w", err)
 	}
-	f := &Folder{dir: dir, reg: reg, caps: caps, entries: map[string]*entry{}}
+	f := &Folder{dir: dir, reg: reg, caps: caps, removed: map[string]int{}, entries: map[string]*entry{}}
 	f.Reload()
 	return f, nil
 }
@@ -157,6 +160,9 @@ func (f *Folder) Reload() []PipelineState {
 		e := &entry{}
 		if old != nil {
 			*e = *old
+		} else {
+			// added back: count on, but never from the removed version
+			e.version = f.removed[name]
 		}
 		if l != nil && !diag.HasErrors(findings) {
 			if old == nil || old.good == nil || old.good.Hash != l.Hash {
@@ -165,14 +171,22 @@ func (f *Folder) Reload() []PipelineState {
 			e.good = l
 			e.state = PipelineState{ID: name, Version: e.version, Hash: l.Hash, Ready: true, Findings: findings}
 		} else {
-			e.state = PipelineState{ID: name, Version: e.version, Ready: e.good != nil, Findings: findings}
+			e.state = PipelineState{ID: name, Ready: e.good != nil, Findings: findings}
 			if e.good != nil {
-				e.state.Hash = e.good.Hash
+				e.state.Version, e.state.Hash = e.version, e.good.Hash
 				kept := folderError(fmt.Sprintf("a newer version was refused; version %d stays in place", e.version))
 				e.state.Findings = append([]diag.Finding{kept}, findings...)
 			}
 		}
 		next[name] = e
+	}
+	for id, e := range prev {
+		if _, kept := next[id]; !kept {
+			f.removed[id] = e.version
+		}
+	}
+	for id := range next {
+		delete(f.removed, id)
 	}
 	f.mu.Lock()
 	f.entries = next

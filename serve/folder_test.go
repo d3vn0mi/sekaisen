@@ -260,6 +260,63 @@ func TestFolderReloadVersions(t *testing.T) {
 	}
 }
 
+// A pipeline removed and added back keeps counting its versions, so one
+// version number never names two hashes. Added back broken, it has no
+// version and is not ready; the old definition does not come back.
+func TestFolderReloadVersionsAfterRemoval(t *testing.T) {
+	dir := pipelinesCopy(t)
+	f, _ := OpenFolder(dir, nil, testCaps)
+	demo := filepath.Join(dir, "demo")
+	write(t, filepath.Join(demo, "briefs", "build.md"), "Build it differently.\n")
+	f.Reload()
+	v2 := state(t, f, "demo")
+	if v2.Version != 2 {
+		t.Fatalf("before removal: %+v", v2)
+	}
+	moved := filepath.Join(t.TempDir(), "demo")
+	if err := os.Rename(demo, moved); err != nil {
+		t.Fatal(err)
+	}
+	f.Reload()
+	if _, ok := f.State("demo"); ok {
+		t.Fatal("a removed folder is still listed")
+	}
+
+	// back, broken
+	copyTree(t, moved, demo)
+	pipeline := filepath.Join(demo, "pipeline.yaml")
+	good := mustRead(t, pipeline)
+	write(t, pipeline, "format: 1\nid: [\n")
+	f.Reload()
+	if s := state(t, f, "demo"); s.Ready || s.Version != 0 || s.Hash != "" {
+		t.Errorf("added back broken: %+v", s)
+	}
+	if _, ok := f.Current("demo"); ok {
+		t.Error("the removed version came back")
+	}
+
+	// fixed, with a new brief: the next number
+	write(t, pipeline, good)
+	write(t, filepath.Join(demo, "briefs", "build.md"), "Build it a third way.\n")
+	f.Reload()
+	if s := state(t, f, "demo"); !s.Ready || s.Version != 3 || s.Hash == v2.Hash {
+		t.Errorf("added back fixed: %+v", s)
+	}
+
+	// removed and added back unchanged: still a new number
+	if err := os.Rename(demo, moved+"2"); err != nil {
+		t.Fatal(err)
+	}
+	f.Reload()
+	if err := os.Rename(moved+"2", demo); err != nil {
+		t.Fatal(err)
+	}
+	f.Reload()
+	if s := state(t, f, "demo"); !s.Ready || s.Version != 4 {
+		t.Errorf("added back unchanged: %+v", s)
+	}
+}
+
 // pinPipeline waits an hour, then opens a gate with the given prompt.
 func pinPipeline(prompt string) string {
 	return `format: 1

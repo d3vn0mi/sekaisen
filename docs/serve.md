@@ -186,8 +186,9 @@ started go on. The folder is never watched: a
 half-written file is read only when someone asks.
 
 A pipeline's `version` in the control API counts the versions `serve` has made current since it
-started, from 1; a reload that finds the same file does not count. It is not the `version:` field
-of the file. The hash names the version exactly.
+started, from 1; a reload that finds the same file does not count. A pipeline whose sub-folder is
+removed and added back counts on from its last number, and has none (0) until a version of it passes
+its checks again. It is not the `version:` field of the file. The hash names the version exactly.
 
 ## The control socket
 
