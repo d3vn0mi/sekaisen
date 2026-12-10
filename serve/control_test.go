@@ -8,11 +8,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,11 +51,30 @@ type rig struct {
 	h      *fakeharness.Harness
 	f      *Folder
 	socket string
+	errs   *hooked
 }
 
 type rigOptions struct {
 	store  store.Store
 	health func() Health
+}
+
+// hooked records what the handler's error hook got.
+type hooked struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (h *hooked) add(op string, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.seen = append(h.seen, op+": "+err.Error())
+}
+
+func (h *hooked) got() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.seen...)
 }
 
 // newRig serves the pipelines demo, approval, gated and broken (refused).
@@ -80,10 +102,11 @@ func newRig(t *testing.T, opts ...func(o *rigOptions)) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: NewControlHandler(e, f, o.health), ReadHeaderTimeout: time.Second}
+	errs := &hooked{}
+	srv := &http.Server{Handler: NewControlHandler(e, f, o.health, errs.add), ReadHeaderTimeout: time.Second}
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	return &rig{t: t, c: NewClient(socket), e: e, h: h, f: f, socket: socket}
+	return &rig{t: t, c: NewClient(socket), e: e, h: h, f: f, socket: socket, errs: errs}
 }
 
 func (r *rig) start(pipeline string) string {
@@ -299,6 +322,8 @@ func TestControlErrorKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	working := r.start("demo")
+	gated := r.start("gated")
+	r.tick()
 	for _, tc := range []struct {
 		method, path, body string
 		status             int
@@ -313,12 +338,16 @@ func TestControlErrorKinds(t *testing.T) {
 		{"POST", "/v1/runs", `{"pipeline":"demo","actor":"operator","inputs":null}`, 200, "", ""},
 		{"POST", "/v1/runs", `{"pipeline":"demo","actor":"operator","extra":1}`, 400, KindInvalid, "invalid request body: json: unknown field"},
 		{"POST", "/v1/runs", `{"pipeline":"demo","actor":"operator"} {}`, 400, KindInvalid, "invalid request body: text after the object"},
+		{"POST", "/v1/runs", `{"pipeline":"demo","actor":"operator"}}`, 400, KindInvalid, "invalid request body: text after the object"},
+		{"POST", "/v1/runs", `{"pipeline":"demo","actor":"operator"}]`, 400, KindInvalid, "invalid request body: text after the object"},
+		{"POST", "/v1/runs", "{\"pipeline\":\"demo\",\"actor\":\"operator\"} \n", 200, "", ""},
 		{"POST", "/v1/runs", ``, 400, KindInvalid, "invalid request body: the body is empty"},
 		{"POST", "/v1/runs", `{"pipeline":"demo","actor":"operator","priority":1.5}`, 400, KindInvalid, "invalid request body"},
 		{"POST", "/v1/runs", `{"pipeline":"demo","actor":"operator","inputs":"` + strings.Repeat("x", maxBodyBytes) + `"}`, 400, KindInvalid, "invalid request body"},
 		{"GET", "/v1/runs/nope", "", 404, KindUnknownRun, "unknown run nope"},
-		{"GET", "/v1/runs?limit=0", "", 400, KindInvalid, "limit must be a whole number from 1 to 1000"},
-		{"GET", "/v1/runs?limit=1001", "", 400, KindInvalid, "limit must be a whole number"},
+		{"GET", "/v1/runs?limit=0", "", 400, KindInvalid, "limit must be a whole number from 1 to 200"},
+		{"GET", "/v1/runs?limit=201", "", 400, KindInvalid, "limit must be a whole number from 1 to 200"},
+		{"GET", "/v1/runs?limit=200", "", 200, "", ""},
 		{"GET", "/v1/runs?limit=x", "", 400, KindInvalid, "limit must be a whole number"},
 		{"GET", "/v1/runs?status=done", "", 400, KindInvalid, `unknown run status "done"`},
 		{"POST", "/v1/runs/nope/cancel", `{"actor":"operator"}`, 404, KindUnknownRun, "unknown run nope"},
@@ -329,6 +358,7 @@ func TestControlErrorKinds(t *testing.T) {
 		{"POST", "/v1/runs/" + working + "/gate", `{"outcome":"approve"}`, 400, KindInvalid, "gate needs an actor: who asks"},
 		{"POST", "/v1/runs/" + ended + "/gate", `{"outcome":"approve","actor":"operator"}`, 409, KindRunEnded, "already ended (canceled)"},
 		{"POST", "/v1/runs/" + working + "/gate", `{"outcome":"approve","actor":"operator"}`, 409, KindGate, "has no open operator gate"},
+		{"POST", "/v1/runs/" + gated + "/gate", `{"outcome":"approve","actor":"operator","note":"` + strings.Repeat("n", 64*1024+1) + `"}`, 400, KindInvalid, "note is larger than 64 KiB"},
 		{"POST", "/v1/reload", `{}`, 400, KindInvalid, "reload needs an actor"},
 		{"GET", "/v1/nothing", "", 400, KindInvalid, "no call GET /v1/nothing"},
 		{"POST", "/v1/pipelines", "{}", 400, KindInvalid, "no call POST /v1/pipelines"},
@@ -356,8 +386,48 @@ func TestControlStoreFailureIsRefused(t *testing.T) {
 		}
 	}
 	_, err := r.c.Start(context.Background(), StartRequest{Pipeline: "demo", Actor: "operator"})
-	if kindOfErr(err) != KindRefused || err.Error() != "refused: the store is down" {
+	if kindOfErr(err) != KindRefused || err.Error() != "refused: the store is unavailable" {
 		t.Errorf("start: %v", err)
+	}
+	// The store's own text goes to the hook, never to the client.
+	code, _, msg := r.raw("GET", "/v1/runs/r_1", "")
+	if code != 503 || msg != "the store is unavailable" || strings.Contains(msg, "down") {
+		t.Errorf("message: %d %q", code, msg)
+	}
+	want := []string{"run: the store is down", "runs: the store is down", "start: the store is down", "run: the store is down"}
+	if got := r.errs.got(); !reflect.DeepEqual(got, want) {
+		t.Errorf("hook got %q", got)
+	}
+}
+
+// A refusal of the engine's is the client's to read: the hook gets nothing.
+func TestControlRefusalsSkipTheHook(t *testing.T) {
+	r := newRig(t)
+	if code, _, _ := r.raw("GET", "/v1/runs/nope", ""); code != 404 {
+		t.Fatalf("status %d", code)
+	}
+	if got := r.errs.got(); len(got) != 0 {
+		t.Errorf("hook got %q", got)
+	}
+	// A nil hook drops the error.
+	h := NewControlHandler(r.e, r.f, nil, nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/runs/nope", nil))
+	if rec.Code != 404 {
+		t.Errorf("nil hook: %d", rec.Code)
+	}
+}
+
+// A kind without a status is the server's fault: 500, and a fixed message.
+func TestControlUnknownKind(t *testing.T) {
+	rec := httptest.NewRecorder()
+	fail(rec, &ControlError{Kind: "odd", Message: "inner detail"})
+	var e errorReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != 500 || e.Error.Kind != KindRefused || e.Error.Message != "the server could not answer; see serve's log" {
+		t.Errorf("%d %+v", rec.Code, e.Error)
 	}
 }
 
@@ -511,7 +581,9 @@ func TestControlSocketStale(t *testing.T) {
 	}
 }
 
-// A socket another process answers on is refused and left alone.
+// A socket another process answers on is refused and left alone: another
+// serve holds the lock, and a process that took the path without it still
+// answers.
 func TestControlSocketLive(t *testing.T) {
 	path := socketPath(t)
 	first, err := ListenControl(path)
@@ -520,12 +592,78 @@ func TestControlSocketLive(t *testing.T) {
 	}
 	defer func() { _ = first.Close() }()
 	_, err = ListenControl(path)
-	if err == nil || !strings.Contains(err.Error(), "another process answers on the control socket") {
+	if err == nil || !strings.Contains(err.Error(), "another process holds the control socket's lock") {
 		t.Fatalf("second listener: %v", err)
 	}
 	if !dials(path) {
 		t.Error("the first listener's socket was removed")
 	}
+
+	other := socketPath(t)
+	if err := os.MkdirAll(filepath.Dir(other), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := net.Listen("unix", other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = foreign.Close() }()
+	_, err = ListenControl(other)
+	if err == nil || !strings.Contains(err.Error(), "another process answers on the control socket") {
+		t.Fatalf("over a foreign listener: %v", err)
+	}
+	if !dials(other) {
+		t.Error("the foreign socket was removed")
+	}
+}
+
+// The lock is held for the listener's life, whoever takes it first.
+func TestControlSocketLock(t *testing.T) {
+	path := socketPath(t)
+	first, err := ListenControl(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := mode(t, path+".lock"); m != 0o600 {
+		t.Errorf("lock mode %04o", m)
+	}
+	if _, err := ListenControl(path); err == nil {
+		t.Fatal("a second listener while the first holds the lock")
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second, err := ListenControl(path)
+	if err != nil {
+		t.Fatalf("after the first closed: %v", err)
+	}
+	if !dials(path) {
+		t.Error("the second listener does not answer")
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The other order: the lock is taken before ListenControl runs.
+	held, err := os.OpenFile(path+".lock", os.O_RDWR, 0) //nolint:gosec // the test's own lock file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ListenControl(path); err == nil || !strings.Contains(err.Error(), "holds the control socket's lock") {
+		t.Errorf("while held: %v", err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Error("a socket was made while the lock was held")
+	}
+	_ = held.Close()
+	l, err := ListenControl(path)
+	if err != nil {
+		t.Fatalf("after release: %v", err)
+	}
+	_ = l.Close()
 }
 
 func TestControlSocketRefusals(t *testing.T) {
@@ -580,6 +718,29 @@ func TestControlSocketRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := ListenControl(filepath.Join(link, "c.sock")); err == nil || !strings.Contains(err.Error(), "is a link") {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("a linked lock", func(t *testing.T) {
+		path := socketPath(t)
+		target := filepath.Join(t.TempDir(), "lock")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, path+".lock"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ListenControl(path); err == nil || !strings.Contains(err.Error(), "lock") {
+			t.Errorf("err = %v", err)
+		}
+		if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+			t.Error("a lock file was made through the link")
+		}
+	})
+	t.Run("a socket path that cannot be bound", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "run")
+		path := filepath.Join(dir, strings.Repeat("s", 120))
+		if _, err := ListenControl(path); err == nil || !strings.Contains(err.Error(), "open the control socket") {
 			t.Errorf("err = %v", err)
 		}
 	})

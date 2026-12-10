@@ -187,7 +187,7 @@ const (
 	// defaultRunsLimit is how many runs GET /v1/runs lists without a limit;
 	// maxRunsLimit is the most it lists.
 	defaultRunsLimit = 50
-	maxRunsLimit     = 1000
+	maxRunsLimit     = 200
 	// liveDialTimeout is how long ListenControl waits for an answer on a
 	// socket file it finds.
 	liveDialTimeout = time.Second
@@ -198,7 +198,9 @@ const (
 // this user and closed to group and others. A socket file left by a
 // process that is gone is removed; one another process answers on is
 // refused, as is anything at path that is not a socket. The socket is
-// mode 0600, and is removed when the listener closes.
+// mode 0600, and is removed when the listener closes. The listener holds
+// an exclusive lock on <path>.lock until it closes: a second ListenControl
+// on the same path is refused while it is held.
 func ListenControl(path string) (net.Listener, error) {
 	if !filepath.IsAbs(path) {
 		return nil, fmt.Errorf("serve: the control socket %s must be an absolute path", path)
@@ -212,6 +214,20 @@ func ListenControl(path string) (net.Listener, error) {
 	if msg := checkSocketDir(dir, os.Geteuid()); msg != "" {
 		return nil, fmt.Errorf("serve: control socket %s: %s", path, msg)
 	}
+	lock, err := lockSocket(path)
+	if err != nil {
+		return nil, err
+	}
+	l, err := bindSocket(path)
+	if err != nil {
+		_ = lock.Close() // the bind's error is the one to report
+		return nil, err
+	}
+	return &controlListener{Listener: l, lock: lock}, nil
+}
+
+// bindSocket removes a stale socket at path and listens on it, mode 0600.
+func bindSocket(path string) (net.Listener, error) {
 	if err := clearStaleSocket(path); err != nil {
 		return nil, err
 	}
@@ -226,6 +242,45 @@ func ListenControl(path string) (net.Listener, error) {
 		return nil, fmt.Errorf("serve: the control socket's mode: %w", err)
 	}
 	return l, nil
+}
+
+// lockSocket takes the exclusive lock of <path>.lock, made 0600 when
+// missing. Held while the socket is checked, removed and bound, it keeps
+// two processes starting at once from each taking the socket from the
+// other; the kernel drops it when its holder dies, so a crash leaves
+// nothing to clear.
+func lockSocket(path string) (*os.File, error) {
+	name := path + ".lock"
+	//nolint:gosec // the lock file beside the operator's socket, in a folder checked above
+	f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("serve: the control socket's lock: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close() // the lock's error is the one to report
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("serve: another process holds the control socket's lock %s; is serve already running?", name)
+		}
+		return nil, fmt.Errorf("serve: lock the control socket: %w", err)
+	}
+	return f, nil
+}
+
+// controlListener is the control socket's listener, holding its lock
+// until it closes.
+type controlListener struct {
+	net.Listener
+	lock *os.File
+}
+
+// Close closes the listener, which removes the socket, then releases the
+// lock.
+func (l *controlListener) Close() error {
+	err := l.Listener.Close()
+	if lerr := l.lock.Close(); err == nil {
+		err = lerr
+	}
+	return err
 }
 
 // clearStaleSocket removes a socket file at path that nothing answers on,
@@ -258,16 +313,25 @@ func clearStaleSocket(path string) error {
 
 // control serves the control API.
 type control struct {
-	e      *engine.Engine
-	f      *Folder
-	health func() Health
+	e       *engine.Engine
+	f       *Folder
+	health  func() Health
+	onError func(op string, err error)
 }
 
 // NewControlHandler is the control API over e and f; health reports
 // GET /v1/health. Every call that changes something needs an actor, which
 // the engine records in the run's transition log.
-func NewControlHandler(e *engine.Engine, f *Folder, health func() Health) http.Handler {
-	c := &control{e: e, f: f, health: health}
+//
+// An error the engine did not refuse, such as the store's, is answered
+// refused with a fixed message: its text can name the database, its user
+// and its tables, and a client may pass it on to an agent. onError gets
+// the call's name and that error, for serve's log; nil drops it.
+func NewControlHandler(e *engine.Engine, f *Folder, health func() Health, onError func(op string, err error)) http.Handler {
+	if onError == nil {
+		onError = func(string, error) {}
+	}
+	c := &control{e: e, f: f, health: health, onError: onError}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/pipelines", c.pipelines)
 	mux.HandleFunc("POST /v1/runs", c.start)
@@ -328,7 +392,7 @@ func (c *control) start(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := c.e.StartRun(r.Context(), b.Pipeline, inputs, engine.StartOptions{Priority: b.Priority, Actor: b.Actor})
 	if err != nil {
-		fail(w, err)
+		c.fail(w, "start", err)
 		return
 	}
 	c.e.Wake() // the first stage goes out now, not at the next interval
@@ -369,7 +433,7 @@ func (c *control) runs(w http.ResponseWriter, r *http.Request) {
 	}
 	runs, err := c.e.Runs(r.Context(), f)
 	if err != nil {
-		fail(w, err)
+		c.fail(w, "runs", err)
 		return
 	}
 	out := make([]Run, len(runs))
@@ -382,7 +446,7 @@ func (c *control) runs(w http.ResponseWriter, r *http.Request) {
 func (c *control) run(w http.ResponseWriter, r *http.Request) {
 	v, err := c.e.Status(r.Context(), r.PathValue("id"))
 	if err != nil {
-		fail(w, err)
+		c.fail(w, "run", err)
 		return
 	}
 	reply(w, http.StatusOK, viewOf(v))
@@ -394,7 +458,7 @@ func (c *control) cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := c.e.CancelWith(r.Context(), r.PathValue("id"), b.Actor, engine.CancelOptions{Reason: b.Reason}); err != nil {
-		fail(w, err)
+		c.fail(w, "cancel", err)
 		return
 	}
 	reply(w, http.StatusOK, struct{}{})
@@ -409,7 +473,7 @@ func (c *control) gate(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	v, err := c.e.Status(r.Context(), id)
 	if err != nil {
-		fail(w, err)
+		c.fail(w, "gate", err)
 		return
 	}
 	switch s := v.Run.Status; {
@@ -422,7 +486,7 @@ func (c *control) gate(w http.ResponseWriter, r *http.Request) {
 	}
 	err = c.e.ResolveGate(r.Context(), engine.GateAnswer{StageRunID: v.Live.ID, Outcome: b.Outcome, By: b.Actor, Note: b.Note})
 	if err != nil {
-		fail(w, err)
+		c.fail(w, "gate", err)
 		return
 	}
 	reply(w, http.StatusOK, struct{}{})
@@ -450,8 +514,10 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
-	if err == nil && dec.More() {
-		err = errors.New("text after the object")
+	if err == nil {
+		if rest := dec.Decode(&struct{}{}); !errors.Is(rest, io.EOF) {
+			err = errors.New("text after the object")
+		}
 	}
 	if err != nil {
 		if errors.Is(err, io.EOF) {
@@ -479,13 +545,35 @@ func reply(w http.ResponseWriter, status int, v any) {
 	_ = enc.Encode(v)        // the client may be gone; nothing to tell it
 }
 
-// fail answers err as {error: {kind, message}} with its kind's status.
-func fail(w http.ResponseWriter, err error) {
+// unavailable is the message of an error the engine did not refuse.
+const unavailable = "the store is unavailable"
+
+// fail answers err from the call op: a refusal of the engine's with its
+// own message, any other error with a fixed one, its text going to
+// onError only.
+func (c *control) fail(w http.ResponseWriter, op string, err error) {
 	var ce *ControlError
 	if !errors.As(err, &ce) {
-		ce = &ControlError{Kind: kindOf(err), Message: err.Error()}
+		kind := kindOf(err)
+		msg := err.Error()
+		if kind == KindRefused {
+			c.onError(op, err)
+			msg = unavailable
+		}
+		ce = &ControlError{Kind: kind, Message: msg}
 	}
-	reply(w, controlStatus[ce.Kind], errorReply{*ce})
+	fail(w, ce)
+}
+
+// fail answers ce as {error: {kind, message}} with its kind's status. A
+// kind without a status is a fault of this server: refused with 500 and a
+// fixed message.
+func fail(w http.ResponseWriter, ce *ControlError) {
+	status, ok := controlStatus[ce.Kind]
+	if !ok {
+		status, ce = http.StatusInternalServerError, &ControlError{Kind: KindRefused, Message: "the server could not answer; see serve's log"}
+	}
+	reply(w, status, errorReply{*ce})
 }
 
 // kindOf is the kind of an engine error; any error the engine did not
