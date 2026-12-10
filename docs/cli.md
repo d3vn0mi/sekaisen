@@ -359,8 +359,8 @@ connect to the socket is an operator. `--actor` names who asks, recorded in the 
 | `resolve` | Answers the run's open operator gate with one of its outcomes, and `--note` (at most 64 KiB) | Nothing |
 | `reload` | Reads the pipelines folder again; a pipeline whose new version fails its checks keeps its last good one | The pipelines, as `pipelines` prints them |
 
-A pipeline's `version` here counts the versions `serve` has made current since it started; it is
-not the file's `version:` field.
+A pipeline's `version` here counts the versions `serve` has made current since it started (see
+[the pipelines folder](serve.md#the-pipelines-folder)); it is not the file's `version:` field.
 
 `start` takes its inputs from `--input key=value`, repeated, each value a string, split at the first
 `=`; or from `--inputs-file`, a JSON file sent as it is. Both together are a usage error, and so is
