@@ -131,7 +131,8 @@ flight get up to 10 seconds to finish, the notify command in flight runs to its 
 events still waiting are dropped with a line in the log, and `serve` exits 0 once the store calls in
 flight have ended. Its longest stop is therefore 10 seconds + 2 × `notify.timeout` + 1 second (71
 seconds with the default timeout): the event in flight may first read the store, then run the
-command, each bounded by the timeout. `SIGHUP` reloads the pipelines folder, and nothing else.
+command, each bounded by the timeout. A second `SIGTERM` or `SIGINT` during the stop ends the process
+at once, without that cleanup. `SIGHUP` reloads the pipelines folder, and nothing else.
 
 | Code | When |
 |---|---|

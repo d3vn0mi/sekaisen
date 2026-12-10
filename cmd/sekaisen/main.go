@@ -74,9 +74,20 @@ func reloadOnHangup(reload func()) (stop func()) {
 	}
 }
 
+// stopContext ends on the first SIGINT or SIGTERM, then stops catching
+// them, so a second one ends the process however long the shutdown takes.
+func stopContext() (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+	return ctx, stop
+}
+
 func main() {
 	// SIGINT and SIGTERM end the command's context; the command shuts down.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := stopContext()
 	opts := cli.Options{Version: resolveVersion(version, debug.ReadBuildInfo), OnServe: reloadOnHangup}
 	code := cli.Main(ctx, os.Args[1:], cli.IO{Out: os.Stdout, Err: os.Stderr}, opts)
 	stop()

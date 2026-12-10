@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
@@ -116,5 +119,78 @@ func TestReloadOnHangup(t *testing.T) {
 	stop()
 	if len(calls) != 0 {
 		t.Error("a second reload")
+	}
+}
+
+// stopHelperEnv makes the test binary run stopHelper instead of the tests.
+const stopHelperEnv = "SEKAISEN_TEST_STOP_HELPER"
+
+// stopHelper is a command that keeps shutting down long after its context
+// ends, as serve can for over a minute.
+func stopHelper() {
+	ctx, stop := stopContext()
+	fmt.Println("ready")
+	<-ctx.Done()
+	fmt.Println("stopping")
+	time.Sleep(time.Minute)
+	stop()
+	os.Exit(0)
+}
+
+func TestMain(m *testing.M) {
+	if os.Getenv(stopHelperEnv) == "1" {
+		stopHelper()
+	}
+	os.Exit(m.Run())
+}
+
+// TestSecondSignalEnds: the first SIGINT ends the command's context; a
+// second one ends the process, however long the shutdown takes.
+func TestSecondSignalEnds(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^$") //nolint:gosec // the test binary itself, as the helper
+	cmd.Env = append(os.Environ(), stopHelperEnv+"=1")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	lines := bufio.NewScanner(out)
+	expect := func(want string) {
+		t.Helper()
+		if !lines.Scan() || lines.Text() != want {
+			t.Fatalf("got %q, want %q: %v", lines.Text(), want, lines.Err())
+		}
+	}
+	expect("ready")
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	expect("stopping")
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	// The context stops catching signals just after it ends; send until one
+	// lands.
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) {
+				t.Fatalf("exit: %v", err)
+			}
+			if ws, ok := ee.Sys().(syscall.WaitStatus); !ok || !ws.Signaled() || ws.Signal() != syscall.SIGINT {
+				t.Fatalf("exit: %v", err)
+			}
+			return
+		case <-tick.C:
+			_ = cmd.Process.Signal(os.Interrupt)
+		case <-deadline:
+			t.Fatal("a second SIGINT did not end the process")
+		}
 	}
 }

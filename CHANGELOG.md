@@ -53,7 +53,8 @@ a new `format` number.
   and can be canceled.
 - `conformance`: thirteen cases, four of them for the supervisor (`supervisor-budget`,
   `supervisor-exhausted`, `supervisor-resume`, `supervisor-rewind`).
-- `sekaisen` ends a command's context on `SIGINT` and `SIGTERM`, so `serve` stops cleanly.
+- `sekaisen` ends a command's context on `SIGINT` and `SIGTERM`, so `serve` stops cleanly; a second
+  signal ends the process at once.
 
 ### Fixed
 
