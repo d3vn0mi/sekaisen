@@ -160,3 +160,38 @@ func TestWakeTicksAtOnce(t *testing.T) {
 		idle.e.Wake()
 	}
 }
+
+func TestLastTick(t *testing.T) {
+	r := newRig(t, cancellableSrc("draft", "undo"), nil)
+	if got := r.e.LastTick(); !got.IsZero() {
+		t.Fatalf("before any pass: %v, want zero", got)
+	}
+	r.tick(t)
+	if got := r.e.LastTick(); !got.Equal(t0) {
+		t.Fatalf("after the first pass: %v, want %v", got, t0)
+	}
+	r.advance(t, time.Minute)
+	r.tick(t)
+	if got := r.e.LastTick(); !got.Equal(t0.Add(time.Minute)) {
+		t.Fatalf("after the second pass: %v, want %v", got, t0.Add(time.Minute))
+	}
+
+	// A pass that fails still ends, and is still the last one.
+	r.advance(t, time.Minute)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = r.e.Tick(ctx) // its error is ctx's; only the time matters here
+	if got := r.e.LastTick(); !got.Equal(t0.Add(2 * time.Minute)) {
+		t.Fatalf("after a pass cut short: %v, want %v", got, t0.Add(2*time.Minute))
+	}
+
+	// A completion-only engine makes no pass.
+	idle, err := New(Options{Store: r.st, Definitions: r.src, CompletionOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = idle.Tick(context.Background()) // nothing to do
+	if got := idle.LastTick(); !got.IsZero() {
+		t.Fatalf("completion-only: %v, want zero", got)
+	}
+}

@@ -137,6 +137,9 @@ type Engine struct {
 	// ticking is the pass in flight, which a concurrent Tick shares.
 	tickMu  sync.Mutex
 	ticking *pass
+	// lastTick is when the last pass ended, by the engine's clock; zero
+	// before the first. Guarded by tickMu.
+	lastTick time.Time
 	// wake holds one request for Run to tick at once.
 	wake chan struct{}
 }
@@ -341,6 +344,15 @@ func (e *Engine) Wake() {
 	}
 }
 
+// LastTick is when the last pass of Tick ended, by the engine's clock,
+// whether it did all its work or not; zero before the first. A host reads
+// how long ago it was to see that the engine is still ticking.
+func (e *Engine) LastTick() time.Time {
+	e.tickMu.Lock()
+	defer e.tickMu.Unlock()
+	return e.lastTick
+}
+
 // Tick makes one pass over the work: the agent turns in flight, then the
 // checks, actions, waits and gates whose time has come, then the agent
 // stage runs that may start a turn, then the aborts still due. A call made
@@ -371,6 +383,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	defer func() {
 		e.tickMu.Lock()
 		e.ticking = nil
+		e.lastTick = e.clock.Now()
 		e.tickMu.Unlock()
 		close(p.done)
 	}()
