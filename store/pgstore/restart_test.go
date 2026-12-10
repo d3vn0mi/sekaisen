@@ -3,6 +3,7 @@ package pgstore_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -728,5 +729,186 @@ func dumpHistory(t *testing.T, h history) {
 	}
 	for _, s := range steps(h) {
 		t.Logf("  %v", s)
+	}
+}
+
+// supervisedPipeline is the pipeline with a supervisor that docs/format.md
+// shows: build hands off to operate, which can resume it.
+const supervisedPipeline = "../../testdata/fixtures/defs/supervised/pipeline.yaml"
+
+// The hand-off survives a restart: an engine stops for good while the
+// supervisor's turn runs, after the hand-off is stored and before the
+// supervisor completes. The engine that takes over, on a pool of its own and
+// with a harness that adopts the turn, completes the supervisor, and its
+// $resume enters the stage that handed off, as a new visit carrying the
+// supervisor's note.
+func TestHandoffSurvivesRestart(t *testing.T) {
+	pgPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	def, err := format.Load(supervisedPipeline)
+	if err != nil || len(def.Problems) > 0 {
+		t.Fatalf("load %s: %v %q", supervisedPipeline, err, def.Problems)
+	}
+	schemaName := newSchema(t)
+
+	// The first engine, on a pool of its own that closes with it.
+	poolA, err := pgxpool.NewWithConfig(ctx, pgPool(t).Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(poolA.Close)
+	stA := openOn(t, poolA, schemaName, harnessA)
+	hA := fakeharness.New()
+	errsA := &reports{}
+	eA := restartEngine(t, stA, hA, def, errsA, nil)
+	runID, err := eA.StartRun(ctx, "deliver", map[string]any{}, engine.StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// build's turn ends without a result, and its retries (lost only) do
+	// not cover that: it is exhausted and hands off to operate, whose turn
+	// is dispatched in the same tick.
+	var op store.StageRun
+	for i := 0; ; i++ {
+		if i == 10 {
+			dumpHistory(t, readHistory(t, stA, runID))
+			t.Fatal("operate's turn was not dispatched in 10 ticks")
+		}
+		if err := eA.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		h := readHistory(t, stA, runID)
+		last := h.srs[len(h.srs)-1]
+		if last.Stage == "build" && last.State == store.StateWorking {
+			hA.SetOutcome(last.AdapterRunID, adapter.RunOutcome{State: adapter.StateEnded, Ending: adapter.EndingOK})
+		}
+		if last.Stage == "operate" && last.State == store.StateWorking && last.AdapterRunID != "" {
+			op = last
+			break
+		}
+	}
+
+	// The kill point: the hand-off is stored, operate's turn runs.
+	before := readHistory(t, stA, runID)
+	wantBefore := []attemptShape{
+		{"build", 1, store.StateFailed, store.EndingNoResult},
+		{"operate", 1, store.StateWorking, ""},
+	}
+	if got := attempts(before); !slices.Equal(got, wantBefore) {
+		t.Fatalf("stage runs at the kill point:\n got %v\nwant %v", got, wantBefore)
+	}
+	build1 := before.srs[0]
+	var handoff struct {
+		Next    string `json:"next"`
+		Handoff struct {
+			Stage    string  `json:"stage"`
+			StageRun string  `json:"stage_run"`
+			Ending   *string `json:"ending"`
+			Outcome  *string `json:"outcome"`
+		} `json:"handoff"`
+	}
+	found := false
+	for _, tr := range before.trans {
+		if tr.StageRunID == build1.ID && tr.Event == "no_result" {
+			if err := json.Unmarshal(tr.Detail, &handoff); err != nil {
+				t.Fatalf("detail of build's no_result %s: %v", tr.Detail, err)
+			}
+			found = true
+		}
+	}
+	hand := handoff.Handoff
+	if !found || handoff.Next != "operate" || hand.Stage != "build" || hand.StageRun != build1.ID ||
+		hand.Ending == nil || *hand.Ending != "no_result" || hand.Outcome != nil {
+		t.Fatalf("build's no_result (found %v) records %+v, want next operate and the hand-off of %s", found, handoff, build1.ID)
+	}
+	if got := errsA.got(); len(got) > 0 {
+		t.Fatalf("the first engine reported %q", got)
+	}
+
+	// The first engine stops for good: nothing of it is used again, and its
+	// pool is closed, so whatever it held in memory is gone.
+	poolA.Close()
+
+	poolB, err := pgxpool.NewWithConfig(ctx, pgPool(t).Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(poolB.Close)
+	stB := openOn(t, poolB, schemaName, harnessA)
+	hB := fakeharness.New()
+	hB.Adopt(token.TurnKey(op.IdempotencyKey, op.DispatchSeq), op.AdapterRunID)
+	errsB := &reports{}
+	eB := restartEngine(t, stB, hB, def, errsB, nil)
+
+	// What the store says after the restart, before the supervisor answers.
+	if err := stB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		n, resume, err := engine.Handoffs(ctx, tx, runID, "operate")
+		if err != nil {
+			return err
+		}
+		if n != 1 || resume != "build" {
+			t.Errorf("after the restart: %d hand-offs, $resume leads to %q; want 1 and build", n, resume)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := eB.Reconcile(ctx); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if got := readHistory(t, stB, runID); !slices.Equal(steps(got), steps(before)) {
+		t.Fatalf("reconciliation changed the running supervisor:\n got %v\nwant %v", steps(got), steps(before))
+	}
+
+	// The supervisor answers the engine that took over: retry, with a note.
+	const note = "the build server is back"
+	res, err := eB.Complete(ctx, engine.CompleteParams{
+		Token:       token.Derive(restartSecret, op.IdempotencyKey),
+		Outcome:     "retry",
+		CallerAgent: "operator",
+		Fields:      json.RawMessage(`{"note":"` + note + `"}`),
+	})
+	if err != nil || !res.OK {
+		t.Fatalf("complete operate: %v %+v", err, res)
+	}
+	hB.SetOutcome(op.AdapterRunID, adapter.RunOutcome{State: adapter.StateEnded, Ending: adapter.EndingOK})
+	if err := eB.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	after := readHistory(t, stB, runID)
+	var resume map[string]any
+	for _, tr := range after.trans {
+		if tr.StageRunID == op.ID && tr.Event == "stage_completed" {
+			if err := json.Unmarshal(tr.Detail, &resume); err != nil {
+				t.Fatalf("detail of operate's completion %s: %v", tr.Detail, err)
+			}
+		}
+	}
+	if resume["next"] != "build" || resume["resume"] != true {
+		t.Fatalf("operate's completion records %v, want next build and resume true", resume)
+	}
+	wantAfter := append(slices.Clone(wantBefore[:1]),
+		attemptShape{"operate", 1, store.StateCompleted, ""},
+		attemptShape{"build", 2, store.StateWorking, ""},
+	)
+	if got := attempts(after); !slices.Equal(got, wantAfter) {
+		dumpHistory(t, after)
+		t.Fatalf("stage runs after the resume:\n got %v\nwant %v", got, wantAfter)
+	}
+	build2 := after.srs[2]
+	if build2.Visit != 2 || build2.RetryIndex != 0 {
+		t.Errorf("the resumed build: visit %d, retry index %d; want a new visit, 2, at retry index 0", build2.Visit, build2.RetryIndex)
+	}
+	calls := hB.Calls()
+	if len(calls) != 1 {
+		t.Fatalf("the engine that took over started %d turns, want build's one", len(calls))
+	}
+	if want := "The pipeline's supervisor sent this stage back with a note:\n" + note + "\n"; !strings.HasPrefix(calls[0].Message, want) {
+		t.Errorf("the resumed build's turn begins %q, want the supervisor's note %q", calls[0].Message, want)
+	}
+	if got := errsB.got(); len(got) > 0 {
+		t.Errorf("the engine that took over reported %q", got)
 	}
 }
