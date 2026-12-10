@@ -34,7 +34,8 @@ a new `format` number.
 - `sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]`: the operator tools
   `pipeline_list`, `pipeline_status`, `pipeline_start`, `pipeline_cancel`, `gate_resolve` and
   `pipeline_reload` over the control socket, with no database credential; `--read-only` serves the
-  first two.
+  first two. The tools are package `completion/operator`'s `Tools`, apart from `completion`, so a
+  host that embeds only the stage tools does not link `serve`, its adapter or the PostgreSQL store.
 - The completion tools' names are the host's: `engine.Options.CompletionTools` (and
   `gateway.completion_tool` in `serve`) sets the names the brief's footer and `StartTurn.Tools`
   give, `stage_complete` and `stage_progress` by default, checked by `engine.CheckCompletionTools`.

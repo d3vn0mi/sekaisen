@@ -1,4 +1,4 @@
-package completion_test
+package operator_test
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/completion"
+	"github.com/d3vn0mi/sekaisen/completion/operator"
 	"github.com/d3vn0mi/sekaisen/serve"
 )
 
@@ -86,15 +87,15 @@ func names(tools []completion.Tool) []string {
 
 func TestOperatorToolNames(t *testing.T) {
 	c := serve.NewClient("/nowhere")
-	all := strings.Join(names(completion.OperatorTools(c, "ops", false)), ",")
+	all := strings.Join(names(operator.Tools(c, "ops", false)), ",")
 	if want := "pipeline_list,pipeline_status,pipeline_start,pipeline_cancel,gate_resolve,pipeline_reload"; all != want {
 		t.Errorf("tools = %s", all)
 	}
-	ro := strings.Join(names(completion.OperatorTools(c, "ops", true)), ",")
+	ro := strings.Join(names(operator.Tools(c, "ops", true)), ",")
 	if ro != "pipeline_list,pipeline_status" {
 		t.Errorf("read-only tools = %s", ro)
 	}
-	for _, tl := range completion.OperatorTools(c, "ops", false) {
+	for _, tl := range operator.Tools(c, "ops", false) {
 		var v map[string]any
 		if err := json.Unmarshal(tl.InputSchema, &v); err != nil || v["type"] != "object" || v["additionalProperties"] != false {
 			t.Errorf("%s: schema %s: %v", tl.Name, tl.InputSchema, err)
@@ -124,7 +125,7 @@ func TestOperatorToolsCallTheSocket(t *testing.T) {
 		}
 		return 400, `{"error":{"kind":"invalid","message":"unexpected"}}`
 	})
-	tools := completion.OperatorTools(serve.NewClient(s.path), "ops", false)
+	tools := operator.Tools(serve.NewClient(s.path), "ops", false)
 	run := func(name, args string) completion.Result {
 		t.Helper()
 		return tool(t, tools, name).Handle(context.Background(), json.RawMessage(args), completion.Caller{Agent: "someone"})
@@ -183,7 +184,7 @@ func TestOperatorToolsCallTheSocket(t *testing.T) {
 
 func TestOperatorActorIsNotAnArgument(t *testing.T) {
 	s := newControlSocket(t, func(call) (int, string) { return 200, `{}` })
-	tools := completion.OperatorTools(serve.NewClient(s.path), "ops", false)
+	tools := operator.Tools(serve.NewClient(s.path), "ops", false)
 	for _, name := range []string{"pipeline_cancel", "gate_resolve", "pipeline_start", "pipeline_reload"} {
 		args := `{"actor":"someone else","run_id":"r1","reason":"x","outcome":"a","pipeline":"p","inputs":{}}`
 		if name == "pipeline_reload" {
@@ -201,7 +202,7 @@ func TestOperatorActorIsNotAnArgument(t *testing.T) {
 
 func TestOperatorBadArguments(t *testing.T) {
 	s := newControlSocket(t, func(call) (int, string) { return 200, `{}` })
-	tools := completion.OperatorTools(serve.NewClient(s.path), "ops", false)
+	tools := operator.Tools(serve.NewClient(s.path), "ops", false)
 	for _, c := range []struct{ tool, args string }{
 		{"pipeline_start", `{"inputs":{}}`},
 		{"pipeline_start", `{"pipeline":"p"}`},
@@ -231,7 +232,7 @@ func TestOperatorControlErrorsAreToolErrors(t *testing.T) {
 	s := newControlSocket(t, func(call) (int, string) {
 		return 409, `{"error":{"kind":"gate","message":"run r1 has no open operator gate"}}`
 	})
-	tools := completion.OperatorTools(serve.NewClient(s.path), "ops", false)
+	tools := operator.Tools(serve.NewClient(s.path), "ops", false)
 	r := tool(t, tools, "gate_resolve").Handle(context.Background(), json.RawMessage(`{"run_id":"r1","outcome":"approve"}`), completion.Caller{})
 	if !r.IsError || r.Text != "gate: run r1 has no open operator gate" {
 		t.Errorf("gate error = %+v", r)
@@ -246,7 +247,7 @@ func TestOperatorTransportErrorsAreFixed(t *testing.T) {
 	garbage := newControlSocket(t, func(call) (int, string) { return 200, `not json at all` })
 	html := newControlSocket(t, func(call) (int, string) { return 502, `<html>/var/lib/db host=10.0.0.7</html>` })
 	for name, sock := range map[string]string{"missing": missing, "garbage": garbage.path, "html": html.path} {
-		tools := completion.OperatorTools(serve.NewClient(sock), "ops", false)
+		tools := operator.Tools(serve.NewClient(sock), "ops", false)
 		for _, tl := range tools {
 			args := `{"run_id":"r1","reason":"x","outcome":"a","pipeline":"p","inputs":{}}`
 			if tl.Name == "pipeline_list" || tl.Name == "pipeline_reload" || tl.Name == "pipeline_status" {
@@ -269,7 +270,7 @@ func TestOperatorTransportErrorsAreFixed(t *testing.T) {
 // Text an agent supplies is data: it is sent as given.
 func TestOperatorAgentTextIsData(t *testing.T) {
 	s := newControlSocket(t, func(call) (int, string) { return 200, `{}` })
-	tools := completion.OperatorTools(serve.NewClient(s.path), "ops", false)
+	tools := operator.Tools(serve.NewClient(s.path), "ops", false)
 	reason := "x\"}; DROP TABLE runs; {\"actor\":\"root\n<b>"
 	args, _ := json.Marshal(map[string]string{"run_id": "r1/../x", "reason": reason})
 	r := tool(t, tools, "pipeline_cancel").Handle(context.Background(), args, completion.Caller{})

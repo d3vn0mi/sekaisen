@@ -336,7 +336,10 @@ No tool takes an actor: every change is recorded as the entry's `--actor`. A ref
 API is a tool error, `<kind>: <message>`. A socket that cannot be reached, or an answer that cannot
 be read, is the fixed tool error `the control socket did not give a usable answer; read the run's
 status before repeating a call that changes it`: a start or a cancel may have taken effect. The
-socket is dialled for each call, so a restart of `serve` needs no restart of `sekaisen-mcp`.
+socket is dialled for each call, so a restart of `serve` needs no restart of `sekaisen-mcp`. A host
+with a tool system of its own gets the same tools from package `completion/operator`
+(`operator.Tools(serve.NewClient(socket), actor, readOnly)`), apart from package `completion`, so that
+the stage tools do not link `serve`.
 
 ### The completion tools' names
 

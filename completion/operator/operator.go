@@ -1,4 +1,8 @@
-package completion
+// Package operator serves the operator's tools over a running serve's
+// control socket, as MCP tools in the shape package completion defines.
+// It is apart from completion so that a host that embeds the stage tools
+// does not link serve and what serve links.
+package operator
 
 import (
 	"bytes"
@@ -7,6 +11,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/d3vn0mi/sekaisen/completion"
 	"github.com/d3vn0mi/sekaisen/serve"
 )
 
@@ -41,21 +46,23 @@ type controlCalls interface {
 	Reload(ctx context.Context, actor string) ([]serve.Pipeline, error)
 }
 
-// OperatorTools returns the operator's tools over a running serve's control
+// Tools returns the operator's tools over a running serve's control
 // socket: pipeline_list, pipeline_status, pipeline_start, pipeline_cancel,
 // gate_resolve and pipeline_reload; with readOnly, only the first two.
 // Every change is made as actor; no tool takes an actor from its caller.
-func OperatorTools(c *serve.Client, actor string, readOnly bool) []Tool {
-	return operatorToolsOver(c, actor, readOnly)
+func Tools(c *serve.Client, actor string, readOnly bool) []completion.Tool {
+	return toolsOver(c, actor, readOnly)
 }
 
-func operatorToolsOver(c controlCalls, actor string, readOnly bool) []Tool {
-	tools := []Tool{
+func failure(text string) completion.Result { return completion.Result{Text: text, IsError: true} }
+
+func toolsOver(c controlCalls, actor string, readOnly bool) []completion.Tool {
+	tools := []completion.Tool{
 		{
 			Name:        "pipeline_list",
 			Description: "List the pipelines of the pipelines folder: each one's id, version and whether it is ready or refused, with the findings of a refused one.",
 			InputSchema: json.RawMessage(pipelineListSchema),
-			Handle: func(ctx context.Context, args json.RawMessage, _ Caller) Result {
+			Handle: func(ctx context.Context, args json.RawMessage, _ completion.Caller) completion.Result {
 				if bad := noArguments(args); bad != nil {
 					return *bad
 				}
@@ -68,7 +75,7 @@ func operatorToolsOver(c controlCalls, actor string, readOnly bool) []Tool {
 			Description: "Show one run (its stage, live stage run, open gate and last transitions) when given a run_id; " +
 				"without one, list the live runs.",
 			InputSchema: json.RawMessage(pipelineStatusSchema),
-			Handle: func(ctx context.Context, args json.RawMessage, _ Caller) Result {
+			Handle: func(ctx context.Context, args json.RawMessage, _ completion.Caller) completion.Result {
 				var a struct {
 					RunID *string `json:"run_id"`
 				}
@@ -91,12 +98,12 @@ func operatorToolsOver(c controlCalls, actor string, readOnly bool) []Tool {
 		return tools
 	}
 	return append(tools,
-		Tool{
+		completion.Tool{
 			Name: "pipeline_start",
 			Description: "Start a run of a ready pipeline with the given inputs, an object. " +
 				"The run is recorded as started by the operator this server serves.",
 			InputSchema: json.RawMessage(pipelineStartSchema),
-			Handle: func(ctx context.Context, args json.RawMessage, _ Caller) Result {
+			Handle: func(ctx context.Context, args json.RawMessage, _ completion.Caller) completion.Result {
 				var a struct {
 					Pipeline *string         `json:"pipeline"`
 					Inputs   json.RawMessage `json:"inputs"`
@@ -114,11 +121,11 @@ func operatorToolsOver(c controlCalls, actor string, readOnly bool) []Tool {
 				return answer(map[string]any{"run_id": id}, err)
 			},
 		},
-		Tool{
+		completion.Tool{
 			Name:        "pipeline_cancel",
 			Description: "Cancel a run that has not ended, with the reason, which is kept in the run's log.",
 			InputSchema: json.RawMessage(pipelineCancelSchema),
-			Handle: func(ctx context.Context, args json.RawMessage, _ Caller) Result {
+			Handle: func(ctx context.Context, args json.RawMessage, _ completion.Caller) completion.Result {
 				var a struct {
 					RunID  *string `json:"run_id"`
 					Reason *string `json:"reason"`
@@ -136,11 +143,11 @@ func operatorToolsOver(c controlCalls, actor string, readOnly bool) []Tool {
 				return answer(map[string]any{"canceled": *a.RunID}, err)
 			},
 		},
-		Tool{
+		completion.Tool{
 			Name:        "gate_resolve",
 			Description: "Answer the run's open operator gate with one of its outcomes, and an optional note.",
 			InputSchema: json.RawMessage(gateResolveSchema),
-			Handle: func(ctx context.Context, args json.RawMessage, _ Caller) Result {
+			Handle: func(ctx context.Context, args json.RawMessage, _ completion.Caller) completion.Result {
 				var a struct {
 					RunID   *string `json:"run_id"`
 					Outcome *string `json:"outcome"`
@@ -159,11 +166,11 @@ func operatorToolsOver(c controlCalls, actor string, readOnly bool) []Tool {
 				return answer(map[string]any{"resolved": *a.RunID, "outcome": *a.Outcome}, err)
 			},
 		},
-		Tool{
+		completion.Tool{
 			Name:        "pipeline_reload",
 			Description: "Read the pipelines folder again and list the pipelines; a pipeline that fails its checks keeps its last good version.",
 			InputSchema: json.RawMessage(pipelineReloadSchema),
-			Handle: func(ctx context.Context, args json.RawMessage, _ Caller) Result {
+			Handle: func(ctx context.Context, args json.RawMessage, _ completion.Caller) completion.Result {
 				if bad := noArguments(args); bad != nil {
 					return *bad
 				}
@@ -183,34 +190,34 @@ func nonNil[T any](s []T) []T {
 
 // decode reads args as an object with only the fields v names; a problem is
 // the Result to give back.
-func decode(args json.RawMessage, v any) *Result {
+func decode(args json.RawMessage, v any) *completion.Result {
 	d := json.NewDecoder(bytes.NewReader(args))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
 		var ute *json.UnmarshalTypeError
 		switch {
 		case errors.As(err, &ute) && ute.Field != "":
-			return &Result{Text: ute.Field + " has the wrong type", IsError: true}
+			return &completion.Result{Text: ute.Field + " has the wrong type", IsError: true}
 		case strings.HasPrefix(err.Error(), "json: unknown field"):
-			return &Result{Text: "an argument is not one this tool takes; its arguments are in its schema (no actor: the actor is fixed by the server)", IsError: true}
+			return &completion.Result{Text: "an argument is not one this tool takes; its arguments are in its schema (no actor: the actor is fixed by the server)", IsError: true}
 		}
-		return &Result{Text: "arguments must be an object", IsError: true}
+		return &completion.Result{Text: "arguments must be an object", IsError: true}
 	}
 	if d.More() {
-		return &Result{Text: "arguments must be one object", IsError: true}
+		return &completion.Result{Text: "arguments must be one object", IsError: true}
 	}
 	return nil
 }
 
 // noArguments checks args is an object with no member.
-func noArguments(args json.RawMessage) *Result {
+func noArguments(args json.RawMessage) *completion.Result {
 	var none struct{}
 	return decode(args, &none)
 }
 
 // answer is the Result of a control call: err's own text when the control
 // API gave one, a fixed text for any other failure, else v as JSON.
-func answer(v any, err error) Result {
+func answer(v any, err error) completion.Result {
 	if err != nil {
 		var ce *serve.ControlError
 		if errors.As(err, &ce) {
@@ -224,5 +231,5 @@ func answer(v any, err error) Result {
 	if err := enc.Encode(v); err != nil {
 		return failure(unreachable)
 	}
-	return Result{Text: strings.TrimSuffix(b.String(), "\n")}
+	return completion.Result{Text: strings.TrimSuffix(b.String(), "\n")}
 }

@@ -48,6 +48,7 @@ import (
 
 	"github.com/d3vn0mi/sekaisen/completion"
 	"github.com/d3vn0mi/sekaisen/completion/mcpserver"
+	"github.com/d3vn0mi/sekaisen/completion/operator"
 	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/internal/pgdsn"
 	"github.com/d3vn0mi/sekaisen/serve"
@@ -101,7 +102,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	schema := fs.String("schema", "", "the schema the dispatching engine opened")
 	harness := fs.String("harness", "", "the harness instance the schema is bound to")
 	owner := fs.String("owner", "", "the role that owns the schema")
-	operator := fs.Bool("operator", false, "serve the operator tools over a control socket instead of the stage tools")
+	operatorMode := fs.Bool("operator", false, "serve the operator tools over a control socket instead of the stage tools")
 	control := fs.String("control", "", "with --operator: the control socket of a running serve")
 	actor := fs.String("actor", "", "with --operator: the name every change is recorded under")
 	readOnly := fs.Bool("read-only", false, "with --operator: serve only the tools that read")
@@ -112,7 +113,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		}
 		return 2
 	}
-	if *operator {
+	if *operatorMode {
 		return runOperator(ctx, fs, operatorFlags{control: *control, actor: *actor, readOnly: *readOnly}, in, out, errw)
 	}
 	if *control != "" || *actor != "" || *readOnly {
@@ -179,7 +180,7 @@ func runOperator(ctx context.Context, fs *flag.FlagSet, f operatorFlags, in io.R
 		say(errw, "%s\n", usage)
 		return 2
 	}
-	tools := completion.OperatorTools(serve.NewClient(f.control), f.actor, f.readOnly)
+	tools := operator.Tools(serve.NewClient(f.control), f.actor, f.readOnly)
 	if err := mcpserver.Serve(ctx, tools, completion.Caller{}, in, out); err != nil && ctx.Err() == nil {
 		say(errw, "sekaisen-mcp: %v\n", err)
 		return 1
