@@ -18,13 +18,19 @@ import (
 )
 
 // fullLog is the run's whole log, one transition a line: event, from>to,
-// actor, outcome and detail.
+// actor, outcome and detail, an absent detail as null. The detail is
+// written out by hand: fmt prints a nil json.RawMessage as null with the
+// JSON v2 package Go 1.27 enables, and as nothing before it.
 func fullLog(t *testing.T, r *rig, runID string) string {
 	t.Helper()
 	_, _, ts := snapshot(t, r.st, runID)
 	var b strings.Builder
 	for _, tr := range ts {
-		fmt.Fprintf(&b, "%s %s>%s %s %s %s\n", tr.Event, tr.From, tr.To, tr.Actor, tr.Outcome, tr.Detail)
+		detail := "null"
+		if tr.Detail != nil {
+			detail = string(tr.Detail)
+		}
+		fmt.Fprintf(&b, "%s %s>%s %s %s %s\n", tr.Event, tr.From, tr.To, tr.Actor, tr.Outcome, detail)
 	}
 	return b.String()
 }
