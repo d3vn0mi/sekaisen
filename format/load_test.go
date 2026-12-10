@@ -836,13 +836,31 @@ func TestLoadSupervisorMaxOutOfRange(t *testing.T) {
 	wantLoadProblems(t, l, "/supervisor/max: number 100000000000000000000 is out of range")
 }
 
+// handoff is reserved only beside a supervisor, whose hand-off its
+// placeholders read; a malformed supervisor still reserves it.
 func TestLoadHandoffStageReserved(t *testing.T) {
+	for _, line := range []string{"supervisor: check", "supervisor: { stage: check, max: 0 }"} {
+		t.Run(line, func(t *testing.T) {
+			file := withSupervisor(t, line)
+			rewrite(t, file, "  done: { type: end, status: completed }", "  handoff: { type: end, status: failed }\n  done: { type: end, status: completed }")
+			l := mustLoadFile(t, file)
+			wantProblem(t, l, "stage id handoff is reserved")
+			if l.Def.Stages.Len() != 0 {
+				t.Error("a definition that fails the schema must be empty")
+			}
+		})
+	}
+}
+
+// Without a supervisor, a stage may be named handoff, as before the
+// supervisor existed.
+func TestLoadHandoffStageWithoutSupervisor(t *testing.T) {
 	file := workCopy(t)
 	rewrite(t, file, "  done: { type: end, status: completed }", "  handoff: { type: end, status: failed }\n  done: { type: end, status: completed }")
 	l := mustLoadFile(t, file)
-	wantLoadProblems(t, l, "stage id handoff is reserved")
-	if l.Def.Stages.Len() != 0 {
-		t.Error("a definition that fails the schema must be empty")
+	wantLoadProblems(t, l)
+	if _, ok := l.Def.Stages.Get("handoff"); !ok || l.Def.Supervisor != nil {
+		t.Fatalf("stages %v, supervisor %+v", l.Def.Stages.Keys(), l.Def.Supervisor)
 	}
 }
 

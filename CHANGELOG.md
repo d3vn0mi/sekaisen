@@ -47,6 +47,9 @@ a new `format` number.
 
 ### Changed
 
+- `handoff` is a reserved stage id in a definition that declares `supervisor`. A definition without
+  one may still name a stage `handoff`: it loads to the same hash, and a run pinned to it still moves
+  and can be canceled.
 - `conformance`: thirteen cases, four of them for the supervisor (`supervisor-budget`,
   `supervisor-exhausted`, `supervisor-resume`, `supervisor-rewind`).
 - `sekaisen` ends a command's context on `SIGINT` and `SIGTERM`, so `serve` stops cleanly.

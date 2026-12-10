@@ -88,11 +88,14 @@ stages:
 | `supervisor` | top-level key, optional | The id of an `agent` stage of the definition, or `{ stage: <id>, max: <n> }`. `max` (default 5, at least 1) bounds the hand-offs per run |
 | `$supervisor` | target | The supervisor stage. Valid wherever a target is: an outcome's `next`, a branch's `to`, `on_exhausted`, a gate's `on_timeout.next`, an action's or wait's `next` |
 | `$resume` | target | The stage that handed off most recently. Valid only on an outcome of the supervisor stage, or of a stage reachable from the supervisor without passing through another stage that hands off (so a gate the supervisor escalates to can resume too) |
-| `handoff` | reserved stage id and placeholder namespace | `{{handoff.stage}}`, `{{handoff.ending}}`, `{{handoff.outcome}}`, `{{handoff.reason}}`, `{{handoff.attempts}}`, `{{handoff.fields}}` in any brief or prompt |
+| `handoff` | reserved stage id, in a definition that declares `supervisor`, and placeholder namespace | `{{handoff.stage}}`, `{{handoff.ending}}`, `{{handoff.outcome}}`, `{{handoff.reason}}`, `{{handoff.attempts}}`, `{{handoff.fields}}` in any brief or prompt |
 
 A target that starts with `$` is one of these two; any other `$name` is a schema problem. The stage
-id pattern `^[a-z][a-z0-9_-]{0,63}$` already keeps `$` out of stage ids. `handoff` joins the reserved
-stage ids (`run`, `stage`, `inputs`) in [the reserved names](../docs/format.md#reserved-names).
+id pattern `^[a-z][a-z0-9_-]{0,63}$` already keeps `$` out of stage ids. In a definition that declares
+`supervisor`, `handoff` joins the reserved stage ids (`run`, `stage`, `inputs`) in
+[the reserved names](../docs/format.md#reserved-names). A definition without one may still name a stage
+`handoff`, as before, so it keeps its hash and a run pinned to it still loads; there the `handoff.*`
+placeholders read that stage's fields.
 
 ### Schema
 

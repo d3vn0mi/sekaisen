@@ -245,7 +245,7 @@ not identifiers: they usually carry the host's prefix, as in `demo.notify`.
 
 | Kind | Reserved | Why |
 |---|---|---|
-| Stage ids | `run`, `stage`, `inputs`, `handoff` | Placeholders read these as engine values (`{{run.id}}`, `{{stage.outcomes}}`, `{{inputs.x}}`, `{{handoff.stage}}`) |
+| Stage ids | `run`, `stage`, `inputs`; `handoff` only in a definition that declares [`supervisor`](#the-supervisor) | Placeholders read these as engine values (`{{run.id}}`, `{{stage.outcomes}}`, `{{inputs.x}}`, `{{handoff.stage}}`); without a supervisor, `{{handoff.x}}` reads a stage named `handoff`, as any stage's field |
 | Targets | `$supervisor`, `$resume` | They name the supervisor and the stage that handed off; no other `$` name is a target |
 | Outcome names | `on_timeout`, `on_exhausted`, `on_cancel`, `next` | They name the edges the format itself adds |
 | Stage types | `subpipeline`, `parallel` | Kept for a later format |

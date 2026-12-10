@@ -28,7 +28,12 @@ var ErrBriefOutside = errors.New("brief resolves outside the pipeline's folder")
 var reservedTypes = []string{"subpipeline", "parallel"}
 
 // Names a placeholder reads as engine values, so no stage may use them.
-var reservedStageIDs = []string{"run", "stage", "inputs", "handoff"}
+var reservedStageIDs = []string{"run", "stage", "inputs"}
+
+// supervisedStageID is reserved only in a definition that declares a
+// supervisor: only there do the handoff placeholders read the hand-off, so
+// a definition without one may still name a stage handoff.
+const supervisedStageID = "handoff"
 
 var reservedOutcomes = []string{"on_timeout", "on_exhausted", "on_cancel", "next"}
 
@@ -373,9 +378,10 @@ func schemaProblems(doc *Object) ([]string, error) {
 		return nil, err
 	}
 	stages, _ := doc.at("stages").(*Object)
+	supervised := doc.Has("supervisor")
 	for id, v := range stages.All() {
 		where := "/stages/" + id
-		if slices.Contains(reservedStageIDs, id) {
+		if slices.Contains(reservedStageIDs, id) || (supervised && id == supervisedStageID) {
 			problems = append(problems, fmt.Sprintf("stage id %s is reserved", id))
 		}
 		stage, ok := v.(*Object)
