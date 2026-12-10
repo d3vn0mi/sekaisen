@@ -477,6 +477,57 @@ func TestControlStartDispatchesBeforeTheTick(t *testing.T) {
 	}
 }
 
+// TestControlGateDispatchesBeforeTheTick: an agent stage a gate answer
+// enters goes out at once, not at the next tick an hour away.
+func TestControlGateDispatchesBeforeTheTick(t *testing.T) {
+	r := newRig(t)
+	dir := filepath.Join(r.f.dir, "approvebuild")
+	write(t, filepath.Join(dir, "pipeline.yaml"), `format: 1
+id: approvebuild
+version: 1
+start: ask
+stages:
+  ask: { type: gate, who: operator, prompt: "Build?", timeout: 24h, outcomes: { approve: { next: build } } }
+  build: { type: agent, agent: builder, brief: briefs/build.md, outcomes: { built: { next: done } } }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`)
+	write(t, filepath.Join(dir, "briefs", "build.md"), "Build it.\n")
+	r.f.Reload()
+	if st, ok := r.f.State("approvebuild"); !ok || !st.Ready {
+		t.Fatalf("approvebuild not ready: %+v", st)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- r.e.Run(ctx) }()
+	t.Cleanup(func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	id := r.start("approvebuild")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if v, err := r.c.Run(context.Background(), id); err == nil && v.Gate != nil && v.Run.Status == "input_required" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the gate never opened")
+		}
+	}
+	if err := r.c.Gate(context.Background(), id, "approve", "operator", nil); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); len(r.h.Calls()) == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the stage the answer entered was not dispatched before the next tick")
+		}
+	}
+	if call := r.h.Calls()[0]; call.Agent != "builder" {
+		t.Errorf("call = %+v", call)
+	}
+}
+
 func TestClientErrors(t *testing.T) {
 	ctx := context.Background()
 	gone := NewClient(filepath.Join(t.TempDir(), "none.sock"))

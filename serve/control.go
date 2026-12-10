@@ -505,6 +505,7 @@ func (c *control) gate(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, "gate", err)
 		return
 	}
+	c.e.Wake() // the stage the answer enters goes out now, not at the next interval
 	reply(w, http.StatusOK, struct{}{})
 }
 

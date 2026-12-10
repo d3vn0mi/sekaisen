@@ -220,8 +220,9 @@ who asked, not who may ask. A reload writes no transition; its actor is in the l
 | `POST /v1/reload` | `{actor}` | The pipelines, as `GET /v1/pipelines` |
 | `GET /v1/health` | | `{store, gateway, tick_age_ms}` (below) |
 
-- A start wakes the engine, so the first stage goes out at once rather than at the next tick. The
-  `inputs` must validate against the pipeline's input schema.
+- A start wakes the engine, so the first stage goes out at once rather than at the next tick; so
+  does a gate's answer, for the stage it enters. The `inputs` must validate against the pipeline's
+  input schema.
 - `status` takes `working`, `input_required`, `completed`, `failed` or `canceled`, repeated or
   joined by commas; `limit` is 50 when absent, and from 1 to 200.
 - A cancel's `reason` is at most 4096 bytes and is kept as `reason` in the detail of `run_canceled`.
