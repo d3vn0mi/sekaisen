@@ -1,0 +1,26 @@
+{
+  "paths": 475,
+  "truncated": false,
+  "problems": [],
+  "coverage": {
+    "taken": [
+      "build.built",
+      "build.blocked",
+      "build.on_exhausted",
+      "test.pass",
+      "test.fail[0]",
+      "test.fail[1]",
+      "test.on_exhausted",
+      "operate.retry[0]>build",
+      "operate.retry[0]>test",
+      "operate.retry[1]",
+      "operate.rewind",
+      "operate.cancel",
+      "operate.escalate",
+      "ask.retry>build",
+      "ask.retry>test",
+      "ask.abandon"
+    ],
+    "untaken": []
+  }
+}

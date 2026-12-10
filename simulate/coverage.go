@@ -45,8 +45,10 @@ type LogLine struct {
 	Actor    string
 }
 
-// Coverage splits the definition's edges, by id (<stage>.<outcome> or
-// <stage>.<outcome>[<branch>]), into those the run followed and the rest.
+// Coverage splits the definition's edges, by key (<stage>.<outcome> or
+// <stage>.<outcome>[<branch>], with ">" and the stage it leads to after a
+// $resume edge's; see checks.Edge.Key), into those the run followed and
+// the rest.
 type Coverage struct{ Taken, Untaken []string }
 
 // JSON writes the line as the conformance suite compares it: keys seq,
@@ -125,14 +127,18 @@ func logLine(seq int, t store.Transition, stage string) LogLine {
 	return LogLine{Seq: seq, RunStage: stage, From: t.From, To: t.To, Event: t.Event, Outcome: t.Outcome, Actor: t.Actor}
 }
 
-// edgeOf is the declared edge a transition of stage followed, if it
-// followed one.
+// edgeOf is the key of the declared edge a transition of stage followed,
+// if it followed one. A move to the supervisor past the run's hand-off
+// budget follows none: it went where no edge of the definition leads.
 func edgeOf(t store.Transition, stage string) (string, bool) {
 	var detail *format.Object
 	if len(t.Detail) > 0 {
 		if v, err := format.DecodeJSON(t.Detail); err == nil {
 			detail, _ = v.(*format.Object)
 		}
+	}
+	if limit, _ := detail.Get("handoff_limit"); limit == true {
+		return "", false
 	}
 	var label string
 	switch t.Event {
@@ -162,15 +168,23 @@ func edgeOf(t store.Transition, stage string) (string, bool) {
 			id += "[" + jsonText(n) + "]"
 		}
 	}
+	if resume, _ := detail.Get("resume"); resume == true {
+		if next, ok := detail.Get("next"); ok {
+			if to, isString := next.(string); isString {
+				id += ">" + to
+			}
+		}
+	}
 	return id, true
 }
 
-// edgeIDs are every edge id of def but its on_cancel, in definition order.
+// edgeIDs are the key of every edge of def but its on_cancel, in
+// definition order.
 func edgeIDs(def *format.Definition) []string {
 	var ids []string
 	for _, e := range checks.Edges(def) {
 		if e.From != "*" {
-			ids = append(ids, e.ID())
+			ids = append(ids, e.Key())
 		}
 	}
 	return ids

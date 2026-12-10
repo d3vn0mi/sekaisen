@@ -16,8 +16,9 @@ type Options struct {
 	// Current is the stage to highlight as the one a run is in; empty for
 	// none.
 	Current string
-	// Taken holds the ids (`<stage>.<outcome>[<branch>]`, see
-	// checks.Edge.ID) of the edges a run has followed.
+	// Taken holds the keys (`<stage>.<outcome>[<branch>]`, and for a
+	// $resume edge `>` and its stage, see checks.Edge.Key) of the edges a
+	// run has followed.
 	Taken map[string]bool
 }
 
@@ -107,6 +108,11 @@ func stateIDs(ids []string) map[string]string {
 // label prefix and the states it touches get the taken class. The links of
 // end stages have no edge id and are never marked.
 //
+// Nor can a state diagram dash or dot one transition, so in a definition
+// with a supervisor the label says what kind of edge it is: a default
+// failure edge into the supervisor ends in "(default)", and each edge a
+// $resume target leads to in "($resume)".
+//
 // A start or target that names no stage is drawn as a state named like a
 // stage's, "s_" and the id with every character outside [A-Za-z0-9_]
 // replaced, so no text in the definition can add lines of its own to the
@@ -153,13 +159,19 @@ func Mermaid(d *format.Definition, o Options) string {
 
 	link("[*]", sid(d.Start), "", false)
 	for _, e := range checks.Edges(d) {
-		taken := o.Taken[e.ID()]
+		taken := o.Taken[e.Key()]
 		label := e.Outcome
 		if e.Outcome == "next" && e.Synthetic {
 			label = ""
 		}
 		if e.Guard != nil {
 			label += " [" + guardText(*e.Guard) + "]"
+		}
+		switch {
+		case e.Default:
+			label += " (default)"
+		case e.Resume:
+			label += " ($resume)"
 		}
 		from := "cancel"
 		if e.From != "*" {

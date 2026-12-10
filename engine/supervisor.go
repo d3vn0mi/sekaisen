@@ -2,6 +2,7 @@ package engine
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -140,7 +141,13 @@ func (rc *runc) recordedHandoffs() ([]recordedHandoff, error) {
 // scanHandoffs are the run's hand-offs, oldest first. A detail that does
 // not parse is an error when strict, else skipped.
 func (rc *runc) scanHandoffs(strict bool) ([]recordedHandoff, error) {
-	ts, err := rc.tx.Transitions(rc.ctx, rc.run.ID, 0)
+	return scanHandoffs(rc.ctx, rc.tx, rc.run.ID, strict)
+}
+
+// scanHandoffs are the hand-offs of run runID, oldest first, read through
+// tx. A detail that does not parse is an error when strict, else skipped.
+func scanHandoffs(ctx context.Context, tx store.Tx, runID string, strict bool) ([]recordedHandoff, error) {
+	ts, err := tx.Transitions(ctx, runID, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +161,7 @@ func (rc *runc) scanHandoffs(strict bool) ([]recordedHandoff, error) {
 			if !strict {
 				continue
 			}
-			return nil, fmt.Errorf("transition %d of run %s: its hand-off cannot be read: %w", t.ID, rc.run.ID, err)
+			return nil, fmt.Errorf("transition %d of run %s: its hand-off cannot be read: %w", t.ID, runID, err)
 		}
 		if d.Handoff != nil {
 			out = append(out, recordedHandoff{handoffRecord: *d.Handoff, moved: t})
@@ -164,22 +171,46 @@ func (rc *runc) scanHandoffs(strict bool) ([]recordedHandoff, error) {
 }
 
 // latestHandoff is the run's latest hand-off, the transition into the
-// supervisor that carries handoff; nil when the run has none. A hand-off
-// from the supervisor to itself is skipped: resuming it would re-enter the
-// supervisor without spending the budget, and it says nothing about the
-// stage that failed. A detail that does not parse is an error when strict,
-// else skipped.
+// supervisor that carries handoff; nil when the run has none (see
+// latestOf). A detail that does not parse is an error when strict, else
+// skipped.
 func (rc *runc) latestHandoff(strict bool) (*recordedHandoff, error) {
 	hs, err := rc.scanHandoffs(strict)
 	if err != nil {
 		return nil, err
 	}
+	return latestOf(hs, rc.pin.def.Supervisor.Stage), nil
+}
+
+// latestOf is the latest of hs, oldest first, that the stage supervisor
+// did not make; nil when there is none. A hand-off from the supervisor to
+// itself is skipped: resuming it would re-enter the supervisor without
+// spending the budget, and it says nothing about the stage that failed.
+func latestOf(hs []recordedHandoff, supervisor string) *recordedHandoff {
 	for i := len(hs) - 1; i >= 0; i-- {
-		if hs[i].Stage != rc.pin.def.Supervisor.Stage {
-			return &hs[i], nil
+		if hs[i].Stage != supervisor {
+			return &hs[i]
 		}
 	}
-	return nil, nil
+	return nil
+}
+
+// Handoffs is what the engine routes a move into the supervisor by, for
+// the run runID read through tx: how many hand-offs the run has made, which
+// a move past the budget compares with the supervisor's max, and the stage
+// $resume leads to now, "" when none. supervisor is the supervisor stage's
+// id. A transition whose detail does not parse is an error, as it is to
+// the move. A simulator that tells two moments of a run apart by their
+// future reads it, since the guards' terms do not show it.
+func Handoffs(ctx context.Context, tx store.Tx, runID, supervisor string) (n int, resume string, err error) {
+	hs, err := scanHandoffs(ctx, tx, runID, true)
+	if err != nil {
+		return 0, "", err
+	}
+	if h := latestOf(hs, supervisor); h != nil {
+		resume = h.Stage
+	}
+	return len(hs), resume, nil
 }
 
 // resumeTarget is the stage of the run's latest hand-off (see

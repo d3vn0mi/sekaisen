@@ -404,7 +404,9 @@ func deployedUngated(def *format.Definition, r *Result) []string {
 // stateOf is everything that decides how the run goes on from a decision,
 // and what it will be reported for: where it is, its retry and turn, the
 // value of every term a guard reads, whether an operator has answered, and
-// which deploying stages it already entered without one. Two decisions
+// which deploying stages it already entered without one. With a supervisor
+// it is also how many hand-offs the run has made, which decides whether the
+// next one enters the supervisor, and where $resume leads. Two decisions
 // with the same key must have the same future; the key has to name
 // everything the engine chooses a route by, or pruning hides paths.
 func (e *explorer) stateOf(d Decision, answered bool, ungated map[string]bool) (string, error) {
@@ -431,7 +433,14 @@ func (e *explorer) stateOf(d Decision, answered bool, ungated map[string]bool) (
 			gone = append(gone, id)
 		}
 	}
-	key, err := format.EncodeJSON([]any{d.Kind, d.Stage, d.RetryIndex, d.TurnsUsed, values, answered, gone})
+	state := []any{d.Kind, d.Stage, d.RetryIndex, d.TurnsUsed, values, answered, gone}
+	if sup := e.def.Supervisor; sup != nil {
+		if view, ok := d.Guard.(*guardView); ok {
+			n, resume := view.handoffs(sup.Stage)
+			state = append(state, n, resume)
+		}
+	}
+	key, err := format.EncodeJSON(state)
 	return string(key), err
 }
 

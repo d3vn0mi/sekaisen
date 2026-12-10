@@ -291,6 +291,33 @@ func TestEdgesExpandTheSupervisor(t *testing.T) {
 	}
 }
 
+// TestEdgeKeyNamesEachExpandedEdge: the $resume edges of one branch share
+// an ID, so the key adds the stage each leads to; every other key is the
+// ID, and every key of a definition is distinct.
+func TestEdgeKeyNamesEachExpandedEdge(t *testing.T) {
+	l := loaded(stages(
+		"a", agent("briefs/a.md", "ok", to("b"), "stuck", to(format.TargetSupervisor)),
+		"b", agent("briefs/a.md", "ok", to("z")),
+		"s", agent("briefs/a.md", "retry", branches(when("count(s.retry) < 2", format.TargetResume), always("f"))),
+		"z", end("completed"),
+		"f", end("failed"),
+	), withSupervisor("s"))
+	var got []string
+	for _, e := range Edges(l.Def) {
+		got = append(got, e.Key())
+	}
+	want := []string{
+		"a.ok", "a.stuck", "a.on_exhausted", "b.ok", "b.on_exhausted",
+		"s.retry[0]>a", "s.retry[0]>b", "s.retry[1]",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("keys %q, want %q", got, want)
+	}
+	if e := (Edge{From: "a-b", Outcome: "go", Branch: NoBranch, To: "c-d", Resume: true}); e.Key() != "a-b.go>c-d" {
+		t.Errorf("key %q", e.Key())
+	}
+}
+
 func TestResumeDoesNotMakeAStageReachable(t *testing.T) {
 	// zombie can hand off, so operate's $resume has an edge to it, but
 	// $resume returns only to a stage the run has already reached.

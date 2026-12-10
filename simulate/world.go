@@ -525,6 +525,25 @@ func (v *guardView) Field(stage, path string) (any, bool) {
 	return val, ok
 }
 
+// handoffs is how many hand-offs the run has made and the stage $resume
+// leads to now (see engine.Handoffs); zero and "" once a read has failed.
+func (v *guardView) handoffs(supervisor string) (int, string) {
+	var (
+		n      int
+		resume string
+	)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.err == nil {
+		v.err = v.s.read(v.s.ctx, func(ctx context.Context, tx store.Tx) error {
+			var err error
+			n, resume, err = engine.Handoffs(ctx, tx, v.runID, supervisor)
+			return err
+		})
+	}
+	return n, resume
+}
+
 func (v *guardView) Input(path string) (any, bool) {
 	var val any
 	var ok bool

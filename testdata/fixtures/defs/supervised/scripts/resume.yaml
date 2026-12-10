@@ -1,0 +1,10 @@
+stages:
+  build:
+    - { ending: no_result }
+    - { outcome: built }
+  operate:
+    - { outcome: retry, fields: { note: "the build server was down" } }
+    - { outcome: retry, fields: { note: "run the flaky suite again" } }
+  test:
+    - { ending: no_result }
+    - { outcome: pass }

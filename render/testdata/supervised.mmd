@@ -1,0 +1,30 @@
+stateDiagram-v2
+  state "build (agent: builder)" as s_build
+  state "test (agent: verifier)" as s_test
+  state "operate (agent: operator)" as s_operate
+  state "ask (gate)" as s_ask
+  state "done (end)" as s_done
+  state "canceled (end)" as s_canceled
+  state "failed (end)" as s_failed
+  [*] --> s_build
+  s_build --> s_test : built
+  s_build --> s_operate : blocked
+  s_build --> s_operate : on_exhausted (default)
+  s_test --> s_done : pass
+  s_test --> s_build : fail [count(test.fail) < 3]
+  s_test --> s_operate : fail
+  s_test --> s_operate : on_exhausted (default)
+  s_operate --> s_build : retry [count(operate.retry) < 3] ($resume)
+  s_operate --> s_test : retry [count(operate.retry) < 3] ($resume)
+  s_operate --> s_ask : retry
+  s_operate --> s_build : rewind
+  s_operate --> s_canceled : cancel
+  s_operate --> s_ask : escalate
+  s_ask --> s_build : retry ($resume)
+  s_ask --> s_test : retry ($resume)
+  s_ask --> s_failed : abandon
+  s_done --> [*] : completed
+  s_canceled --> [*] : canceled
+  s_failed --> [*] : failed
+  classDef current fill:#fde68a,stroke:#b45309,stroke-width:2px
+  classDef taken fill:#d1fae5,stroke:#047857

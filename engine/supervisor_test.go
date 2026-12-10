@@ -797,3 +797,50 @@ func TestDocsSupervisorExample(t *testing.T) {
 		t.Errorf("run %+v, hand-offs %d", run, handoffCount(t, r, id))
 	}
 }
+
+// TestHandoffsReadsTheRoute: Handoffs counts every hand-off, the
+// supervisor's own included, and names the stage $resume leads to, which
+// never is the supervisor; a detail that does not parse is an error.
+func TestHandoffsReadsTheRoute(t *testing.T) {
+	src := strings.Replace(supervised("sup", "build", "{ stage: operate, max: 3 }", "", ""),
+		"      escalate: { next: ask }\n", "      escalate: { next: ask }\n      think: { next: operate }\n", 1)
+	r := newRig(t, src, supervisedHost)
+	id := r.start(t, "sup", nil)
+	read := func() (int, string, error) {
+		var (
+			n      int
+			resume string
+		)
+		err := r.st.InTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+			var err error
+			n, resume, err = Handoffs(ctx, tx, id, "operate")
+			return err
+		})
+		return n, resume, err
+	}
+	check := func(wantN int, wantResume string) {
+		t.Helper()
+		if n, resume, err := read(); err != nil || n != wantN || resume != wantResume {
+			t.Errorf("Handoffs = %d, %q, %v; want %d, %q", n, resume, err, wantN, wantResume)
+		}
+	}
+	check(0, "")
+	outcomeOf(t, r, id, "blocked")
+	check(1, "build")
+	outcomeOf(t, r, id, "think")
+	check(2, "build")
+
+	err := r.st.InTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		_, err := tx.AppendTransition(ctx, store.Transition{
+			RunID: id, From: "working", To: "working", Event: "progress", Actor: "engine",
+			Detail: []byte(`{"handoff":"build"}`), At: t0,
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := read(); err == nil || !strings.Contains(err.Error(), "hand-off cannot be read") {
+		t.Errorf("unreadable detail: %v", err)
+	}
+}

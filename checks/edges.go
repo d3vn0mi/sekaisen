@@ -47,6 +47,18 @@ func (e Edge) ID() string {
 	return id
 }
 
+// Key names the edge among a definition's edges: its ID, except for a
+// Resume edge, which shares its ID with every other edge its $resume
+// leads to and so adds ">" and the stage it leads to
+// (`<stage>.<outcome>[<branch>]><to>`); no stage id holds ">". Coverage
+// and a run's diagram name edges by it.
+func (e Edge) Key() string {
+	if e.Resume {
+		return e.ID() + ">" + e.To
+	}
+	return e.ID()
+}
+
 func nextEdges(edges []Edge, from, outcome string, next format.Next) []Edge {
 	if next.Branches == nil {
 		if next.Stage == "" {
