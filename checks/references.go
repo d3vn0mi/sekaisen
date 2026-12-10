@@ -116,6 +116,10 @@ func referenceFindings(l *format.Loaded, reg *host.Registry, unregisteredAs diag
 		switch {
 		case format.IsSupervisorTarget(e.To), format.IsResumeTarget(e.To):
 			r.dollar(e, reach, measured)
+		case d.Supervisor != nil && e.From == d.Supervisor.Stage && e.To == e.From:
+			// Entering the supervisor is a hand-off; from itself it would
+			// record the supervisor as the stage $resume goes back to.
+			r.report(diag.Error, e.From, "stage "+e.From+" "+edgeLabel(e)+": next target "+e.To+" is the supervisor itself")
 		case !r.exists(e.To):
 			r.report(diag.Error, e.From, "stage "+e.From+" "+edgeLabel(e)+": next target "+e.To+" does not exist")
 		}

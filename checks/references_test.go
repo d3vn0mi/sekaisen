@@ -475,6 +475,16 @@ func TestSupervisorCannotHandOffToItself(t *testing.T) {
 		refErr("operate", "stage operate onExhausted: next target $supervisor is the supervisor itself"))
 }
 
+func TestSupervisorCannotNameItself(t *testing.T) {
+	src := strings.Replace(supervised, "cancel: { next: canceled }", "cancel: { next: operate }", 1)
+	src = strings.Replace(src, "- { to: ask }", "- { to: operate }", 1)
+	src = strings.Replace(src, "agent: operator\n", "agent: operator\n    on_exhausted: operate\n", 1)
+	wantEqual(t, only(run(t, loadYAML(t, src)), "references"),
+		refErr("operate", "stage operate outcome retry branch 1: next target operate is the supervisor itself"),
+		refErr("operate", "stage operate outcome cancel: next target operate is the supervisor itself"),
+		refErr("operate", "stage operate onExhausted: next target operate is the supervisor itself"))
+}
+
 func TestHandoffPlaceholders(t *testing.T) {
 	brief := "{{handoff.stage}} {{ handoff.ending }} {{handoff.outcome}} {{handoff.reason}} {{handoff.attempts}} {{handoff.fields}} {{handoff.nope}} {{handoff}}"
 	wantEqual(t, only(run(t, loadYAML(t, supervised, "briefs/build.md", brief)), "references"),
