@@ -13,7 +13,7 @@ import (
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
-const statusUsage = "sekaisen status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid]"
+const statusUsage = "sekaisen status <run_id> --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--json] [--mermaid]"
 
 // shownTransitions is how many of the newest transitions status shows.
 const shownTransitions = 20
@@ -60,13 +60,13 @@ func Status(ctx context.Context, args []string, std IO, o Options) int {
 	if done {
 		return code
 	}
-	flags, given := storeFlags(p)
+	flags, schemaGiven, given := storeFlags(p)
 	if !given || len(p.positionals) != 1 {
 		return c.usageError("")
 	}
 	runID := p.positionals[0]
 
-	st, closeStore, code, done := c.openStore(ctx, flags, o)
+	st, closeStore, code, done := c.openStore(ctx, flags, schemaGiven, o)
 	if done {
 		return code
 	}

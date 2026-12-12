@@ -404,11 +404,12 @@ gateway.
 | `sekaisen render <file>` | Prints a Mermaid state diagram |
 | `sekaisen simulate <file> --script <yaml>` | Runs a scripted simulation on a virtual clock and prints the transition log and coverage |
 | `sekaisen simulate <file> --explore` | Walks every path up to a bound |
-| `sekaisen runs --store <dsn>` | Lists the runs a PostgreSQL schema holds, read only |
-| `sekaisen status <run_id> --store <dsn>` | Shows one run, read only |
+| `sekaisen runs --store <dsn\|sqlite:path>` | Lists the runs a PostgreSQL schema or SQLite file holds, read only |
+| `sekaisen status <run_id> --store <dsn\|sqlite:path>` | Shows one run, read only |
 | `sekaisen serve --config <file>` | Runs the engine as a service beside an OpenClaw gateway |
 | `sekaisen pipelines \| start \| cancel \| resolve \| reload --control <socket>` | Lists the pipelines of a running `serve`, starts, cancels and answers runs, and reloads the pipelines folder |
-| `sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]` | Serves `stage_complete` and `stage_progress` to an agent over MCP on stdio |
+| `sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]` | Serves `stage_complete` and `stage_progress` to an agent over MCP on stdio (PostgreSQL) |
+| `sekaisen-mcp --store sqlite:<path> --harness <name> [--agent <id>]` | Serves `stage_complete` and `stage_progress` to an agent over MCP on stdio (SQLite, single-host; OS file permissions are the access boundary) |
 | `sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]` | Serves the operator tools over `serve`'s control socket |
 
 Of `sekaisen`'s commands, only `serve` writes to a store and dispatches turns; the others read, and
@@ -436,9 +437,10 @@ The road to 0.1:
 - [x] **Checks.** Schema, references, graph, termination, policy and timing, run by `sekaisen check`,
       plus a hook for checks a host adds through its own registry.
 - [x] **Rendering.** Mermaid state diagrams. `sekaisen render`.
-- [x] **Engine and store.** PostgreSQL (`store/pgstore`): a schema per program, several engines on one
-      schema, compare-and-set state changes, the append-only transition log with a `NOTIFY` per
-      transition, deadlines and retries, and restart reconciliation, with a test that kills an
+- [x] **Engine and store.** PostgreSQL (`store/pgstore`) and pure-Go SQLite (`store/sqlitestore`
+      via `modernc.org/sqlite`): a schema or file per program, several engines on one store,
+      compare-and-set state changes, the append-only transition log (with `NOTIFY` per transition
+      on PostgreSQL), deadlines and retries, and restart reconciliation, with tests that kill an
       engine at each point of a dispatch. An in-memory store (`store/memstore`) for simulation and
       tests.
 - [x] **Typed completion.** `stage_complete` and `stage_progress`, and continuation turns for stages
@@ -475,8 +477,9 @@ is a new `format` number, never a silent change to an old one.
   membership or consensus.
 - **A framework.** The engine imports no harness and no database driver. The module's direct
   dependencies are a YAML parser and `regexp2` (for `format`), `pgx` (for the PostgreSQL store and
-  the commands that read it), the MCP SDK (for `sekaisen-mcp`) and `coder/websocket` (for the
-  OpenClaw adapter), each imported only by the packages that need it; the tests add testcontainers.
+  the commands that read it), `modernc.org/sqlite` (for the pure-Go SQLite store), the MCP SDK
+  (for `sekaisen-mcp`) and `coder/websocket` (for the OpenClaw adapter), each imported only by the
+  packages that need it; the tests add testcontainers.
 - **An agent harness.** sekaisen never calls a model and never runs a prompt itself. The harness runs
   the turn; sekaisen decides what happens next.
 - **Free-text verdicts.** A stage ends with a declared outcome, never with prose the engine has to
