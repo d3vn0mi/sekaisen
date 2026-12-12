@@ -160,6 +160,10 @@ func (rb rawBytes) Scan(src any) error {
 		*rb.p = nil
 		return nil
 	case []byte:
+		if len(v) == 0 {
+			*rb.p = []byte{}
+			return nil
+		}
 		*rb.p = append([]byte(nil), v...)
 		return nil
 	case string:
