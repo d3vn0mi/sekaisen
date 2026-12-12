@@ -50,13 +50,9 @@ func storeFlags(p parsedArgs) (f StoreFlags, schemaGiven, given bool) {
 	return f, schemaGiven, given
 }
 
-// storePrefix starts every line about the store: the SQLite file path for a
-// sqlite: store (which carries no credentials), or the schema's name for
-// PostgreSQL, never the connection string.
+// storePrefix starts every line about a PostgreSQL store: the schema's name,
+// never the connection string, which can carry a host name and credentials.
 func storePrefix(f StoreFlags) string {
-	if path, isSQLite, err := storedsn.ParseSQLite(f.DSN); isSQLite && err == nil {
-		return path + ": error store "
-	}
 	return f.Schema + ": error store "
 }
 
@@ -70,7 +66,7 @@ func (c command) openStore(ctx context.Context, f StoreFlags, schemaGiven bool, 
 	if f.DSN == "" {
 		return nil, nil, c.usageError(""), true
 	}
-	if _, isSQLite, err := storedsn.ParseSQLite(f.DSN); isSQLite {
+	if path, isSQLite, err := storedsn.ParseSQLite(f.DSN); isSQLite {
 		if err != nil {
 			return nil, nil, c.usageError("sekaisen: " + err.Error()), true
 		}
@@ -83,7 +79,8 @@ func (c command) openStore(ctx context.Context, f StoreFlags, schemaGiven bool, 
 		}
 		st, closeStore, err = open(ctx, f)
 		if err != nil {
-			return nil, nil, emit(c.std.Err, storePrefix(f)+err.Error()+"\n", 1), true
+			// A SQLite file path carries no credentials.
+			return nil, nil, emit(c.std.Err, path+": error store "+err.Error()+"\n", 1), true
 		}
 		return st, closeStore, 0, false
 	}

@@ -131,48 +131,14 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	}
 	var tools []completion.Tool
 	var closeStore func()
+	var code int
 	if sqlitePath, isSQLite, err := storedsn.ParseSQLite(*dsn); isSQLite {
-		if err != nil {
-			say(errw, "sekaisen-mcp: %v\n", err)
-			say(errw, "%s\n", usage)
-			return 2
-		}
-		if *schema != "" || *owner != "" {
-			say(errw, "sekaisen-mcp: --schema and --owner are PostgreSQL-only and cannot be used with a sqlite: store\n")
-			say(errw, "%s\n", usage)
-			return 2
-		}
-		tools, closeStore, err = openSQLite(ctx, sqlitePath, sqlitestore.Options{Harness: *harness})
-		if err != nil {
-			say(errw, "sekaisen-mcp: cannot open the store: %v\n", err)
-			return 1
-		}
+		tools, closeStore, code = openSQLiteStore(ctx, errw, sqlitePath, err, *schema, *owner, *harness)
 	} else {
-		if *schema == "" || *owner == "" {
-			say(errw, "%s\n", usage)
-			return 2
-		}
-		if os.Getenv("PGPASSWORD") != "" {
-			say(errw, "sekaisen-mcp: PGPASSWORD is set; an agent's environment must not hold the database password: give the credentials through peer authentication or a passfile (PGPASSFILE) instead\n")
-			return 2
-		}
-		hasPw, err := pgdsn.HasPassword(*dsn)
-		if err != nil {
-			// pgx's message can quote the string; the string is the host's.
-			say(errw, "sekaisen-mcp: --store cannot be read as a connection string\n")
-			say(errw, "%s\n", usage)
-			return 2
-		}
-		if hasPw {
-			say(errw, "sekaisen-mcp: --store carries a password; give the credentials through peer authentication or a passfile (PGPASSFILE) instead\n")
-			say(errw, "%s\n", usage)
-			return 2
-		}
-		tools, closeStore, err = open(ctx, *dsn, pgstore.Options{Schema: *schema, Harness: *harness, Owner: *owner})
-		if err != nil {
-			say(errw, "sekaisen-mcp: cannot open the store: %v\n", err)
-			return 1
-		}
+		tools, closeStore, code = openPostgresStore(ctx, errw, *dsn, *schema, *owner, *harness)
+	}
+	if closeStore == nil {
+		return code
 	}
 	defer closeStore()
 	if err := mcpserver.Serve(ctx, tools, completion.Caller{Agent: *agent}, in, out); err != nil && ctx.Err() == nil {
@@ -219,6 +185,60 @@ func runOperator(ctx context.Context, fs *flag.FlagSet, f operatorFlags, in io.R
 // say writes a diagnostic line.
 func say(w io.Writer, format string, args ...any) {
 	_, _ = fmt.Fprintf(w, format, args...) // stderr is where failures are reported; its own has nowhere to go
+}
+
+// openSQLiteStore checks the flags of a sqlite: store (parseErr is the
+// storedsn verdict on the path) and attaches to it. A nil close function means
+// the problem was reported and code is the exit code.
+func openSQLiteStore(ctx context.Context, errw io.Writer, path string, parseErr error, schema, owner, harness string) (tools []completion.Tool, closeStore func(), code int) {
+	if parseErr != nil {
+		say(errw, "sekaisen-mcp: %v\n", parseErr)
+		say(errw, "%s\n", usage)
+		return nil, nil, 2
+	}
+	if schema != "" || owner != "" {
+		say(errw, "sekaisen-mcp: --schema and --owner are PostgreSQL-only and cannot be used with a sqlite: store\n")
+		say(errw, "%s\n", usage)
+		return nil, nil, 2
+	}
+	tools, closeStore, err := openSQLite(ctx, path, sqlitestore.Options{Harness: harness})
+	if err != nil {
+		say(errw, "sekaisen-mcp: cannot open the store: %v\n", err)
+		return nil, nil, 1
+	}
+	return tools, closeStore, 0
+}
+
+// openPostgresStore checks the flags and the environment of a PostgreSQL store
+// and attaches to it. A nil close function means the problem was reported and
+// code is the exit code.
+func openPostgresStore(ctx context.Context, errw io.Writer, dsn, schema, owner, harness string) (tools []completion.Tool, closeStore func(), code int) {
+	if schema == "" || owner == "" {
+		say(errw, "%s\n", usage)
+		return nil, nil, 2
+	}
+	if os.Getenv("PGPASSWORD") != "" {
+		say(errw, "sekaisen-mcp: PGPASSWORD is set; an agent's environment must not hold the database password: give the credentials through peer authentication or a passfile (PGPASSFILE) instead\n")
+		return nil, nil, 2
+	}
+	hasPw, err := pgdsn.HasPassword(dsn)
+	if err != nil {
+		// pgx's message can quote the string; the string is the host's.
+		say(errw, "sekaisen-mcp: --store cannot be read as a connection string\n")
+		say(errw, "%s\n", usage)
+		return nil, nil, 2
+	}
+	if hasPw {
+		say(errw, "sekaisen-mcp: --store carries a password; give the credentials through peer authentication or a passfile (PGPASSFILE) instead\n")
+		say(errw, "%s\n", usage)
+		return nil, nil, 2
+	}
+	tools, closeStore, err = open(ctx, dsn, pgstore.Options{Schema: schema, Harness: harness, Owner: owner})
+	if err != nil {
+		say(errw, "sekaisen-mcp: cannot open the store: %v\n", err)
+		return nil, nil, 1
+	}
+	return tools, closeStore, 0
 }
 
 // openSQLite attaches to an existing SQLite file and returns the completion
