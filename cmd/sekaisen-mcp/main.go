@@ -1,17 +1,18 @@
 // Command sekaisen-mcp serves stage_complete and stage_progress to an agent
-// over MCP on stdio, from a completion-only engine on a PostgreSQL store
-// that a dispatching engine owns.
+// over MCP on stdio, from a completion-only engine on a PostgreSQL or SQLite
+// store that a dispatching engine owns.
 //
 //	sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]
+//	sekaisen-mcp --store sqlite:<path> --harness <name> [--agent <id>]
 //
 // It holds no token secret and no pipeline definitions: a completion is
 // checked by its token's hash in the store, against the definition pinned
-// there. It attaches to the schema and never creates or migrates it, so the
-// role it connects as needs only USAGE on the schema, SELECT on its tables,
-// and INSERT and UPDATE on stage_runs, runs and transitions. The connection
-// string must not carry a password, nor may PGPASSWORD be set: the
-// credentials come from peer authentication or a passfile, so an agent
-// process holds no database secret in its arguments or environment.
+// there. It attaches to the schema or file and never creates or migrates it.
+// For PostgreSQL, the role it connects as needs only USAGE on the schema,
+// SELECT on its tables, and INSERT and UPDATE on stage_runs, runs and
+// transitions; the connection string must not carry a password, nor may
+// PGPASSWORD be set. For SQLite, OS file permissions are the access boundary:
+// any process that can write the file can write every table in it.
 //
 //	sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]
 //
@@ -51,11 +52,14 @@ import (
 	"github.com/d3vn0mi/sekaisen/completion/operator"
 	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/internal/pgdsn"
+	"github.com/d3vn0mi/sekaisen/internal/storedsn"
 	"github.com/d3vn0mi/sekaisen/serve"
 	"github.com/d3vn0mi/sekaisen/store/pgstore"
+	"github.com/d3vn0mi/sekaisen/store/sqlitestore"
 )
 
 const usage = "usage: sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]\n" +
+	"       sekaisen-mcp --store sqlite:<path> --harness <name> [--agent <id>]\n" +
 	"       sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]"
 
 // version is set at link time with -ldflags "-X main.version=<version>".
@@ -121,30 +125,54 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		say(errw, "%s\n", usage)
 		return 2
 	}
-	if fs.NArg() > 0 || *dsn == "" || *schema == "" || *harness == "" || *owner == "" {
+	if fs.NArg() > 0 || *dsn == "" || *harness == "" {
 		say(errw, "%s\n", usage)
 		return 2
 	}
-	if os.Getenv("PGPASSWORD") != "" {
-		say(errw, "sekaisen-mcp: PGPASSWORD is set; an agent's environment must not hold the database password: give the credentials through peer authentication or a passfile (PGPASSFILE) instead\n")
-		return 2
-	}
-	hasPw, err := pgdsn.HasPassword(*dsn)
-	if err != nil {
-		// pgx's message can quote the string; the string is the host's.
-		say(errw, "sekaisen-mcp: --store cannot be read as a connection string\n")
-		say(errw, "%s\n", usage)
-		return 2
-	}
-	if hasPw {
-		say(errw, "sekaisen-mcp: --store carries a password; give the credentials through peer authentication or a passfile (PGPASSFILE) instead\n")
-		say(errw, "%s\n", usage)
-		return 2
-	}
-	tools, closeStore, err := open(ctx, *dsn, pgstore.Options{Schema: *schema, Harness: *harness, Owner: *owner})
-	if err != nil {
-		say(errw, "sekaisen-mcp: cannot open the store: %v\n", err)
-		return 1
+	var tools []completion.Tool
+	var closeStore func()
+	if sqlitePath, isSQLite, err := storedsn.ParseSQLite(*dsn); isSQLite {
+		if err != nil {
+			say(errw, "sekaisen-mcp: %v\n", err)
+			say(errw, "%s\n", usage)
+			return 2
+		}
+		if *schema != "" || *owner != "" {
+			say(errw, "sekaisen-mcp: --schema and --owner are PostgreSQL-only and cannot be used with a sqlite: store\n")
+			say(errw, "%s\n", usage)
+			return 2
+		}
+		tools, closeStore, err = openSQLite(ctx, sqlitePath, sqlitestore.Options{Harness: *harness})
+		if err != nil {
+			say(errw, "sekaisen-mcp: cannot open the store: %v\n", err)
+			return 1
+		}
+	} else {
+		if *schema == "" || *owner == "" {
+			say(errw, "%s\n", usage)
+			return 2
+		}
+		if os.Getenv("PGPASSWORD") != "" {
+			say(errw, "sekaisen-mcp: PGPASSWORD is set; an agent's environment must not hold the database password: give the credentials through peer authentication or a passfile (PGPASSFILE) instead\n")
+			return 2
+		}
+		hasPw, err := pgdsn.HasPassword(*dsn)
+		if err != nil {
+			// pgx's message can quote the string; the string is the host's.
+			say(errw, "sekaisen-mcp: --store cannot be read as a connection string\n")
+			say(errw, "%s\n", usage)
+			return 2
+		}
+		if hasPw {
+			say(errw, "sekaisen-mcp: --store carries a password; give the credentials through peer authentication or a passfile (PGPASSFILE) instead\n")
+			say(errw, "%s\n", usage)
+			return 2
+		}
+		tools, closeStore, err = open(ctx, *dsn, pgstore.Options{Schema: *schema, Harness: *harness, Owner: *owner})
+		if err != nil {
+			say(errw, "sekaisen-mcp: cannot open the store: %v\n", err)
+			return 1
+		}
 	}
 	defer closeStore()
 	if err := mcpserver.Serve(ctx, tools, completion.Caller{Agent: *agent}, in, out); err != nil && ctx.Err() == nil {
@@ -191,6 +219,24 @@ func runOperator(ctx context.Context, fs *flag.FlagSet, f operatorFlags, in io.R
 // say writes a diagnostic line.
 func say(w io.Writer, format string, args ...any) {
 	_, _ = fmt.Fprintf(w, format, args...) // stderr is where failures are reported; its own has nowhere to go
+}
+
+// openSQLite attaches to an existing SQLite file and returns the completion
+// tools over a completion-only engine on it.
+func openSQLite(ctx context.Context, path string, o sqlitestore.Options) ([]completion.Tool, func(), error) {
+	actx, cancel := context.WithTimeout(ctx, attachTimeout)
+	defer cancel()
+	st, err := sqlitestore.Attach(actx, path, o)
+	if err != nil {
+		return nil, nil, err
+	}
+	closeAll := func() { _ = st.Close() }
+	e, err := engine.New(engine.Options{Store: st, CompletionOnly: true})
+	if err != nil {
+		closeAll()
+		return nil, nil, err
+	}
+	return completion.Tools(e), closeAll, nil
 }
 
 // open attaches to the schema and returns the tools over a completion-only
