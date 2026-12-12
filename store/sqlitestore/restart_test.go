@@ -181,6 +181,11 @@ func TestRestartKillPoints(t *testing.T) {
 				// restarted engine recovers the turn immediately.
 				clock.by.Store(int64(childLease + time.Second))
 			}
+			if tc.point == killForgotten {
+				// Advance past one call timeout so a turn the next harness
+				// does not know is classified as lost rather than re-polled.
+				clock.by.Store(int64(engine.DefaultCallTimeout))
+			}
 
 			e, err := engine.New(engine.Options{
 				Store: st, Harness: h, Definitions: oneDefinition{def},
@@ -224,7 +229,7 @@ func TestRestartKillPoints(t *testing.T) {
 						t.Fatalf("ResolveGate: %v", err)
 					}
 					completed[v.Live.ID] = true
-				} else if v.Live != nil && v.Live.State == store.StateWorking && v.Live.AdapterRunID != "" && !completed[v.Live.ID] {
+				} else if v.Live != nil && v.Live.State == store.StateWorking && v.Live.AdapterRunID != "" && !completed[v.Live.ID] && !(tc.point == killForgotten && v.Live.Stage == "draft" && v.Live.Attempt == 1) {
 					res, err := e.Complete(ctx, engine.CompleteParams{
 						Token:       token.Derive(restartSecret, v.Live.IdempotencyKey),
 						Outcome:     stageOutcomes[v.Live.Stage],
