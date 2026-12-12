@@ -229,7 +229,7 @@ func TestRestartKillPoints(t *testing.T) {
 						t.Fatalf("ResolveGate: %v", err)
 					}
 					completed[v.Live.ID] = true
-				} else if v.Live != nil && v.Live.State == store.StateWorking && v.Live.AdapterRunID != "" && !completed[v.Live.ID] && !(tc.point == killForgotten && v.Live.Stage == "draft" && v.Live.Attempt == 1) {
+				} else if v.Live != nil && v.Live.State == store.StateWorking && v.Live.AdapterRunID != "" && !completed[v.Live.ID] && (tc.point != killForgotten || v.Live.Stage != "draft" || v.Live.Attempt != 1) {
 					res, err := e.Complete(ctx, engine.CompleteParams{
 						Token:       token.Derive(restartSecret, v.Live.IdempotencyKey),
 						Outcome:     stageOutcomes[v.Live.Stage],
