@@ -21,7 +21,9 @@ var (
 	ErrMemory = errors.New("sqlite store does not support in-memory databases")
 )
 
-// ParseSQLite reports whether raw selects a SQLite store. Strings starting with
+// ParseSQLite reports whether raw selects a SQLite store. What follows the
+// prefix is a file path, never a URL host: "sqlite://rel.db" is the relative
+// path "rel.db" and "sqlite:///abs.db" is "/abs.db". Strings starting with
 // "sqlite://" or "sqlite:" return isSQLite == true and the file path, refusing
 // empty paths and ":memory:". All other strings return isSQLite == false and
 // err == nil so they are routed to PostgreSQL unchanged.

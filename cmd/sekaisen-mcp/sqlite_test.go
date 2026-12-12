@@ -48,6 +48,8 @@ func TestSQLiteFlagValidation(t *testing.T) {
 		{"missing harness", []string{"--store", "sqlite:" + dbPath}, 2, "usage:"},
 		{"schema refused", []string{"--store", "sqlite:" + dbPath, "--harness", "mcp@test", "--schema", "s"}, 2, "--schema and --owner"},
 		{"owner refused", []string{"--store", "sqlite:" + dbPath, "--harness", "mcp@test", "--owner", "o"}, 2, "--schema and --owner"},
+		{"empty schema refused", []string{"--store", "sqlite:" + dbPath, "--harness", "mcp@test", "--schema", ""}, 2, "--schema and --owner"},
+		{"empty owner refused", []string{"--store", "sqlite:" + dbPath, "--harness", "mcp@test", "--owner", ""}, 2, "--schema and --owner"},
 		{"missing file", []string{"--store", "sqlite:" + missing, "--harness", "mcp@test"}, 1, "does not exist"},
 		{"harness mismatch", []string{"--store", "sqlite:" + dbPath, "--harness", "wrong@test"}, 1, "bound to harness"},
 	}

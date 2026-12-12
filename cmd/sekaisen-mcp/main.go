@@ -102,7 +102,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	fs := flag.NewFlagSet("sekaisen-mcp", flag.ContinueOnError)
 	fs.SetOutput(errw)
 	fs.Usage = func() { say(errw, "%s\n", usage) }
-	dsn := fs.String("store", "", "PostgreSQL connection string, without a password")
+	dsn := fs.String("store", "", "PostgreSQL connection string, without a password, or sqlite:<path>")
 	schema := fs.String("schema", "", "the schema the dispatching engine opened")
 	harness := fs.String("harness", "", "the harness instance the schema is bound to")
 	owner := fs.String("owner", "", "the role that owns the schema")
@@ -117,6 +117,15 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		}
 		return 2
 	}
+	schemaGiven, ownerGiven := false, false
+	fs.Visit(func(fl *flag.Flag) {
+		switch fl.Name {
+		case "schema":
+			schemaGiven = true
+		case "owner":
+			ownerGiven = true
+		}
+	})
 	if *operatorMode {
 		return runOperator(ctx, fs, operatorFlags{control: *control, actor: *actor, readOnly: *readOnly}, in, out, errw)
 	}
@@ -133,7 +142,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	var closeStore func()
 	var code int
 	if sqlitePath, isSQLite, err := storedsn.ParseSQLite(*dsn); isSQLite {
-		tools, closeStore, code = openSQLiteStore(ctx, errw, sqlitePath, err, *schema, *owner, *harness)
+		tools, closeStore, code = openSQLiteStore(ctx, errw, sqlitePath, err, schemaGiven || ownerGiven, *harness)
 	} else {
 		tools, closeStore, code = openPostgresStore(ctx, errw, *dsn, *schema, *owner, *harness)
 	}
@@ -190,13 +199,13 @@ func say(w io.Writer, format string, args ...any) {
 // openSQLiteStore checks the flags of a sqlite: store (parseErr is the
 // storedsn verdict on the path) and attaches to it. A nil close function means
 // the problem was reported and code is the exit code.
-func openSQLiteStore(ctx context.Context, errw io.Writer, path string, parseErr error, schema, owner, harness string) (tools []completion.Tool, closeStore func(), code int) {
+func openSQLiteStore(ctx context.Context, errw io.Writer, path string, parseErr error, pgFlagsGiven bool, harness string) (tools []completion.Tool, closeStore func(), code int) {
 	if parseErr != nil {
 		say(errw, "sekaisen-mcp: %v\n", parseErr)
 		say(errw, "%s\n", usage)
 		return nil, nil, 2
 	}
-	if schema != "" || owner != "" {
+	if pgFlagsGiven {
 		say(errw, "sekaisen-mcp: --schema and --owner are PostgreSQL-only and cannot be used with a sqlite: store\n")
 		say(errw, "%s\n", usage)
 		return nil, nil, 2

@@ -25,7 +25,8 @@ const defaultSchema = "sekaisen"
 // the environment is not.
 const refusedStoreLine = "sekaisen: --store carries a password; give it through PGPASSWORD, a passfile (PGPASSFILE) or peer authentication instead"
 
-// openTimeout bounds connecting to PostgreSQL and checking the schema.
+// openTimeout bounds connecting to PostgreSQL (or opening a SQLite file) and
+// checking the schema.
 // The reads that follow are bounded by the caller's context only.
 var openTimeout = 30 * time.Second
 
@@ -50,7 +51,8 @@ func storeFlags(p parsedArgs) (f StoreFlags, schemaGiven, given bool) {
 	return f, schemaGiven, given
 }
 
-// storePrefix starts every line about a PostgreSQL store: the schema's name,
+// storePrefix starts every line about a PostgreSQL store (a SQLite store's
+// lines start with its file path instead): the schema's name,
 // never the connection string, which can carry a host name and credentials.
 func storePrefix(f StoreFlags) string {
 	return f.Schema + ": error store "
@@ -80,7 +82,8 @@ func (c command) openStore(ctx context.Context, f StoreFlags, schemaGiven bool, 
 		st, closeStore, err = open(ctx, f)
 		if err != nil {
 			// A SQLite file path carries no credentials.
-			return nil, nil, emit(c.std.Err, path+": error store "+err.Error()+"\n", 1), true
+			msg := strings.TrimPrefix(err.Error(), "sqlitestore: "+path+" ") // the line already starts with the path
+			return nil, nil, emit(c.std.Err, path+": error store "+msg+"\n", 1), true
 		}
 		return st, closeStore, 0, false
 	}

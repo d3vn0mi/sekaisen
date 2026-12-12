@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -83,6 +84,17 @@ func openWith(ctx context.Context, path string, o Options, timeout time.Duration
 		return nil, errors.New("sqlitestore: no migrations to apply")
 	}
 	isMem := path == memoryPath
+	if !isMem {
+		// Create the file owner-only; SQLite gives -wal and -shm the main
+		// file's permissions. An existing file keeps its mode.
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return nil, fmt.Errorf("sqlitestore: open: create %s: %w", path, err)
+		}
+		if err := f.Close(); err != nil {
+			return nil, fmt.Errorf("sqlitestore: open: create %s: %w", path, err)
+		}
+	}
 	dsn, err := buildURI(path, "rwc", timeout, false)
 	if err != nil {
 		return nil, fmt.Errorf("sqlitestore: open: %w", err)
@@ -106,7 +118,13 @@ func openWith(ctx context.Context, path string, o Options, timeout time.Duration
 		// transition when multiple processes open a new file simultaneously.
 		if err := retryWhileBusy(ctx, timeout, func() error {
 			var mode string
-			return db.QueryRowContext(ctx, `PRAGMA journal_mode = WAL`).Scan(&mode)
+			if err := db.QueryRowContext(ctx, `PRAGMA journal_mode = WAL`).Scan(&mode); err != nil {
+				return err
+			}
+			if !strings.EqualFold(mode, "wal") {
+				return fmt.Errorf("journal mode is %q; the filesystem does not support WAL", mode)
+			}
+			return nil
 		}); err != nil {
 			return nil, fmt.Errorf("sqlitestore: open: enable WAL: %w", err)
 		}
@@ -194,7 +212,9 @@ func attachTo(ctx context.Context, path string, o Options, timeout time.Duration
 	}
 	latest := migrations[len(migrations)-1].version
 
-	dsn, err := buildURI(path, mode, timeout, inspect)
+	// The check runs on a query_only connection with deferred transactions, so
+	// an Attach never takes the write lock just to read the metadata.
+	dsn, err := buildURI(path, mode, timeout, true)
 	if err != nil {
 		return nil, fmt.Errorf("sqlitestore: %s: %w", verb, err)
 	}
@@ -212,7 +232,7 @@ func attachTo(ctx context.Context, path string, o Options, timeout time.Duration
 		}
 	}()
 
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: inspect})
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("sqlitestore: %s: begin: %w", verb, err)
 	}
@@ -234,6 +254,24 @@ func attachTo(ctx context.Context, path string, o Options, timeout time.Duration
 	}
 	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 		return nil, fmt.Errorf("sqlitestore: %s: rollback: %w", verb, err)
+	}
+	if !inspect {
+		// Swap the check connection for the read-write one the Store uses.
+		if err := db.Close(); err != nil {
+			return nil, fmt.Errorf("sqlitestore: %s: close check: %w", verb, err)
+		}
+		rwDSN, err := buildURI(path, mode, timeout, false)
+		if err != nil {
+			return nil, fmt.Errorf("sqlitestore: %s: %w", verb, err)
+		}
+		rw, err := sql.Open("sqlite", rwDSN)
+		if err != nil {
+			return nil, fmt.Errorf("sqlitestore: %s: %w", verb, err)
+		}
+		rw.SetMaxOpenConns(1)
+		rw.SetMaxIdleConns(1)
+		keep = true
+		return &Store{db: rw, path: path, busyTimeout: timeout}, nil
 	}
 	keep = true
 	return &Store{db: db, path: path, busyTimeout: timeout, readOnly: inspect}, nil
