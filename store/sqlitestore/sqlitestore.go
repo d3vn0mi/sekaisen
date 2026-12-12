@@ -87,7 +87,7 @@ func openWith(ctx context.Context, path string, o Options, timeout time.Duration
 	if !isMem {
 		// Create the file owner-only; SQLite gives -wal and -shm the main
 		// file's permissions. An existing file keeps its mode.
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the operator names the store file
 		if err != nil {
 			return nil, fmt.Errorf("sqlitestore: open: create %s: %w", path, err)
 		}
