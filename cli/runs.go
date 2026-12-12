@@ -10,7 +10,7 @@ import (
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
-const runsUsage = "sekaisen runs --store <dsn> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]"
+const runsUsage = "sekaisen runs --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]"
 
 // defaultRunsLimit is how many runs runs lists when --limit is absent.
 const defaultRunsLimit = 20
@@ -47,7 +47,7 @@ func Runs(ctx context.Context, args []string, std IO, o Options) int {
 	if done {
 		return code
 	}
-	flags, given := storeFlags(p)
+	flags, schemaGiven, given := storeFlags(p)
 	if !given || len(p.positionals) > 0 {
 		return c.usageError("")
 	}
@@ -67,7 +67,7 @@ func Runs(ctx context.Context, args []string, std IO, o Options) int {
 		}
 	}
 
-	st, closeStore, code, done := c.openStore(ctx, flags, o)
+	st, closeStore, code, done := c.openStore(ctx, flags, schemaGiven, o)
 	if done {
 		return code
 	}

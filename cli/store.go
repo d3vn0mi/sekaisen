@@ -10,8 +10,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/d3vn0mi/sekaisen/internal/pgdsn"
+	"github.com/d3vn0mi/sekaisen/internal/storedsn"
 	"github.com/d3vn0mi/sekaisen/store"
 	"github.com/d3vn0mi/sekaisen/store/pgstore"
+	"github.com/d3vn0mi/sekaisen/store/sqlitestore"
 )
 
 // defaultSchema is the schema runs and status read when --schema is absent,
@@ -37,31 +39,55 @@ func withStoreOptions(opts optionSet) optionSet {
 
 // storeFlags reads the store flags as given, the schema defaulted; given is
 // false when --store is absent.
-func storeFlags(p parsedArgs) (f StoreFlags, given bool) {
+func storeFlags(p parsedArgs) (f StoreFlags, schemaGiven, given bool) {
 	f.DSN, given = p.lookup("store")
 	f.Schema = defaultSchema
 	if s, ok := p.lookup("schema"); ok {
 		f.Schema = s
+		schemaGiven = true
 	}
 	f.Owner = p.value("owner")
-	return f, given
+	return f, schemaGiven, given
 }
 
-// storePrefix starts every line about the store: the schema's name, never
-// the connection string, which can carry a host name and credentials.
+// storePrefix starts every line about the store: the SQLite file path for a
+// sqlite: store (which carries no credentials), or the schema's name for
+// PostgreSQL, never the connection string.
 func storePrefix(f StoreFlags) string {
+	if path, isSQLite, err := storedsn.ParseSQLite(f.DSN); isSQLite && err == nil {
+		return path + ": error store "
+	}
 	return f.Schema + ": error store "
 }
 
-// openStore checks the connection string and opens the store. An empty
-// string, or an empty --schema (absent means the default), is a usage error, since it would connect through the libpq
-// environment without saying so; a password in it is refused before
-// anything connects; a string that cannot be read is reported in fixed words,
-// never in the parser's, which can quote it. When done is true the problem
-// has been reported and code is the exit code; otherwise the caller reads st
-// and calls closeStore.
-func (c command) openStore(ctx context.Context, f StoreFlags, o Options) (st store.Store, closeStore func(), code int, done bool) {
-	if f.DSN == "" || f.Schema == "" {
+// openStore checks the connection string and opens the store. For sqlite:
+// paths, explicit --schema or --owner flags are refused (exit 2), pgdsn
+// password checks are skipped, and Options{}.OpenStore opens read-only via
+// sqlitestore.Inspect. For PostgreSQL DSNs, an empty string or empty --schema
+// is a usage error, a password in it is refused before anything connects, and
+// a string that cannot be read is reported in fixed words.
+func (c command) openStore(ctx context.Context, f StoreFlags, schemaGiven bool, o Options) (st store.Store, closeStore func(), code int, done bool) {
+	if f.DSN == "" {
+		return nil, nil, c.usageError(""), true
+	}
+	if _, isSQLite, err := storedsn.ParseSQLite(f.DSN); isSQLite {
+		if err != nil {
+			return nil, nil, c.usageError("sekaisen: " + err.Error()), true
+		}
+		if schemaGiven || f.Owner != "" {
+			return nil, nil, c.usageError("sekaisen: --schema and --owner are PostgreSQL-only and cannot be used with a sqlite: store"), true
+		}
+		open := o.OpenStore
+		if open == nil {
+			open = openSQLite
+		}
+		st, closeStore, err = open(ctx, f)
+		if err != nil {
+			return nil, nil, emit(c.std.Err, storePrefix(f)+err.Error()+"\n", 1), true
+		}
+		return st, closeStore, 0, false
+	}
+	if f.Schema == "" {
 		return nil, nil, c.usageError(""), true
 	}
 	hasPassword, err := pgdsn.HasPassword(f.DSN)
@@ -80,6 +106,21 @@ func (c command) openStore(ctx context.Context, f StoreFlags, o Options) (st sto
 		return nil, nil, emit(c.std.Err, storePrefix(f)+openError(err, f.DSN)+"\n", 1), true
 	}
 	return st, closeStore, 0, false
+}
+
+// openSQLite opens an existing SQLite file read-only via sqlitestore.Inspect.
+func openSQLite(ctx context.Context, f StoreFlags) (store.Store, func(), error) {
+	path, _, err := storedsn.ParseSQLite(f.DSN)
+	if err != nil {
+		return nil, nil, err
+	}
+	octx, cancel := context.WithTimeout(ctx, openTimeout)
+	defer cancel()
+	st, err := sqlitestore.Inspect(octx, path, sqlitestore.Options{})
+	if err != nil {
+		return nil, nil, err
+	}
+	return st, func() { _ = st.Close() }, nil
 }
 
 // openPostgres is the opener of Options{}: a pool of one connection on
