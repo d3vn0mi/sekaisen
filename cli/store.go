@@ -39,16 +39,20 @@ func withStoreOptions(opts optionSet) optionSet {
 }
 
 // storeFlags reads the store flags as given, the schema defaulted; given is
-// false when --store is absent.
-func storeFlags(p parsedArgs) (f StoreFlags, schemaGiven, given bool) {
+// false when --store is absent, and pgOnly true when --schema or --owner is
+// present, even with an empty value.
+func storeFlags(p parsedArgs) (f StoreFlags, pgOnly, given bool) {
 	f.DSN, given = p.lookup("store")
 	f.Schema = defaultSchema
 	if s, ok := p.lookup("schema"); ok {
 		f.Schema = s
-		schemaGiven = true
+		pgOnly = true
 	}
-	f.Owner = p.value("owner")
-	return f, schemaGiven, given
+	if o, ok := p.lookup("owner"); ok {
+		f.Owner = o
+		pgOnly = true
+	}
+	return f, pgOnly, given
 }
 
 // storePrefix starts every line about a PostgreSQL store (a SQLite store's
@@ -64,7 +68,7 @@ func storePrefix(f StoreFlags) string {
 // sqlitestore.Inspect. For PostgreSQL DSNs, an empty string or empty --schema
 // is a usage error, a password in it is refused before anything connects, and
 // a string that cannot be read is reported in fixed words.
-func (c command) openStore(ctx context.Context, f StoreFlags, schemaGiven bool, o Options) (st store.Store, closeStore func(), code int, done bool) {
+func (c command) openStore(ctx context.Context, f StoreFlags, pgOnly bool, o Options) (st store.Store, closeStore func(), code int, done bool) {
 	if f.DSN == "" {
 		return nil, nil, c.usageError(""), true
 	}
@@ -72,7 +76,7 @@ func (c command) openStore(ctx context.Context, f StoreFlags, schemaGiven bool, 
 		if err != nil {
 			return nil, nil, c.usageError("sekaisen: " + err.Error()), true
 		}
-		if schemaGiven || f.Owner != "" {
+		if pgOnly {
 			return nil, nil, c.usageError("sekaisen: --schema and --owner are PostgreSQL-only and cannot be used with a sqlite: store"), true
 		}
 		open := o.OpenStore
@@ -120,7 +124,9 @@ func openSQLite(ctx context.Context, f StoreFlags) (store.Store, func(), error) 
 	if err != nil {
 		return nil, nil, err
 	}
-	return st, func() { _ = st.Close() }, nil
+	return st, func() {
+		_ = st.Close() // error ignored: a read-only store has nothing to flush
+	}, nil
 }
 
 // openPostgres is the opener of Options{}: a pool of one connection on

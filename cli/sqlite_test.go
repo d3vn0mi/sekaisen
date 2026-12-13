@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/d3vn0mi/sekaisen/cli"
 	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/format"
 	"github.com/d3vn0mi/sekaisen/internal/fakeharness"
@@ -134,6 +135,41 @@ func TestCLISQLiteEndToEnd(t *testing.T) {
 	out, errOut, code = runBin(bin, "runs", "--store", "sqlite://"+dbPath)
 	if code != 0 || !strings.Contains(out, runID) {
 		t.Fatalf("runs sqlite:// exit %d out=%q err=%q", code, out, errOut)
+	}
+}
+
+// The same commands in process, where the SQLite branch counts for coverage.
+func TestCLISQLiteInProcess(t *testing.T) {
+	dbPath, runID := seedSQLiteRun(t)
+	missing := filepath.Join(t.TempDir(), "missing.db")
+	run := func(cmd func(context.Context, []string, cli.IO, cli.Options) int, args ...string) (string, string, int) {
+		var out, errOut bytes.Buffer
+		code := cmd(t.Context(), args, cli.IO{Out: &out, Err: &errOut}, cli.Options{})
+		return out.String(), errOut.String(), code
+	}
+
+	out, errOut, code := run(cli.Runs, "--store", "sqlite:"+dbPath)
+	if code != 0 || !strings.Contains(out, runID) {
+		t.Fatalf("runs exit %d out=%q err=%q", code, out, errOut)
+	}
+	out, errOut, code = run(cli.Status, runID, "--store", "sqlite:"+dbPath)
+	if code != 0 || !strings.Contains(out, runID) {
+		t.Fatalf("status exit %d out=%q err=%q", code, out, errOut)
+	}
+
+	for _, tc := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"--store", "sqlite:"}, 2, "must not be empty"},
+		{[]string{"--store", "sqlite:" + missing, "--schema", "s"}, 2, "--schema and --owner"},
+		{[]string{"--store", "sqlite:" + missing, "--owner", ""}, 2, "--schema and --owner"},
+		{[]string{"--store", "sqlite:" + missing}, 1, missing + ": error store "},
+	} {
+		if _, errOut, code := run(cli.Runs, tc.args...); code != tc.code || !strings.Contains(errOut, tc.want) {
+			t.Errorf("runs %q: exit %d stderr %q, want %d and %q", tc.args, code, errOut, tc.code, tc.want)
+		}
 	}
 }
 

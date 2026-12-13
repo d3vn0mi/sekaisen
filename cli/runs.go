@@ -47,7 +47,7 @@ func Runs(ctx context.Context, args []string, std IO, o Options) int {
 	if done {
 		return code
 	}
-	flags, schemaGiven, given := storeFlags(p)
+	flags, pgOnly, given := storeFlags(p)
 	if !given || len(p.positionals) > 0 {
 		return c.usageError("")
 	}
@@ -67,7 +67,7 @@ func Runs(ctx context.Context, args []string, std IO, o Options) int {
 		}
 	}
 
-	st, closeStore, code, done := c.openStore(ctx, flags, schemaGiven, o)
+	st, closeStore, code, done := c.openStore(ctx, flags, pgOnly, o)
 	if done {
 		return code
 	}
