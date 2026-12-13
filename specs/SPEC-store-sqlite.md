@@ -18,6 +18,13 @@ PostgreSQL remains the multi-host / concurrent-writer store with schema isolatio
 role grants and `NOTIFY`; SQLite serves single-host deployments where one file per program is
 enough.
 
+Only a host that embeds `sqlitestore.Open` creates a SQLite store. `sekaisen serve` is
+PostgreSQL-only, so the released binaries read and complete turns on such a file but cannot create
+it; support in `serve` is [issue #15](https://github.com/d3vn0mi/sekaisen/issues/15).
+
+The file has no grants: under SQLite, an agent with a shell or file-write tool has full write access
+to all engine state, including gates and limits.
+
 ## Tech Stack
 
 - Go `1.26.0` floor (matching `go.mod`).
@@ -34,7 +41,7 @@ Focused:      go test -race -v ./store/sqlitestore/... ./internal/storedsn/... .
 Conformance:  go test -race ./conformance/...
 Lint:         test -z "$(gofmt -l .)" && go vet ./... && golangci-lint run
 Coverage:     go test -coverprofile=cover.out ./... && git diff -U0 main...HEAD -- '*.go' | go run ./internal/covergate -profile cover.out -min 80
-Vuln:         govulncheck ./...
+Vuln:         go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 ```
 
 ## Project Structure
@@ -44,6 +51,7 @@ store/sqlitestore/                SQLite 3 implementation of store.Store and sto
   migrations/0001_init.sql        embedded initial schema (includes reserved_until)
   sqlitestore.go                  Options, Open, Attach, Inspect, Close, WAL & busy retry
   migrate.go                      embedded migration loader and runner
+  perms_unix.go, perms_other.go   owner, mode and symlink checks (Unix only)
   tx.go                           InTx, sqliteTx, error mapping, query/exec helpers
   scan.go                         argument and scan helpers (BLOB, JSON, UTC ms)
   runs.go                         definitions, briefs, runs
@@ -73,8 +81,8 @@ type Options struct {
 	Harness string
 
 	// BusyTimeout bounds how long SQLite waits on a write lock before returning
-	// SQLITE_BUSY (mapped to store.ErrConflict). Zero defaults to 5s; negative is
-	// refused.
+	// SQLITE_BUSY. InTx asks again for up to six such waits, then returns
+	// store.ErrConflict. Zero defaults to 5s; negative is refused.
 	BusyTimeout time.Duration
 }
 
@@ -104,6 +112,11 @@ func (s *Store) Close() error // closes the owned *sql.DB; idempotent; later InT
 `modernc.org/sqlite` (plus the standard library). Unlike `pgstore`, `sqlitestore` owns its
 `*sql.DB` and closes it in `Close()`, and exposes no `Channel()` method.
 
+On Unix, `Open`, `Attach` and `Inspect` refuse a store file, `-wal` or `-shm` that is a symbolic
+link, owned by another user, or open to group or others. All three refuse a versioned database that
+records no harness, such as one written by the TypeScript build. `Inspect` needs to write in the
+file's directory when no other process has the store open (SQLite's `-shm`).
+
 ### Store selection in `cli` and `cmd/sekaisen-mcp`
 
 Both binaries keep `--store` as the single store locator and select SQLite by an explicit
@@ -119,7 +132,7 @@ scheme prefix parsed in `internal/storedsn`:
 Flag rules when `--store` selects SQLite:
 
 - **`sekaisen runs` / `sekaisen status`** (`cli`): `--schema` and `--owner` are PostgreSQL-only;
-  passing either explicitly with a `sqlite:` store is a usage error (exit 2). Opens via
+  passing either explicitly, even empty, with a `sqlite:` store is a usage error (exit 2). Opens via
   `sqlitestore.Inspect` with `openTimeout` (30 s). Error lines use `<path>: error store <msg>`
   (matching the TypeScript reference; a SQLite path carries no credentials).
 - **`sekaisen-mcp`** (`cmd/sekaisen-mcp`): `--harness` stays required; `--schema` and `--owner`
@@ -173,8 +186,9 @@ Column representation rules:
 - **Indexes** cover every listing in the `SPEC-store.md` Order table (`runs_queue`, `runs_recent`,
   `runs_status`, `runs_pipeline`, `stage_runs_idempotency_key` unique, `stage_runs_run_stage`,
   `stage_runs_run_created`, `stage_runs_created`, `stage_runs_state`, `stage_runs_token_hash`,
-  `stage_runs_wake_at`, `stage_runs_abort_next_at`, `stage_runs_observed_at` with `NULLS FIRST`,
-  `transitions_run`, `transitions_stage_event`).
+  `stage_runs_wake_at`, `stage_runs_abort_next_at`, `stage_runs_observed_at`,
+  `transitions_run`, `transitions_stage_event`). SQLite sorts `NULL` first in ascending order, so
+  `stage_runs_observed_at` needs no `NULLS FIRST` clause.
 
 ## Migrations
 
@@ -201,6 +215,8 @@ file is never edited.
   immediately without consulting `busy_timeout`). `Inspect` starts transactions with `BEGIN
   DEFERRED` on a `mode=ro` + `PRAGMA query_only = ON` connection, giving each `InTx` one
   consistent WAL snapshot where any write fails.
+- **Waiting for the lock:** SQLite's busy handler is not fair, so `InTx` retries `BEGIN` for up to
+  six `BusyTimeout`s; the body has not run yet, so the retry is safe.
 - **Tainted transactions:** Unlike PostgreSQL, SQLite permits further statements in a transaction
   after one statement fails. `sqliteTx` records the first statement error (`failed` flag) and
   refuses every subsequent call in that transaction, matching `SPEC-store.md` and `pgstore`.
@@ -210,8 +226,8 @@ file is never edited.
   `BEGIN IMMEDIATE`, `LockDispatch` is a no-op (as `SPEC-store.md` allows for serialized stores)
   and `ClaimStageRun` performs a normal `SELECT` inside the write transaction. Trade-off: unlike
   `pgstore`'s row-level `FOR UPDATE SKIP LOCKED`, a second engine contending on the same SQLite
-  file waits up to `BusyTimeout` rather than skipping the row, and receives `store.ErrConflict`
-  if the timeout expires.
+  file waits rather than skipping the row, and receives `store.ErrConflict` if the wait above
+  expires.
 - **Limits:** `PutLimit` uses `INSERT INTO limits ... ON CONFLICT (scope, key_hash) DO UPDATE`
   with `CASE WHEN excluded.paused_until > limits.paused_until ...` so pauses never shorten and
   ties keep the stored row.
@@ -269,9 +285,10 @@ All SQLite tests run with no Docker and no network under `go test -race ./...`:
    JSON byte preservation (whitespace, duplicate keys, key order, non-ASCII), epoch `0` vs zero
    `time.Time{}`, `ProgressSeq` 0 stored as `NULL`, `VACUUM` preserving `insert_seq`, tainted
    transaction refusing follow-up calls after error, `SQLITE_BUSY` mapping to `store.ErrConflict`
-   when a second connection holds an `IMMEDIATE` lock past `BusyTimeout`.
+   when a second connection holds an `IMMEDIATE` lock past six `BusyTimeout`s, and a read that
+   succeeds while the lock is held past one.
 4. **Multi-engine test:** Two engines on one SQLite file sharing a fake harness run 20 pipelines
-   (agent, gate, retry stages) concurrently under `-race`; every run completes, no turn key is
+   (6 under `-race`; agent, gate, retry stages) concurrently; every run completes, no turn key is
    started twice, one stage run per attempt.
 5. **Kill-and-restart test:** Child-process `SIGKILL` tests mirroring `store/pgstore/restart_test.go`
    at the 5 crash points (after dispatch commit before harness, after harness accepts before
@@ -305,7 +322,7 @@ All SQLite tests run with no Docker and no network under `go test -race ./...`:
 - All SQLite lifecycle, value, concurrency, multi-engine, and 5-point `SIGKILL` restart tests
   pass with `-race` and zero Docker dependency.
 - `sekaisen runs`, `sekaisen status`, and `sekaisen-mcp` work end-to-end against both
-  PostgreSQL (unchanged) and `sqlite:<path>`, with existing golden tests and conformance 9/9
+  PostgreSQL (unchanged) and `sqlite:<path>`, with existing golden tests and conformance 13/13
   passing unchanged.
 - `go.mod` keeps `go 1.26.0`; `modernc.org/sqlite` is the only new direct dependency.
 - `CONSTRAINTS.md` bar holds: `gofmt`, `go vet`, `golangci-lint`, `go test -race ./...`,
@@ -325,7 +342,7 @@ All SQLite tests run with no Docker and no network under `go test -race ./...`:
 
 ## Decisions
 
-1. **Pure-Go `modernc.org/sqlite` (chosen by user).** Keeps `CGO_ENABLED=0` cross-compilation
+1. **Pure-Go `modernc.org/sqlite` ([confirmed in review](https://github.com/d3vn0mi/sekaisen/pull/14#pullrequestreview-6317190880)).** Keeps `CGO_ENABLED=0` cross-compilation
    and zero external toolchain requirements.
 2. **Explicit `sqlite:` / `sqlite://` prefix on `--store` rather than auto-detecting file paths.**
    Auto-detection would treat malformed PostgreSQL DSNs (which may hold credentials) as SQLite
@@ -333,15 +350,16 @@ All SQLite tests run with no Docker and no network under `go test -race ./...`:
 3. **`insert_seq INTEGER PRIMARY KEY AUTOINCREMENT` with `id TEXT NOT NULL UNIQUE` on
    `stage_runs`.** Avoids SQLite's `VACUUM` renumbering of implicit `rowid`s while keeping
    `insert_seq` monotonic and immutable.
-4. **Security boundary difference for `sekaisen-mcp` on SQLite (documented, not hidden).**
+4. **No agent boundary under `sekaisen-mcp` on SQLite
+   ([accepted in review](https://github.com/d3vn0mi/sekaisen/pull/14#pullrequestreview-6317190880)).**
    PostgreSQL enforces table-level grants so an agent-facing role cannot write `gates`, `limits`,
-   `definitions`, or `meta`. SQLite enforces only OS file permissions: any process that can write
-   the SQLite file can write every table in it. Hosts needing table-level isolation use
-   PostgreSQL or run `sekaisen-mcp` under a dedicated OS user/service boundary.
-5. **CLI `--help` usage text (approved 2026-12-11).** Update `--store <dsn>` to
+   `definitions` or `meta`, and cannot `DELETE`. The SQLite file has no grants: under SQLite, an
+   agent with a shell or file-write tool has full write access to all engine state, including gates
+   and limits. Hosts that need the boundary use PostgreSQL.
+5. **CLI `--help` usage text ([reviewed](https://github.com/d3vn0mi/sekaisen/pull/14#pullrequestreview-6317190880)).** Update `--store <dsn>` to
    `--store <dsn|sqlite:path>` in `cli/cli.go`, `cli/runs.go`, `cli/status.go`, and
    `goStoreUsage` in `cli/golden_test.go`, so SQLite is discoverable in `--help` while keeping
    all TypeScript golden comparisons intact.
-6. **CLI error prefix for SQLite (approved 2026-12-11).** Use `<path>: error store <msg>`,
+6. **CLI error prefix for SQLite ([reviewed](https://github.com/d3vn0mi/sekaisen/pull/14#pullrequestreview-6317190880)).** Use `<path>: error store <msg>`,
    matching the TypeScript reference (a SQLite file path carries no credentials). PostgreSQL
    keeps `<schema>: error store <msg>`.

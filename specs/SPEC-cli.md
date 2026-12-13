@@ -14,8 +14,9 @@ and `test/unit/cli/check.test.ts`, `simulate.test.ts`, `runs.test.ts`, `status.t
 store: `check`, `render`, `simulate` (scripted or `--explore`), `runs` and `status`. This step ships
 the commands as plain functions of a `cli` package and a thin binary, `cmd/sekaisen`, on top. Each
 command prints what the TypeScript CLI prints, byte for byte, on every golden pipeline, with the same
-exit codes. `runs` and `status` read a PostgreSQL schema instead of a SQLite file, never write to it,
-and keep the TypeScript output.
+exit codes. `runs` and `status` read a PostgreSQL schema or, with `--store sqlite:<path>`, a SQLite
+file ([`SPEC-store-sqlite.md`](SPEC-store-sqlite.md)), never write to either, and keep the TypeScript
+output.
 
 ## Interface
 
@@ -177,9 +178,10 @@ Every line but the `runs` and `status` entries is the reference's.
 
 ### The store
 
-The reference's `runs` and `status` take `--store <path>` and open a SQLite file read-only. There is
-no SQLite in Go (owner decision); both read a PostgreSQL schema. The form below is the one
-decisions 1 and 2 chose.
+The reference's `runs` and `status` take `--store <path>` and open a SQLite file read-only. In Go
+both read a PostgreSQL schema, or a file of the Go SQLite store given as `sqlite:<path>`
+([`SPEC-store-sqlite.md`](SPEC-store-sqlite.md), which reverses the earlier "no SQLite in Go"
+decision). The PostgreSQL form below is the one decisions 1 and 2 chose.
 
 - `--store <dsn>` is a PostgreSQL connection string; it is required and must not be empty (an empty
   one would connect through the libpq environment without saying so). `--schema <name>` names the

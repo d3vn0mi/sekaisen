@@ -11,8 +11,9 @@
 // For PostgreSQL, the role it connects as needs only USAGE on the schema,
 // SELECT on its tables, and INSERT and UPDATE on stage_runs, runs and
 // transitions; the connection string must not carry a password, nor may
-// PGPASSWORD be set. For SQLite, OS file permissions are the access boundary:
-// any process that can write the file can write every table in it.
+// PGPASSWORD be set. For SQLite, the store file has no grants: an agent with a
+// shell or file-write tool has full write access to all engine state, including
+// gates and limits. Only a host that embeds sqlitestore.Open creates the file.
 //
 //	sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]
 //
@@ -60,7 +61,9 @@ import (
 
 const usage = "usage: sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]\n" +
 	"       sekaisen-mcp --store sqlite:<path> --harness <name> [--agent <id>]\n" +
-	"       sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]"
+	"       sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]\n" +
+	"With sqlite:, the store file has no grants: an agent with a shell or file-write tool\n" +
+	"has full write access to all engine state, including gates and limits."
 
 // version is set at link time with -ldflags "-X main.version=<version>".
 var version string
@@ -259,7 +262,9 @@ func openSQLite(ctx context.Context, path string, o sqlitestore.Options) ([]comp
 	if err != nil {
 		return nil, nil, err
 	}
-	closeAll := func() { _ = st.Close() }
+	closeAll := func() {
+		_ = st.Close() // error ignored: every commit is already on disk (synchronous=FULL)
+	}
 	e, err := engine.New(engine.Options{Store: st, CompletionOnly: true})
 	if err != nil {
 		closeAll()

@@ -169,6 +169,7 @@ dependencies, each imported only by the packages that need it:
 - `github.com/dlclark/regexp2`, for ECMA-262 regular expressions: `format` and `internal/limits`;
 - `github.com/jackc/pgx/v5`, the PostgreSQL driver: `store/pgstore`, `cli`, `cmd/sekaisen-mcp` and
   `internal/pgdsn`;
+- `modernc.org/sqlite`, the pure-Go SQLite driver (no CGo): `store/sqlitestore`;
 - `github.com/modelcontextprotocol/go-sdk`, the MCP SDK: `completion/mcpserver`;
 - `github.com/coder/websocket`: `adapter/openclaw`;
 - `github.com/testcontainers/testcontainers-go`, for the PostgreSQL tests only.

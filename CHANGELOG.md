@@ -9,6 +9,13 @@ a new `format` number.
 
 ## [Unreleased]
 
+### Added
+
+- A SQLite store, `store/sqlitestore`, on the pure-Go `modernc.org/sqlite`, for hosts that embed it.
+  `sekaisen runs`, `status` and `sekaisen-mcp` accept `--store sqlite:<path>`. The file has no grants:
+  an agent with a shell or file-write tool can write all engine state. `sekaisen serve` stays
+  PostgreSQL-only.
+
 ## [0.1.0-rc.2] - 2026-12-10
 
 The second release candidate: the pipeline-wide supervisor and `sekaisen serve`. A definition and a

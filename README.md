@@ -409,7 +409,7 @@ gateway.
 | `sekaisen serve --config <file>` | Runs the engine as a service beside an OpenClaw gateway |
 | `sekaisen pipelines \| start \| cancel \| resolve \| reload --control <socket>` | Lists the pipelines of a running `serve`, starts, cancels and answers runs, and reloads the pipelines folder |
 | `sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]` | Serves `stage_complete` and `stage_progress` to an agent over MCP on stdio (PostgreSQL) |
-| `sekaisen-mcp --store sqlite:<path> --harness <name> [--agent <id>]` | Serves `stage_complete` and `stage_progress` to an agent over MCP on stdio (SQLite, single-host; OS file permissions are the access boundary) |
+| `sekaisen-mcp --store sqlite:<path> --harness <name> [--agent <id>]` | Serves `stage_complete` and `stage_progress` to an agent over MCP on stdio (SQLite, single-host; [no access boundary against the agent](#the-sqlite-store)) |
 | `sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]` | Serves the operator tools over `serve`'s control socket |
 
 Of `sekaisen`'s commands, only `serve` writes to a store and dispatches turns; the others read, and
@@ -419,6 +419,15 @@ report. Neither binary takes a password on its command line: `runs` and `status`
 tools refuse `PGPASSWORD` too, so neither `serve`'s nor an agent's environment holds a database
 secret.
 [The command line](docs/cli.md) has every flag, the output and the exit codes.
+
+### The SQLite store
+
+The `sqlite:` forms read and write a store that a host created by embedding `sqlitestore.Open`;
+`sekaisen serve` is PostgreSQL-only, so the released binaries cannot create the file. The file has no
+grants: under SQLite, an agent with a shell or file-write tool has full write access to all engine
+state, including gates and limits. The store refuses a file, or its `-wal` or `-shm`, that is a
+symbolic link, another user's or open to group or others. `runs` and `status` also need to write in
+the file's directory when no other process has the store open.
 
 ## Roadmap
 
@@ -452,7 +461,7 @@ The road to 0.1:
 - [x] **Conformance suite.** Definitions, scripts and expected transition logs, in a language-neutral
       form, run by the Go tests.
 - [x] **MCP completion server.** `sekaisen-mcp` serves `stage_complete` and `stage_progress` for
-      harnesses that speak MCP, from the engine's PostgreSQL schema.
+      harnesses that speak MCP, from the engine's PostgreSQL schema or SQLite file.
 - [x] **CLI.** `check`, `render`, `simulate`, `runs`, `status` and `--version`.
 - [x] **First adapter.** OpenClaw, driven from outside the gateway over its WebSocket API:
       [`docs/openclaw.md`](docs/openclaw.md).
@@ -473,8 +482,8 @@ is a new `format` number, never a silent change to an old one.
 
 ## Non-goals
 
-- **A distributed system.** Engines coordinate only through one PostgreSQL schema, with no cluster
-  membership or consensus.
+- **A distributed system.** Engines coordinate only through one PostgreSQL schema, or one SQLite file
+  on a single host, with no cluster membership or consensus.
 - **A framework.** The engine imports no harness and no database driver. The module's direct
   dependencies are a YAML parser and `regexp2` (for `format`), `pgx` (for the PostgreSQL store and
   the commands that read it), `modernc.org/sqlite` (for the pure-Go SQLite store), the MCP SDK
