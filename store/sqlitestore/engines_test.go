@@ -3,9 +3,7 @@ package sqlitestore_test
 import (
 	"context"
 	"fmt"
-	"maps"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -131,19 +129,23 @@ func (p *program) drive(ctx context.Context, n int) error {
 		}
 		p.runs = append(p.runs, id)
 	}
-	poll := time.NewTicker(100 * time.Millisecond)
-	defer poll.Stop()
+	// Engine events wake the driver; the slow ticker only covers a wake that
+	// arrived while the runs were being read.
+	poll := time.Tick(time.Second)
 	handled := map[string]bool{}
+	ended := map[string]bool{}
 	next := 0
 	for {
-		ended := 0
 		for _, id := range p.runs {
+			if ended[id] {
+				continue
+			}
 			v, err := p.engines[0].Status(ctx, id)
 			if err != nil {
 				return fmt.Errorf("status of %s: %w", id, err)
 			}
 			if v.Run.Status != store.RunWorking && v.Run.Status != store.RunInputRequired {
-				ended++
+				ended[id] = true
 				continue
 			}
 			sr := v.Live
@@ -180,7 +182,7 @@ func (p *program) drive(ctx context.Context, n int) error {
 				}
 			}
 		}
-		if ended == len(p.runs) {
+		if len(ended) == len(p.runs) {
 			var watched []store.StageRun
 			if err := p.stores[0].InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 				var err error
@@ -197,7 +199,7 @@ func (p *program) drive(ctx context.Context, n int) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-p.wake:
-		case <-poll.C:
+		case <-poll:
 		}
 	}
 }
@@ -208,9 +210,6 @@ func TestEnginesSharedFileAndIsolation(t *testing.T) {
 		t.Fatalf("load %s: %v %q", enginesPipeline, err, def.Problems)
 	}
 
-	const sharedRuns = 20
-	const isolatedRuns = 4
-
 	shared := newProgram(t, "shared", "h-shared", 'a', 2, def)
 	isolated := newProgram(t, "isolated", "h-isolated", 'b', 1, def)
 
@@ -220,29 +219,22 @@ func TestEnginesSharedFileAndIsolation(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, p := range []*program{shared, isolated} {
 		for _, e := range p.engines {
-			wg.Add(1)
-			go func(e *engine.Engine) {
-				defer wg.Done()
-				_ = e.Run(ctx)
-			}(e)
+			wg.Go(func() { _ = e.Run(ctx) }) // Run returns when ctx is cancelled below
 		}
 	}
 
 	driveErrs := make(chan error, 2)
 	var dwg sync.WaitGroup
-	dwg.Add(2)
-	go func() {
-		defer dwg.Done()
+	dwg.Go(func() {
 		if err := shared.drive(ctx, sharedRuns); err != nil {
 			driveErrs <- fmt.Errorf("shared: %w", err)
 		}
-	}()
-	go func() {
-		defer dwg.Done()
+	})
+	dwg.Go(func() {
 		if err := isolated.drive(ctx, isolatedRuns); err != nil {
 			driveErrs <- fmt.Errorf("isolated: %w", err)
 		}
-	}()
+	})
 	dwg.Wait()
 	cancel()
 	wg.Wait()
@@ -313,12 +305,11 @@ func TestEnginesSharedFileAndIsolation(t *testing.T) {
 		for _, id := range p.runs {
 			runSet[id] = true
 		}
-		for k := range maps.Keys(seen) {
+		for k := range seen {
 			rid, _, _ := strings.Cut(k, ":")
 			if !runSet[rid] {
 				t.Fatalf("%s saw foreign turn key %q", p.name, k)
 			}
 		}
-		_ = reflect.DeepEqual // keep stdlib check simple
 	}
 }
