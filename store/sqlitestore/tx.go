@@ -39,6 +39,9 @@ func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context, tx store.
 	return s.inTx(ctx, func(ctx context.Context, tx *sqliteTx) error { return fn(ctx, tx) })
 }
 
+// beginWaits is how many BusyTimeouts InTx waits for BEGIN before it gives up.
+const beginWaits = 6
+
 // txKey marks a ctx that carries a sqlitestore transaction.
 type txKey struct{}
 
@@ -63,7 +66,15 @@ func (s *Store) inTx(ctx context.Context, fn func(ctx context.Context, tx *sqlit
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	stx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: s.readOnly})
+	// SQLite's busy handler is not fair: a waiter can lose the write lock to
+	// busier connections for a whole BusyTimeout. fn has not run yet, so asking
+	// again is safe.
+	var stx *sql.Tx
+	err = retryWhileBusy(ctx, beginWaits*s.busyTimeout, func() error {
+		var bErr error
+		stx, bErr = s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: s.readOnly})
+		return bErr
+	})
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

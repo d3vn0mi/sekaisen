@@ -42,8 +42,8 @@ type Options struct {
 	Harness string
 
 	// BusyTimeout bounds how long SQLite waits on a write lock before
-	// returning SQLITE_BUSY (mapped to store.ErrConflict). Zero defaults to
-	// 5s; negative is refused.
+	// returning SQLITE_BUSY. InTx asks again for up to six such waits, then
+	// returns store.ErrConflict. Zero defaults to 5s; negative is refused.
 	BusyTimeout time.Duration
 }
 
@@ -85,9 +85,12 @@ func openWith(ctx context.Context, path string, o Options, timeout time.Duration
 	}
 	isMem := path == memoryPath
 	if !isMem {
+		if err := checkPrivate(path); err != nil {
+			return nil, err
+		}
 		// Create the file owner-only; SQLite gives -wal and -shm the main
-		// file's permissions. An existing file keeps its mode.
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // the operator names the store file
+		// file's permissions.
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|noFollow, 0o600) //nolint:gosec // the operator names the store file
 		if err != nil {
 			return nil, fmt.Errorf("sqlitestore: open: create %s: %w", path, err)
 		}
@@ -143,6 +146,9 @@ func openWith(ctx context.Context, path string, o Options, timeout time.Duration
 	latest := migrations[len(migrations)-1].version
 	if current > latest {
 		return nil, fmt.Errorf("sqlitestore: %s is at schema version %d, written by a newer sekaisen than this one (version %d)", path, current, latest)
+	}
+	if current > 0 && recorded == "" {
+		return nil, errForeign(path)
 	}
 	if current > 0 && recorded != o.Harness {
 		return nil, fmt.Errorf("sqlitestore: %s is bound to harness %q, not %q", path, recorded, o.Harness)
@@ -206,6 +212,9 @@ func attachTo(ctx context.Context, path string, o Options, timeout time.Duration
 		}
 		return nil, fmt.Errorf("sqlitestore: %s: stat %s: %w", verb, path, err)
 	}
+	if err := checkPrivate(path); err != nil {
+		return nil, err
+	}
 	migrations, err := loadMigrations()
 	if err != nil {
 		return nil, err
@@ -245,6 +254,8 @@ func attachTo(ctx context.Context, path string, o Options, timeout time.Duration
 	switch {
 	case current == 0:
 		return nil, fmt.Errorf("sqlitestore: %s holds no sekaisen tables; the program that owns it must Open it first", path)
+	case recorded == "":
+		return nil, errForeign(path)
 	case current < latest:
 		return nil, fmt.Errorf("sqlitestore: %s is at schema version %d, older than this sekaisen's version %d; the program that owns it must Open it to migrate", path, current, latest)
 	case current > latest:
@@ -275,6 +286,12 @@ func attachTo(ctx context.Context, path string, o Options, timeout time.Duration
 	}
 	keep = true
 	return &Store{db: db, path: path, busyTimeout: timeout, readOnly: inspect}, nil
+}
+
+// errForeign refuses a versioned database that records no harness: this store
+// always records one, and the TypeScript build's files never did.
+func errForeign(path string) error {
+	return fmt.Errorf("sqlitestore: %s records no harness, so this store did not write it; a database of the TypeScript build cannot be read", path)
 }
 
 // Close closes the owned *sql.DB. Calling Close more than once is safe; later

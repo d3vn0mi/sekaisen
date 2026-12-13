@@ -52,6 +52,9 @@ func TestAttachValidationAndRefusals(t *testing.T) {
 		t.Fatalf("create unrelated: %v", err)
 	}
 	_ = db.Close()
+	if err := os.Chmod(emptyDB, 0o600); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
 
 	if _, err := Attach(ctx, emptyDB, Options{Harness: "h"}); err == nil || !strings.Contains(err.Error(), "no sekaisen tables") {
 		t.Fatalf("expected no sekaisen tables error, got: %v", err)
@@ -89,26 +92,8 @@ func TestAttachValidationAndRefusals(t *testing.T) {
 		t.Fatalf("expected newer schema error, got: %v", err)
 	}
 
-	// Older schema refused (never migrates).
-	m1, err := loadMigrations()
-	if err != nil {
-		t.Fatalf("loadMigrations: %v", err)
-	}
-	m2 := append(append([]migration(nil), m1...), migration{
-		version: 2,
-		name:    "0002_extra.sql",
-		sql:     `CREATE TABLE extra (id INT);`,
-	})
-	older := filepath.Join(dir, "older.db")
-	sOld, err := openWith(ctx, older, Options{Harness: "h"}, defaultBusyTimeout, m1)
-	if err != nil {
-		t.Fatalf("openWith older: %v", err)
-	}
-	_ = sOld.Close()
-
 	// Restore v1 on path and verify Attach works alongside Open.
 	setSchemaVersion("1")
-	_ = m2 // verified with TestOpenMultiVersionMigration
 	owner, err := Open(ctx, path, Options{Harness: "harness-a"})
 	if err != nil {
 		t.Fatalf("Open owner: %v", err)

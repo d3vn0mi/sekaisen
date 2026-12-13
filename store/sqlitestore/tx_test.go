@@ -117,6 +117,73 @@ func TestTxLifecycleAndErrors(t *testing.T) {
 	})
 }
 
+// SQLite's busy handler is not fair, so InTx keeps asking for the lock past one
+// BusyTimeout: a read beside busy engines must not come back as a conflict.
+func TestInTxOutlastsOneBusyTimeout(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "held.db")
+	const busy = 100 * time.Millisecond
+
+	writer, err := Open(ctx, path, Options{Harness: "h"})
+	if err != nil {
+		t.Fatalf("Open writer: %v", err)
+	}
+	defer func() { _ = writer.Close() }()
+	reader, err := Open(ctx, path, Options{Harness: "h", BusyTimeout: busy})
+	if err != nil {
+		t.Fatalf("Open reader: %v", err)
+	}
+	defer func() { _ = reader.Close() }()
+
+	held, err := writer.db.BeginTx(ctx, nil) // _txlock=immediate
+	if err != nil {
+		t.Fatalf("hold the write lock: %v", err)
+	}
+	release := time.AfterFunc(3*busy, func() { _ = held.Rollback() })
+	defer release.Stop()
+
+	if err := reader.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		_, _, err := tx.Run(ctx, "r")
+		return err
+	}); err != nil {
+		t.Fatalf("read while the lock was held for %s: %v", 3*busy, err)
+	}
+}
+
+// A statement that reports SQLITE_BUSY turns whatever InTx returns into a
+// conflict.
+func TestTxBusyStatementIsConflict(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "mid.db")
+	s, err := Open(ctx, path, Options{Harness: "h", BusyTimeout: 20 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	held, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("hold the write lock: %v", err)
+	}
+	defer func() { _ = held.Rollback() }()
+	other, err := Attach(ctx, path, Options{Harness: "h", BusyTimeout: 20 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	defer func() { _ = other.Close() }()
+	_, busy := other.db.BeginTx(ctx, nil)
+	if !isBusyError(busy) {
+		t.Fatalf("BeginTx = %v, want a busy error", busy)
+	}
+
+	tx := &sqliteTx{}
+	if err := tx.fail(ctx, "op", busy); errors.Is(err, store.ErrConflict) {
+		t.Fatalf("fail = %v; the conflict is InTx's to report", err)
+	}
+	if err := tx.bodyErr(errors.New("body")); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("bodyErr = %v, want ErrConflict", err)
+	}
+}
+
 func TestTxBusyMapsToErrConflict(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "busy.db")

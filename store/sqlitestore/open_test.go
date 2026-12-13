@@ -3,6 +3,7 @@ package sqlitestore
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -117,6 +118,46 @@ func TestOpenHarnessMismatchAndNewerSchema(t *testing.T) {
 	_, err = Open(ctx, path, Options{Harness: "harness-a"})
 	if err == nil || !strings.Contains(err.Error(), "version 99") {
 		t.Fatalf("expected newer schema error, got: %v", err)
+	}
+}
+
+// The TypeScript build also recorded schema_version 1, with no harness and
+// other columns: it is refused by name, not by a later missing column.
+func TestRefusesTypeScriptStore(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "ts.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+		CREATE TABLE runs (run_id TEXT PRIMARY KEY);
+		INSERT INTO meta VALUES ('schema_version', '1'), ('engine_version', '0.1.0')`); err != nil {
+		t.Fatalf("write the old store: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+
+	opens := map[string]func() (*Store, error){
+		"open":    func() (*Store, error) { return Open(ctx, path, Options{Harness: "h"}) },
+		"attach":  func() (*Store, error) { return Attach(ctx, path, Options{Harness: "h"}) },
+		"inspect": func() (*Store, error) { return Inspect(ctx, path, Options{}) },
+	}
+	for name, open := range opens {
+		t.Run(name, func(t *testing.T) {
+			s, err := open()
+			if err == nil {
+				_ = s.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), "TypeScript") {
+				t.Fatalf("got %v, want a refusal naming the TypeScript build", err)
+			}
+		})
 	}
 }
 
