@@ -22,6 +22,7 @@ import (
 
 	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/internal/pgdsn"
+	"github.com/d3vn0mi/sekaisen/internal/storedsn"
 )
 
 // DefaultSchema is the schema name used when store.schema is not set.
@@ -175,7 +176,15 @@ func (c *Config) validate(env func(string) string) error {
 	if c.Store.Schema == "" {
 		c.Store.Schema = DefaultSchema
 	}
-	if c.Store.DSN != "" {
+	_, isSQLite, sqliteErr := storedsn.ParseSQLite(c.Store.DSN)
+	switch {
+	case sqliteErr != nil:
+		bad("store.dsn: %v", sqliteErr)
+	case isSQLite:
+		if c.Store.Schema != DefaultSchema {
+			bad("store.schema is PostgreSQL-only and cannot be set with a sqlite: store")
+		}
+	case c.Store.DSN != "":
 		switch has, err := pgdsn.HasPassword(c.Store.DSN); {
 		case err != nil:
 			bad("store.dsn cannot be read as a connection string")
@@ -183,7 +192,7 @@ func (c *Config) validate(env func(string) string) error {
 			bad("store.dsn carries a password; use peer authentication or a passfile (PGPASSFILE)")
 		}
 	}
-	if env("PGPASSWORD") != "" {
+	if !isSQLite && env("PGPASSWORD") != "" {
 		bad("PGPASSWORD is set; give the database credentials through peer authentication or a passfile (PGPASSFILE)")
 	}
 
