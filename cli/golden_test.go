@@ -199,9 +199,9 @@ const (
   status <run_id> --store <path> [--json] [--mermaid]
                              show one run (the store is opened read-only)
 `
-	goStoreUsage = `  runs --store <dsn> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
+	goStoreUsage = `  runs --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
                              list runs, most recently updated first
-  status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid]
+  status <run_id> --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--json] [--mermaid]
                              show one run (read in a read-only transaction)
   serve --config <file>      run the engine as a service
   pipelines --control <socket> [--json]

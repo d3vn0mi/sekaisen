@@ -46,6 +46,7 @@ pipeline files, and hosts that drive agent harnesses through an adapter.
 | `simulate` | Simulation on a virtual clock, scripted outcomes; `--explore` with the CLI (step 6) | `engine`, `checks`, `store` |
 | `conformance` | The runner for `conformance/cases` | `simulate` |
 | `store-pg` | The PostgreSQL store | `store` |
+| `store-sqlite` | The SQLite store, added alongside PostgreSQL; see [`SPEC-store-sqlite.md`](SPEC-store-sqlite.md) | `store` |
 | `scheduler` | Per-agent limits, the lane cap, priority and fairness: the admission interface and its default, which the engine calls | `store`, `adapter` |
 | `completion` | The MCP server for `stage_complete` and `stage_progress` | `engine` |
 | `openclaw` | The OpenClaw adapter | `adapter`, `completion` |
@@ -121,6 +122,7 @@ diag/  format/  guard/  adapter/  host/  checks/  render/
 format/internal/raw/     the generated raw document types; only the loader imports them
 store/                    the interface and row types; store/memstore (in memory); store/storetest (the contract suite)
 store/pgstore/            PostgreSQL (step 3)
+store/sqlitestore/        SQLite (SPEC-store-sqlite.md)
 engine/  scheduler/  simulate/  completion/
 adapter/openclaw/         (step 5)
 conformance/              cases/ (unchanged data) and the Go runner
