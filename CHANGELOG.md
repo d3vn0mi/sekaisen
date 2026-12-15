@@ -9,6 +9,13 @@ a new `format` number.
 
 ## [Unreleased]
 
+### Security
+
+- Release builds use Go 1.27.5 (go.mod's toolchain line), which fixes standard-library
+  vulnerabilities in `net/http` and `encoding/json` (GO-2026-7038, GO-2026-7049, GO-2026-7051,
+  GO-2026-7052). The 0.1.0-rc.2 binaries were built with 1.27.4. CI now asks setup-go for the newest
+  patch release of each Go it tests.
+
 ## [0.1.0-rc.2] - 2026-12-10
 
 The second release candidate: the pipeline-wide supervisor and `sekaisen serve`. A definition and a

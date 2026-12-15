@@ -33,6 +33,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go }}
+          # The runner's cached Go can lag a security release; govulncheck below needs the newest.
+          check-latest: true
       # The repository is Go only: a tracked TypeScript, JavaScript or Node build file fails.
       - name: the tree stays Go
         run: |

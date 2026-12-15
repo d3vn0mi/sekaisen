@@ -33,8 +33,8 @@ Everyone who takes part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 **You will need:**
 
 - Linux or macOS.
-- Go 1.26 or later. `go.mod` holds `go 1.26.0` and `toolchain go1.27.4`, so with the default
-  `GOTOOLCHAIN=auto` an older Go fetches 1.27.4 when needed. CI tests both Go 1.26 and 1.27.
+- Go 1.26 or later. `go.mod` holds `go 1.26.0` and `toolchain go1.27.5`, so with the default
+  `GOTOOLCHAIN=auto` an older Go fetches 1.27.5 when needed. CI tests both Go 1.26 and 1.27.
 - Docker, for the PostgreSQL tests in `store/pgstore` and the packages that use it. They start a
   PostgreSQL container through testcontainers, and skip when Docker is not running, unless
   `SEKAISEN_PG_REQUIRED=1` is set: then a missing Docker fails them, as it does in CI.
