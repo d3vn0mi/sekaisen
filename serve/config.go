@@ -173,15 +173,19 @@ func (c *Config) validate(env func(string) string) error {
 
 	required("store.dsn", c.Store.DSN)
 	required("store.harness", c.Store.Harness)
-	if c.Store.Schema == "" {
+	schemaSet := c.Store.Schema != ""
+	if !schemaSet {
 		c.Store.Schema = DefaultSchema
 	}
-	_, isSQLite, sqliteErr := storedsn.ParseSQLite(c.Store.DSN)
+	sqlitePath, isSQLite, sqliteErr := storedsn.ParseSQLite(c.Store.DSN)
 	switch {
 	case sqliteErr != nil:
 		bad("store.dsn: %v", sqliteErr)
 	case isSQLite:
-		if c.Store.Schema != DefaultSchema {
+		if !filepath.IsAbs(sqlitePath) {
+			bad("store.dsn: a sqlite: path must be absolute")
+		}
+		if schemaSet {
 			bad("store.schema is PostgreSQL-only and cannot be set with a sqlite: store")
 		}
 	case c.Store.DSN != "":

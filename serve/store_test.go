@@ -10,7 +10,7 @@ func TestOpenStoreSQLite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "runs.db")
 	cfg := &Config{Store: StoreConfig{DSN: "sqlite:" + path, Harness: "openclaw@demo"}}
 
-	st, closeStore, err := openPostgres(context.Background(), cfg)
+	st, closeStore, err := openStore(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +21,7 @@ func TestOpenStoreSQLite(t *testing.T) {
 
 	// the file is bound to its harness: another name is refused
 	cfg.Store.Harness = "openclaw@other"
-	if _, _, err := openPostgres(context.Background(), cfg); err == nil {
+	if _, _, err := openStore(context.Background(), cfg); err == nil {
 		t.Error("a file bound to another harness opened")
 	}
 }

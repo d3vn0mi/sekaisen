@@ -194,6 +194,8 @@ func TestConfigRefusals(t *testing.T) {
 		{"unreadable dsn", strings.Replace(base, `"host=/run/postgresql dbname=pipelines"`, `"postgres://[bad"`, 1), "store.dsn cannot be read", nil},
 		{"empty sqlite path", strings.Replace(base, `"host=/run/postgresql dbname=pipelines"`, `"sqlite:"`, 1), "store.dsn: sqlite store path must not be empty", nil},
 		{"sqlite memory", strings.Replace(base, `"host=/run/postgresql dbname=pipelines"`, `"sqlite::memory:"`, 1), "does not support in-memory", nil},
+		{"relative sqlite path", strings.Replace(base, `"host=/run/postgresql dbname=pipelines"`, `"sqlite:runs.db"`, 1), "a sqlite: path must be absolute", nil},
+		{"default schema named with sqlite", strings.Replace(strings.Replace(base, `"host=/run/postgresql dbname=pipelines"`, `"sqlite:/var/lib/sekaisen/s.db"`, 1), "  harness:", "  schema: sekaisen\n  harness:", 1), "store.schema is PostgreSQL-only", nil},
 		{"schema with sqlite", strings.Replace(strings.Replace(base, `"host=/run/postgresql dbname=pipelines"`, `"sqlite:/var/lib/sekaisen/s.db"`, 1), "  harness:", "  schema: pipes\n  harness:", 1), "store.schema is PostgreSQL-only", nil},
 		{"PGPASSWORD", base, "PGPASSWORD is set", func(k string) string {
 			if k == "PGPASSWORD" {

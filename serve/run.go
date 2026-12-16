@@ -67,7 +67,7 @@ type deps struct {
 
 func defaultDeps() deps {
 	return deps{
-		openStore: openPostgres,
+		openStore: openStore,
 		newGateway: func(o openclaw.Options) (gateway, error) {
 			a, err := openclaw.New(o)
 			if err != nil {
@@ -89,10 +89,10 @@ func openSQLite(ctx context.Context, path string, cfg *Config) (store.Store, fun
 	return st, func() { _ = st.Close() }, nil // every commit is already on disk (synchronous=FULL)
 }
 
-// openPostgres opens the pool and the store as the schema's owner: Open
-// creates or migrates the schema and binds it to the harness. A sqlite:
-// DSN opens the SQLite store instead.
-func openPostgres(ctx context.Context, cfg *Config) (store.Store, func(), error) {
+// openStore opens the store the DSN names: a sqlite: DSN opens the SQLite
+// file, anything else the PostgreSQL pool and store as the schema's owner.
+// Either Open creates or migrates the store and binds it to the harness.
+func openStore(ctx context.Context, cfg *Config) (store.Store, func(), error) {
 	if path, isSQLite, _ := storedsn.ParseSQLite(cfg.Store.DSN); isSQLite {
 		return openSQLite(ctx, path, cfg)
 	}

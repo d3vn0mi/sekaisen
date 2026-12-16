@@ -18,9 +18,9 @@ PostgreSQL remains the multi-host / concurrent-writer store with schema isolatio
 role grants and `NOTIFY`; SQLite serves single-host deployments where one file per program is
 enough.
 
-Only a host that embeds `sqlitestore.Open` creates a SQLite store. `sekaisen serve` is
-PostgreSQL-only, so the released binaries read and complete turns on such a file but cannot create
-it; support in `serve` is [issue #15](https://github.com/d3vn0mi/sekaisen/issues/15).
+A host that embeds `sqlitestore.Open` creates a SQLite store, and so does `sekaisen serve` with
+`store.dsn: "sqlite:<path>"` since [issue #15](https://github.com/d3vn0mi/sekaisen/issues/15)
+(an absolute path; `store.schema` is refused).
 
 The file has no grants: under SQLite, an agent with a shell or file-write tool has full write access
 to all engine state, including gates and limits.

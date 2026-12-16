@@ -422,12 +422,12 @@ secret.
 
 ### The SQLite store
 
-The `sqlite:` forms read and write a store that a host created by embedding `sqlitestore.Open`;
-`sekaisen serve` is PostgreSQL-only, so the released binaries cannot create the file. The file has no
-grants: under SQLite, an agent with a shell or file-write tool has full write access to all engine
-state, including gates and limits. The store refuses a file, or its `-wal` or `-shm`, that is a
-symbolic link, another user's or open to group or others. `runs` and `status` also need to write in
-the file's directory when no other process has the store open.
+The `sqlite:` forms read and write a store that `sekaisen serve` (`store.dsn: "sqlite:<path>"`) or a
+host embedding `sqlitestore.Open` created. The file has no grants: under SQLite, an agent with a shell
+or file-write tool has full write access to all engine state, including gates and limits. The store
+refuses a file, or its `-wal` or `-shm`, that is a symbolic link, another user's or open to group or
+others. `runs` and `status` also need to write in the file's directory when no other process has the
+store open.
 
 ## Roadmap
 
