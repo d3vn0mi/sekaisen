@@ -22,9 +22,11 @@ import (
 	"github.com/d3vn0mi/sekaisen/adapter/openclaw"
 	"github.com/d3vn0mi/sekaisen/diag"
 	"github.com/d3vn0mi/sekaisen/engine"
+	"github.com/d3vn0mi/sekaisen/internal/storedsn"
 	"github.com/d3vn0mi/sekaisen/scheduler"
 	"github.com/d3vn0mi/sekaisen/store"
 	"github.com/d3vn0mi/sekaisen/store/pgstore"
+	"github.com/d3vn0mi/sekaisen/store/sqlitestore"
 )
 
 // The control server's timeouts. A call answers within the engine's
@@ -77,9 +79,23 @@ func defaultDeps() deps {
 	}
 }
 
+// openSQLite opens the store file, creating or migrating it and binding it
+// to the harness.
+func openSQLite(ctx context.Context, path string, cfg *Config) (store.Store, func(), error) {
+	st, err := sqlitestore.Open(ctx, path, sqlitestore.Options{Harness: cfg.Store.Harness})
+	if err != nil {
+		return nil, nil, err
+	}
+	return st, func() { _ = st.Close() }, nil // every commit is already on disk (synchronous=FULL)
+}
+
 // openPostgres opens the pool and the store as the schema's owner: Open
-// creates or migrates the schema and binds it to the harness.
+// creates or migrates the schema and binds it to the harness. A sqlite:
+// DSN opens the SQLite store instead.
 func openPostgres(ctx context.Context, cfg *Config) (store.Store, func(), error) {
+	if path, isSQLite, _ := storedsn.ParseSQLite(cfg.Store.DSN); isSQLite {
+		return openSQLite(ctx, path, cfg)
+	}
 	pool, err := pgxpool.New(ctx, cfg.Store.DSN)
 	if err != nil {
 		return nil, nil, err

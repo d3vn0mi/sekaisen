@@ -58,8 +58,8 @@ notify:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `store.dsn` | required | The PostgreSQL connection string `serve` connects with, as the role that owns the schema. It must not carry a password (or an `sslpassword`), and `PGPASSWORD` must not be set: the credentials come from peer authentication or a passfile (`PGPASSFILE`) |
-| `store.schema` | `sekaisen` | The schema; `pgstore.Open` creates or migrates it at start (see [the store](store.md)) |
+| `store.dsn` | required | The PostgreSQL connection string `serve` connects with, as the role that owns the schema. It must not carry a password (or an `sslpassword`), and `PGPASSWORD` must not be set: the credentials come from peer authentication or a passfile (`PGPASSFILE`). `sqlite:<path>` selects a SQLite store instead: `sqlitestore.Open` creates or migrates the file at start and binds it to `store.harness`; the password rules do not apply |
+| `store.schema` | `sekaisen` | The schema; `pgstore.Open` creates or migrates it at start (see [the store](store.md)). Not allowed with a `sqlite:` store |
 | `store.harness` | required | The harness instance the schema is bound to, such as `openclaw@demo` |
 | `token_secret_file` | required | The file the completion tokens are derived from (`engine.Options.TokenSecret`). It must exist, be a regular file closed to group and others, and hold at least 32 bytes. It is read once, at start |
 | `pipelines_dir` | required | The [pipelines folder](#the-pipelines-folder); it must exist |

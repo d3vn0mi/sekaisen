@@ -159,6 +159,20 @@ func TestConfigAcceptsAbsentCredentialFilesAndSocketFolder(t *testing.T) {
 	}
 }
 
+func TestConfigAcceptsSQLiteStore(t *testing.T) {
+	e := newCfgEnv(t)
+	text := strings.Replace(e.minimal(), `"host=/run/postgresql dbname=pipelines"`, `"sqlite:/var/lib/sekaisen/s.db"`, 1)
+	c, err := load(t, text, func(k string) string {
+		if k == "PGPASSWORD" {
+			return "unrelated"
+		}
+		return ""
+	})
+	if err != nil || c.Store.DSN != "sqlite:/var/lib/sekaisen/s.db" {
+		t.Errorf("sqlite store: %+v, %v", c, err)
+	}
+}
+
 func TestConfigRefusals(t *testing.T) {
 	e := newCfgEnv(t)
 	base := e.minimal()
@@ -178,6 +192,9 @@ func TestConfigRefusals(t *testing.T) {
 		{"url password in dsn", strings.Replace(base, `"host=/run/postgresql dbname=pipelines"`, `"postgres://owner:hunter2@db.example.test/pipelines"`, 1), "store.dsn carries a password", nil},
 		{"sslpassword in dsn", strings.Replace(base, "dbname=pipelines", "dbname=pipelines sslpassword=hunter2", 1), "store.dsn carries a password", nil},
 		{"unreadable dsn", strings.Replace(base, `"host=/run/postgresql dbname=pipelines"`, `"postgres://[bad"`, 1), "store.dsn cannot be read", nil},
+		{"empty sqlite path", strings.Replace(base, `"host=/run/postgresql dbname=pipelines"`, `"sqlite:"`, 1), "store.dsn: sqlite store path must not be empty", nil},
+		{"sqlite memory", strings.Replace(base, `"host=/run/postgresql dbname=pipelines"`, `"sqlite::memory:"`, 1), "does not support in-memory", nil},
+		{"schema with sqlite", strings.Replace(strings.Replace(base, `"host=/run/postgresql dbname=pipelines"`, `"sqlite:/var/lib/sekaisen/s.db"`, 1), "  harness:", "  schema: pipes\n  harness:", 1), "store.schema is PostgreSQL-only", nil},
 		{"PGPASSWORD", base, "PGPASSWORD is set", func(k string) string {
 			if k == "PGPASSWORD" {
 				return "hunter2"
