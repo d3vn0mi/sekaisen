@@ -230,7 +230,7 @@ and `stage_progress`. `docs/format.md` "The footer" says the footer names the ho
 ## Out of Scope (Deferred)
 
 - Host commands as checks, actions and facts (`hooks:` in the configuration, JSON in and out). The
-  next step.
+  next step: [serve hooks](SPEC-serve-hooks.md).
 - Schedules (start a pipeline at a time) in `serve`; a host can call `sekaisen start` from a timer.
 - Harnesses other than OpenClaw in `serve`.
 - A web interface; Prometheus metrics.
