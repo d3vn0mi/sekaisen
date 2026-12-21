@@ -378,7 +378,7 @@ Every byte is compared except:
 ## Out of Scope (Deferred)
 
 A `check` that loads a host's registry and capabilities (a host builds its own command from `cli`'s
-functions); commands that write (start, cancel, resolve a gate); `status --follow` on `NOTIFY`;
+functions); commands that write (start, cancel, resolve a gate); `status --follow` on `NOTIFY` (since taken up, by polling, in [status --follow](SPEC-status-follow.md));
 `--version`; importing a SQLite store from the TypeScript engine; shell completion.
 
 ## Decisions

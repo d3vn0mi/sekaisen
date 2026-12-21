@@ -332,7 +332,8 @@ All SQLite tests run with no Docker and no network under `go test -race ./...`:
 
 - **Postgres ↔ SQLite data migration tool** — separate operator utility once both stores exist.
 - **Live event streaming on SQLite** — SQLite has no `LISTEN`/`NOTIFY`; a future event-stream
-  design will choose between polling and an in-process bus.
+  design will choose between polling and an in-process bus. Since taken up by
+  [status --follow](SPEC-status-follow.md), which polls.
 - **Importing legacy TypeScript SQLite databases** — TypeScript schema (`src/store/migrations.ts`)
   differs in column names and lacks `harness`/`version`/`reserved_until`; deferred to an
   explicit import command if ever needed.
