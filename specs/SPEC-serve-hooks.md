@@ -49,8 +49,9 @@ hooks:
 - `checks`, `actions` and `facts` are mappings from a name to a hook. A name is the host's own string,
   as in the library (`demo.publish`); it is not empty and has no control character. A name may appear
   in more than one kind: they are separate registries in the library too.
-- `command` is a non-empty list; its first element is an absolute path to a regular, executable file,
-  checked at start as `notify.command` is. Nothing is passed through a shell.
+- `command` is a non-empty list whose first element is an absolute path, checked at start as
+  `notify.command` is; a program that is missing or not executable fails each call, and the failure
+  is logged. Nothing is passed through a shell.
 - The engine's call timeout (30s) bounds every host function, a hook included: when it passes, the
   command is killed with its process group and the attempt ends as `timeout`. A hook's own optional
   `timeout`, a positive duration under the call timeout, kills it sooner; that is the hook failing, so
@@ -131,8 +132,7 @@ retry inside `serve`; retries are the stage's.
 
 ## Tests
 
-- Configuration: each key, refusals (unknown key, relative or missing or non-executable program,
-  empty command, empty or control-character name, a timeout that is not positive or not under the
+- Configuration: each key, refusals (unknown key, relative program, empty command, empty or control-character name, a timeout that is not positive or not under the
   call timeout).
 - The runner, with small scripts in `serve/testdata`: each kind's success; each malformed answer
   (non-JSON, two objects, unknown key, wrong type, oversized stdout); non-zero exit with the stderr
