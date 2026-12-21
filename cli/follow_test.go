@@ -401,3 +401,29 @@ func TestFollowPostgres(t *testing.T) {
 	t.Setenv("PGPASSFILE", r.passfile)
 	followAgainst(t, r.fx.st, "--store", r.dsn(), "--schema", r.main, "--owner", r.owner)
 }
+
+// closingWriter takes ok writes, then fails every later one, as a pipe
+// whose reader has gone.
+type closingWriter struct{ ok int }
+
+func (w *closingWriter) Write(p []byte) (int, error) {
+	if w.ok == 0 {
+		return 0, errors.New("broken pipe")
+	}
+	w.ok--
+	return len(p), nil
+}
+
+// Out that stops taking lines ends the command with exit 1, whether it
+// fails on the status or on a transition, rather than following on.
+func TestFollowWriteFails(t *testing.T) {
+	fastFollow(t)
+	for _, ok := range []int{0, 1} {
+		var errOut bytes.Buffer
+		code := Main(context.Background(), []string{"status", "r_hand", "--store", memDSN, "--follow"},
+			IO{Out: &closingWriter{ok: ok}, Err: &errOut}, (&opener{st: handScripted(t)}).options())
+		if code != 1 {
+			t.Errorf("after %d writes: exit %d, err %q", ok, code, errOut.String())
+		}
+	}
+}
