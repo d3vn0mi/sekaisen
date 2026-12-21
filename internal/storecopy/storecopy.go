@@ -127,11 +127,11 @@ func compareInt(a, b int64) int {
 // nothing is written.
 func Write(ctx context.Context, dst store.Store, s *Snapshot) error {
 	return dst.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		any, err := tx.ListRuns(ctx, store.RunFilter{Limit: 1})
+		held, err := tx.ListRuns(ctx, store.RunFilter{Limit: 1})
 		if err != nil {
 			return err
 		}
-		if len(any) > 0 {
+		if len(held) > 0 {
 			return ErrNotEmpty
 		}
 		if err := writeTx(ctx, tx, s); err != nil {
