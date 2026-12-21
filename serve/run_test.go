@@ -216,9 +216,21 @@ func assertClean(t *testing.T, what, text string) {
 }
 
 func TestRunStartupOrder(t *testing.T) {
-	r := newServeRig(t, nil)
+	// The control socket answers before serve records its last step, so
+	// the steps are read once that step is in. The delay holds that gap
+	// open, as a slow runner may.
+	r := newServeRig(t, func(_ *Config, d *deps) {
+		step := d.step
+		d.step = func(name string) {
+			if name == "serve" {
+				time.Sleep(100 * time.Millisecond)
+			}
+			step(name)
+		}
+	})
 	r.start()
 	want := []string{"store", "pipelines", "gateway", "engine", "reconcile", "control", "serve"}
+	waitFor(t, "the serve step", func() bool { return len(r.stepsSoFar()) >= len(want) })
 	if got := r.stepsSoFar(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("steps %v, want %v", got, want)
 	}
