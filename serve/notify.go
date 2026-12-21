@@ -4,15 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
-	"os/exec"
-	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/engine"
@@ -23,14 +18,8 @@ const (
 	// maxNotifyQueue is the most events that wait for the notify command;
 	// past it the oldest is dropped.
 	maxNotifyQueue = 1000
-	// notifyStderrMax is how much of the command's stderr is logged.
-	notifyStderrMax = 2 << 10
 	// notifyDropEvery is how often, at most, dropped events are logged.
 	notifyDropEvery = time.Minute
-	// notifyWaitDelay is how long the command's output may stay open
-	// after it exits or is killed, as when it left a process behind that
-	// holds its stderr.
-	notifyWaitDelay = time.Second
 )
 
 // The notify events.
@@ -72,11 +61,7 @@ type NotifyEvent struct {
 }
 
 // notifyResult is how one run of the command went.
-type notifyResult struct {
-	err      error
-	timedOut bool
-	stderr   []byte
-}
+type notifyResult = procResult
 
 // Notifier runs the notify command once per event, one at a time, in the
 // order Send got them, from a queue of at most 1000; Send never blocks.
@@ -237,62 +222,7 @@ func (n *Notifier) one(ev NotifyEvent) {
 
 // run runs the command once with body on its stdin.
 func (n *Notifier) run(ctx context.Context, _ NotifyEvent, body []byte) notifyResult {
-	//nolint:gosec // the operator's notify command, an absolute path from the configuration
-	cmd := exec.CommandContext(ctx, n.cmd[0], n.cmd[1:]...)
-	cmd.Dir = "/"
-	cmd.Env = filterEnv(os.Environ())
-	cmd.Stdin = bytes.NewReader(body)
-	stderr := &headWriter{max: notifyStderrMax}
-	cmd.Stderr = stderr
-	// Its own process group, so a timeout kills whatever it started too.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = notifyWaitDelay
-	err := cmd.Run()
-	if cmd.Process != nil {
-		// Whatever it left behind in its group is killed too: nothing it
-		// started runs on past its event. The group may be gone already.
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
-	res := notifyResult{err: err, stderr: stderr.buf}
-	if ctx.Err() != nil && err != nil {
-		res.timedOut = true
-	}
-	if errors.Is(err, exec.ErrWaitDelay) {
-		// It exited, but left a process behind that holds its stderr.
-		res.err = nil
-	}
-	return res
-}
-
-// filterEnv is env without the variables whose name holds TOKEN, SECRET,
-// PASSWORD or KEY, in any case.
-func filterEnv(env []string) []string {
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		name, _, _ := strings.Cut(kv, "=")
-		upper := strings.ToUpper(name)
-		if strings.Contains(upper, "TOKEN") || strings.Contains(upper, "SECRET") ||
-			strings.Contains(upper, "PASSWORD") || strings.Contains(upper, "KEY") {
-			continue
-		}
-		out = append(out, kv)
-	}
-	return out
-}
-
-// headWriter keeps the first max bytes written to it and discards the
-// rest, so the command never blocks on a full pipe.
-type headWriter struct {
-	max int
-	buf []byte
-}
-
-func (w *headWriter) Write(p []byte) (int, error) {
-	if room := w.max - len(w.buf); room > 0 {
-		w.buf = append(w.buf, p[:min(room, len(p))]...)
-	}
-	return len(p), nil
+	return runProc(ctx, n.cmd, body, 0)
 }
 
 // Close stops the Notifier: the events still waiting are dropped and
