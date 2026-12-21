@@ -461,6 +461,16 @@ func (f failOneTx) fail(method string) error {
 	return nil
 }
 
+func (f failOneTx) Run(ctx context.Context, id string) (store.Run, bool, error) {
+	if err := f.fail("Run"); err != nil {
+		return store.Run{}, false, err
+	}
+	if f.method == "Run:gone" {
+		return store.Run{}, false, nil
+	}
+	return f.Tx.Run(ctx, id)
+}
+
 func (f failOneTx) ListStageRuns(ctx context.Context, sf store.StageRunFilter) ([]store.StageRun, error) {
 	if err := f.fail("ListStageRuns"); err != nil {
 		return nil, err

@@ -43,8 +43,24 @@ func (s *scripted) InTx(ctx context.Context, fn func(ctx context.Context, tx sto
 	return s.Store.InTx(ctx, fn)
 }
 
+// setState moves stage run id to state.
+func setState(ctx context.Context, tx store.Tx, id string, state store.StageRunState) error {
+	sr, _, err := tx.StageRun(ctx, id)
+	if err != nil {
+		return err
+	}
+	sr.State = state
+	if ok, err := tx.UpdateStageRun(ctx, &sr); err != nil || !ok {
+		return errors.Join(err, errors.New(id+" changed"))
+	}
+	return nil
+}
+
 // handGateAnswered answers r_hand's gate.
 func handGateAnswered(ctx context.Context, tx store.Tx) error {
+	if err := setState(ctx, tx, "s_g", store.StateCompleted); err != nil {
+		return err
+	}
 	_, err := tx.AppendTransition(ctx, store.Transition{RunID: "r_hand", StageRunID: "s_g", From: "input_required",
 		To: "completed", Event: "gate_answered", Outcome: "approve", Actor: "operator:ann", At: handTime})
 	return err
@@ -61,8 +77,20 @@ func handNextStage(ctx context.Context, tx store.Tx) error {
 	return err
 }
 
-// handRunEnds completes r_hand.
+// handRunEnds completes r_hand and every stage run of it still live, as
+// the engine leaves a run that ends.
 func handRunEnds(ctx context.Context, tx store.Tx) error {
+	srs, err := tx.ListStageRuns(ctx, store.StageRunFilter{RunID: "r_hand", Limit: 100})
+	if err != nil {
+		return err
+	}
+	for _, sr := range srs {
+		if sr.State == store.StateSubmitted || sr.State == store.StateWorking || sr.State == store.StateInputRequired {
+			if err := setState(ctx, tx, sr.ID, store.StateCompleted); err != nil {
+				return err
+			}
+		}
+	}
 	run, _, err := tx.Run(ctx, "r_hand")
 	if err != nil {
 		return err
@@ -120,11 +148,11 @@ func handScripted(t *testing.T) *scripted {
 // once.
 func TestFollowEndedRun(t *testing.T) {
 	fx := makeStore(t, fixtureOptions{})
-	o := (&opener{st: fx.st}).options()
-	plain := cliWith(t, o, "status", fx.done, "--store", memDSN)
-	r := cliWith(t, o, "status", fx.done, "--store", memDSN, "--follow")
-	if r.code != 0 || r.err != "" || r.out != plain.out {
-		t.Errorf("got %+v, want the status:\n%s", r, plain.out)
+	plain := cliWith(t, (&opener{st: fx.st}).options(), "status", fx.done, "--store", memDSN)
+	sc := &scripted{Store: fx.st}
+	r := cliWith(t, (&opener{st: sc}).options(), "status", fx.done, "--store", memDSN, "--follow")
+	if r.code != 0 || r.err != "" || r.out != plain.out || sc.n != 1 {
+		t.Errorf("got %+v after %d reads, want the status after one:\n%s", r, sc.n, plain.out)
 	}
 }
 
@@ -268,17 +296,24 @@ func TestFollowInterrupted(t *testing.T) {
 			t.Errorf("cancel at read %d: exit %d, out:\n%s\nerr: %q", at, code, out.String(), errOut.String())
 		}
 	}
-	// A wait the context ends: no read after the status.
+	// A wait the context ends, once the status is out: no read after it.
 	ctx, cancel := context.WithCancel(context.Background())
-	old := followInterval
+	defer cancel()
 	followInterval = time.Hour
-	t.Cleanup(func() { followInterval = old })
 	st := handStore(t, func(ctx context.Context, tx store.Tx) error { return handRun(ctx, tx, store.Gate{}) })
-	go func() { time.Sleep(10 * time.Millisecond); cancel() }()
-	var out, errOut bytes.Buffer
-	if code := Main(ctx, []string{"status", "r_hand", "--store", memDSN, "--follow"}, IO{Out: &out, Err: &errOut},
-		(&opener{st: st}).options()); code != 130 || out.String() != handStatusText {
-		t.Errorf("cancel in the wait: exit %d, out:\n%s", code, out.String())
+	sc := &scripted{Store: st}
+	var out, errOut syncBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Main(ctx, []string{"status", "r_hand", "--store", memDSN, "--follow"}, IO{Out: &out, Err: &errOut},
+			(&opener{st: sc}).options())
+	}()
+	for out.String() != handStatusText {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if code := <-done; code != 130 || out.String() != handStatusText || errOut.String() != "" || sc.n != 1 {
+		t.Errorf("cancel in the wait: exit %d after %d reads, err %q, out:\n%s", code, sc.n, errOut.String(), out.String())
 	}
 }
 
@@ -302,13 +337,25 @@ func (f *failAt) InTx(ctx context.Context, fn func(ctx context.Context, tx store
 // read does, exit 1.
 func TestFollowReadFails(t *testing.T) {
 	fastFollow(t)
-	for _, method := range []string{"ListStageRuns", "Transitions"} {
+	for _, method := range []string{"Run", "ListStageRuns", "Transitions"} {
 		st := handStore(t, func(ctx context.Context, tx store.Tx) error { return handRun(ctx, tx, store.Gate{}) })
 		o := (&opener{st: &failAt{Store: st, method: method, at: 3}}).options()
 		r := cliWith(t, o, "status", "r_hand", "--store", memDSN, "--follow")
 		if r.code != 1 || r.out != handStatusText || r.err != "sekaisen: error store "+method+" failed\n" {
 			t.Errorf("%s: %+v", method, r)
 		}
+	}
+}
+
+// A run the store no longer holds while following: not found, exit 1,
+// rather than waiting on for an end that cannot come.
+func TestFollowRunGone(t *testing.T) {
+	fastFollow(t)
+	st := handStore(t, func(ctx context.Context, tx store.Tx) error { return handRun(ctx, tx, store.Gate{}) })
+	o := (&opener{st: &failAt{Store: st, method: "Run:gone", at: 2}}).options()
+	r := cliWith(t, o, "status", "r_hand", "--store", memDSN, "--follow")
+	if r.code != 1 || r.out != handStatusText || r.err != "run r_hand not found\n" {
+		t.Errorf("got %+v", r)
 	}
 }
 
@@ -367,6 +414,7 @@ func followAgainst(t *testing.T, writer store.Store, argv ...string) {
 			t.Errorf("exit %d, err %q, out:\n%s", code, errOut.String(), out.String())
 		}
 	case <-ctx.Done():
+		<-done
 		t.Fatalf("still following: %s", out.String())
 	}
 }
@@ -425,5 +473,143 @@ func TestFollowWriteFails(t *testing.T) {
 		if code != 1 {
 			t.Errorf("after %d writes: exit %d, err %q", ok, code, errOut.String())
 		}
+	}
+}
+
+// handCanceledPending writes r_hand as canceled with its gate's stage run
+// canceled and an abort of its turn still pending, and the cancel action
+// submitted: the run has ended, its log has not.
+func handCanceledPending(ctx context.Context, tx store.Tx) error {
+	run, _, err := tx.Run(ctx, "r_hand")
+	if err != nil {
+		return err
+	}
+	run.Status = store.RunCanceled
+	if ok, err := tx.UpdateRun(ctx, &run); err != nil || !ok {
+		return errors.Join(err, errors.New("r_hand changed"))
+	}
+	g, _, err := tx.StageRun(ctx, "s_g")
+	if err != nil {
+		return err
+	}
+	g.State, g.AbortRunID = store.StateCanceled, "turn-1"
+	if ok, err := tx.UpdateStageRun(ctx, &g); err != nil || !ok {
+		return errors.Join(err, errors.New("s_g changed"))
+	}
+	if _, err := tx.InsertStageRun(ctx, store.StageRun{ID: "s_c", RunID: "r_hand", Stage: "undo", Attempt: 1, Visit: 1,
+		State: store.StateSubmitted, CreatedAt: handTime}, store.InsertOptions{}); err != nil {
+		return err
+	}
+	for _, tr := range []store.Transition{
+		{RunID: "r_hand", StageRunID: "s_g", From: "input_required", To: "canceled", Event: "stage_canceled", Actor: "operator:ann", At: handTime},
+		{RunID: "r_hand", From: "input_required", To: "canceled", Event: "run_canceled", Actor: "operator:ann", At: handTime},
+		{RunID: "r_hand", StageRunID: "s_c", To: "submitted", Event: "stage_submitted", Actor: "engine", At: handTime},
+	} {
+		if _, err := tx.AppendTransition(ctx, tr); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// handAbortSettles answers the pending abort of s_g.
+func handAbortSettles(ctx context.Context, tx store.Tx) error {
+	g, _, err := tx.StageRun(ctx, "s_g")
+	if err != nil {
+		return err
+	}
+	g.AbortRunID = ""
+	if ok, err := tx.UpdateStageRun(ctx, &g); err != nil || !ok {
+		return errors.Join(err, errors.New("s_g changed"))
+	}
+	_, err = tx.AppendTransition(ctx, store.Transition{RunID: "r_hand", StageRunID: "s_g", From: "canceled", To: "canceled",
+		Event: "abort_settled", Actor: "engine", At: handTime})
+	return err
+}
+
+// handCancelActionDone completes the cancel action s_c.
+func handCancelActionDone(ctx context.Context, tx store.Tx) error {
+	c, _, err := tx.StageRun(ctx, "s_c")
+	if err != nil {
+		return err
+	}
+	c.State = store.StateCompleted
+	if ok, err := tx.UpdateStageRun(ctx, &c); err != nil || !ok {
+		return errors.Join(err, errors.New("s_c changed"))
+	}
+	_, err = tx.AppendTransition(ctx, store.Transition{RunID: "r_hand", StageRunID: "s_c", From: "submitted", To: "completed",
+		Event: "cancel_action_completed", Actor: "engine", At: handTime})
+	return err
+}
+
+// A run that has ended but whose log has not: the follower goes on until no
+// stage run of it is live and none has an abort pending, so the cancel
+// action's result and the abort's answer are printed.
+func TestFollowUntilTheLogSettles(t *testing.T) {
+	fastFollow(t)
+	head := `  3 g: input_required → canceled stage_canceled operator:ann
+  4 run: input_required → canceled run_canceled operator:ann
+  5 undo: - → submitted stage_submitted engine
+`
+	settled := "g: canceled → canceled abort_settled engine\n"
+	done := "undo: submitted → completed cancel_action_completed engine\n"
+	// Settled in either order.
+	for _, c := range []struct {
+		steps []func(context.Context, store.Tx) error
+		tail  string
+	}{
+		{[]func(context.Context, store.Tx) error{handAbortSettles, handCancelActionDone}, "  6 " + settled + "  7 " + done},
+		{[]func(context.Context, store.Tx) error{handCancelActionDone, handAbortSettles}, "  6 " + done + "  7 " + settled},
+	} {
+		sc := handScripted(t)
+		sc.steps = []func(context.Context, store.Tx) error{nil, handCanceledPending, nil, c.steps[0], c.steps[1]}
+		r := cliWith(t, (&opener{st: sc}).options(), "status", "r_hand", "--store", memDSN, "--follow")
+		if r.code != 0 || sc.n != 5 || r.out != handStatusText+head+c.tail {
+			t.Errorf("exit %d after %d reads, out:\n%s\nwant\n%s", r.code, sc.n, r.out, handStatusText+head+c.tail)
+		}
+	}
+	// Ended and settled already when status reads it: no wait.
+	sc := handScripted(t)
+	sc.steps = []func(context.Context, store.Tx) error{func(ctx context.Context, tx store.Tx) error {
+		for _, step := range []func(context.Context, store.Tx) error{handCanceledPending, handAbortSettles, handCancelActionDone} {
+			if err := step(ctx, tx); err != nil {
+				return err
+			}
+		}
+		return nil
+	}}
+	if r := cliWith(t, (&opener{st: sc}).options(), "status", "r_hand", "--store", memDSN, "--follow"); r.code != 0 || sc.n != 1 {
+		t.Errorf("settled at start: exit %d after %d reads", r.code, sc.n)
+	}
+	// Ended with an abort pending when status reads it: it follows.
+	sc = handScripted(t)
+	sc.steps = []func(context.Context, store.Tx) error{handCanceledPending, nil, handAbortSettles, handCancelActionDone}
+	if r := cliWith(t, (&opener{st: sc}).options(), "status", "r_hand", "--store", memDSN, "--follow"); r.code != 0 || sc.n != 4 ||
+		!strings.HasSuffix(r.out, "  6 g: canceled → canceled abort_settled engine\n  7 undo: submitted → completed cancel_action_completed engine\n") {
+		t.Errorf("pending at start: exit %d after %d reads, out:\n%s", r.code, sc.n, r.out)
+	}
+}
+
+// A status that shows the last 20 of a longer log: the follower knows every
+// transition of it, prints none again and numbers on from the whole log.
+func TestFollowLongLog(t *testing.T) {
+	fastFollow(t)
+	st := handStore(t, func(ctx context.Context, tx store.Tx) error {
+		if err := handRun(ctx, tx, store.Gate{}); err != nil {
+			return err
+		}
+		for range 23 {
+			if _, err := tx.AppendTransition(ctx, store.Transition{RunID: "r_hand", StageRunID: "s_g", From: "input_required",
+				To: "input_required", Event: "gate_reminded", Actor: "engine", At: handTime}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	sc := &scripted{Store: st, steps: []func(context.Context, store.Tx) error{nil, handRunEnds}}
+	r := cliWith(t, (&opener{st: sc}).options(), "status", "r_hand", "--store", memDSN, "--follow")
+	if r.code != 0 || !strings.Contains(r.out, "transitions (last 20 of 25):\n") ||
+		!strings.HasSuffix(r.out, "  25 g: input_required → input_required gate_reminded engine\n  26 run: working → completed run_completed engine\n") {
+		t.Errorf("got %+v", r)
 	}
 }

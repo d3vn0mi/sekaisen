@@ -192,7 +192,8 @@ func differenceFor(file string, argv []string) (difference, bool) {
 }
 
 // The main usage's runs and status lines: the reference reads a SQLite file,
-// Go a PostgreSQL schema.
+// Go a PostgreSQL schema or a SQLite file (SPEC-cli, SPEC-store-sqlite), and
+// Go's status takes --follow (SPEC-status-follow).
 const (
 	referenceStoreUsage = `  runs --store <path> [--status <s>[,<s>…]]… [--limit N] [--json]
                              list runs, most recently updated first

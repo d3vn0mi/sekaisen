@@ -37,6 +37,10 @@ type snapshot struct {
 	// each ("" for the run's own).
 	log []loggedTransition
 	def *store.Definition
+	// pending is true while a stage run of the run is live or has an abort
+	// the harness has not answered: the log can still grow after the run
+	// has ended.
+	pending bool
 }
 
 type loggedTransition struct {
@@ -154,6 +158,7 @@ func readSnapshot(ctx context.Context, st store.Store, runID string) (snap snaps
 		if err != nil {
 			return err
 		}
+		snap.pending = pendingWork(stageRuns)
 		stages := make(map[string]string, len(stageRuns))
 		for _, sr := range stageRuns {
 			stages[sr.ID] = sr.Stage

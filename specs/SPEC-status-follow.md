@@ -18,7 +18,8 @@ After this step:
 
 - `sekaisen status <run_id> --store <dsn|sqlite:path> --follow` prints the status as today, then one
   line per transition the run gains, in the format of the status's transition lines, numbered on from
-  the last. It exits 0 once the run is `completed`, `failed` or `canceled`.
+  the last. It exits 0 once the run is `completed`, `failed` or `canceled` and the engine has nothing
+  more to log for it.
 - `--follow --json` prints JSON lines: the status object on one line, then one transition object per
   line.
 - Both stores are followed by reading the run again at a fixed interval, in a read-only transaction,
@@ -47,10 +48,10 @@ Exit status:
 
 | When | Exit |
 |---|---|
-| The run is `completed`, `failed` or `canceled`, at start or after a read | 0, after printing the transitions that read found |
-| `SIGINT` or `SIGTERM` before the run ends | 130 |
+| The run is `completed`, `failed` or `canceled` with no work pending, at start or after a read | 0, after printing the transitions that read found |
+| `SIGINT` or `SIGTERM` while following, before that | 130 |
 | The store cannot be opened or a read fails, at start or while following | 1, with the line `status` prints for a failed read |
-| The run is not in the store | 1, `run <run_id> not found`, as today |
+| The run is not in the store, at start or on a later read | 1, `run <run_id> not found` |
 | A usage error | 2 |
 
 ## Behaviour
@@ -64,18 +65,30 @@ Exit status:
   connection, so ids are in commit order and the two rules agree.
 - **The stage of a transition.** Each read lists the run's stage runs with its transitions, so a stage
   run that started after the status was printed has its stage name.
-- **The end.** The read that finds the run ended prints its new transitions, then the command exits.
-  The engine writes a run's last transition in the transaction that ends it, so nothing of that run
-  is left to print.
+- **The end.** A run's log can grow after the run has ended: an `on_cancel` action runs after
+  `run_canceled` and logs `cancel_action_completed` or `cancel_action_failed`, and a turn whose abort
+  was requested gets `abort_settled` or `abort_abandoned` in a transaction of its own
+  ([the format](../docs/format.md#cancellation)). So the command goes on while any stage run of the run
+  is live (submitted, working or input_required) or has an abort pending (`AbortRunID` set, which the
+  engine clears in the transaction that logs the abort's end). The read that finds the run ended and
+  none of that pending prints its new transitions, then the command exits. Every read is one snapshot
+  (`REPEATABLE READ` on PostgreSQL), so it sees the stage runs and the transitions of the same commits.
+  A refusal logged for a late call on an ended run (`completion_refused`, `progress_refused`) is not
+  waited for: it can come at any time, or never.
 - **Interval.** One second, fixed. Each read re-reads the run's whole log: one query for the run, one
   for its stage runs, one for its transitions, the size `status` already reads.
-- **Interrupted.** A signal stops the wait or the read in progress; the command prints nothing more and
-  exits 130.
+- **Interrupted.** Once the status is printed, a signal stops the wait or the read in progress; the
+  command prints nothing more and exits 130. A signal while the store opens or the status is read ends
+  the command as `status` ends then, with the failed read's line, exit 1.
 - **Opening.** As `status`: `pgstore.Inspect` on PostgreSQL, `sqlitestore.Inspect` on SQLite.
 
 ## Tests
 
 - A run the store already holds ended: `--follow` prints the status and exits 0 without waiting.
+- A run canceled with its cancel action submitted and an abort pending: the follower prints both
+  results, in either order, then exits 0; the same when the status itself finds the run so.
+- A status showing the last 20 of a longer log: nothing printed again, numbering on from the whole log.
+- A run gone from the store while following: `run <run_id> not found`, exit 1.
 - A writer appends transitions to a working run while the command follows (memstore through
   `Options.OpenStore`, a short interval): each prints once, in order, numbered on, and the command
   exits 0 on the transition that ends the run. Text and JSON lines.

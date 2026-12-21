@@ -334,10 +334,18 @@ transition holding the object `transitions` holds (`seq`, `stage`, `from`, `to`,
 `actor`, `at`). `--follow` with `--mermaid` is a usage error,
 `sekaisen: --follow cannot be used with --mermaid`, exit 2.
 
-It exits 0 once the run is `completed`, `failed` or `canceled`, after the transitions of the read that
-found it so; a run that has already ended prints the status and exits 0 at once. `SIGINT` or `SIGTERM`
-before the run ends stops it with exit 130, so a script waiting for a run can tell the two apart. A
-read that fails while following ends it with the line a failed read prints, exit 1.
+It exits 0 once the run is `completed`, `failed` or `canceled` and nothing of it is pending, after the
+transitions of the read that found it so. A run's log can grow after it ends: an `on_cancel` action
+runs after `run_canceled`, and an aborted turn's answer (`abort_settled` or `abort_abandoned`) comes in
+a transaction of its own. So `--follow` waits while a stage run of the run is still live or has an
+abort the harness has not answered, and prints those transitions too. It does not wait for a refusal
+of a late call (`completion_refused`, `progress_refused`), which can come at any time or never. A run
+that has ended with nothing pending prints the status and exits 0 at once.
+
+Once the status is printed, `SIGINT` or `SIGTERM` stops it with exit 130, so a script waiting for a run
+can tell the two apart; a signal while the store opens or the status is read exits 1, as `status`
+does. A read that fails while following ends it with the line a failed read prints, exit 1, and a run
+the store no longer holds with `run <run_id> not found`, exit 1.
 
 On PostgreSQL ids are not given in commit order, so a transition that commits late can have a lower
 id than one already printed. `--follow` remembers which transitions it has printed, not the highest

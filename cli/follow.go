@@ -40,6 +40,22 @@ func ended(s store.RunStatus) bool {
 	return s == store.RunCompleted || s == store.RunFailed || s == store.RunCanceled
 }
 
+// pendingWork reports whether any of a run's stage runs is live (submitted,
+// working or input_required: an on_cancel action, say) or has an abort the
+// harness has not answered. The engine logs such work after the run has
+// ended: the action's result, and abort_settled or abort_abandoned in the
+// transaction that clears AbortRunID.
+func pendingWork(stageRuns []store.StageRun) bool {
+	for _, sr := range stageRuns {
+		switch {
+		case sr.AbortRunID != "",
+			sr.State == store.StateSubmitted, sr.State == store.StateWorking, sr.State == store.StateInputRequired:
+			return true
+		}
+	}
+	return false
+}
+
 // followRun prints view, the status of snap's run (or viewErr, when it could
 // not be made, exit 1), then, every
 // followInterval, the transitions of the run it has not printed yet, read
@@ -47,8 +63,9 @@ func ended(s store.RunStatus) bool {
 // numbered on from the status's. It knows a transition by its id, not by
 // the highest id so far: PostgreSQL's ids are not in commit order, so one
 // that commits late can be lower than one already printed. It returns 0 once
-// a read finds the run ended, after that read's transitions; 130 when ctx
-// ends first, printing nothing more; 1 when a read or a write fails.
+// a read finds the run ended and no work of it pending (see pendingWork),
+// after that read's transitions; 130 when ctx ends first, printing nothing
+// more; 1 when a read or a write fails.
 func followRun(ctx context.Context, st store.Store, snap snapshot, view string, viewErr error, asJSON bool, std IO, flags StoreFlags) int {
 	if viewErr != nil {
 		return emit(std.Err, "sekaisen: "+viewErr.Error()+"\n", 1)
@@ -61,21 +78,24 @@ func followRun(ctx context.Context, st store.Store, snap snapshot, view string, 
 		seen[lt.t.ID] = true
 	}
 	seq := len(snap.log)
-	status := snap.run.Status
+	status, pending := snap.run.Status, snap.pending
 	timer := time.NewTimer(followInterval)
 	defer timer.Stop()
-	for !ended(status) {
+	for !ended(status) || pending {
 		select {
 		case <-ctx.Done():
 			return exitInterrupted
 		case <-timer.C:
 		}
-		run, log, err := readLog(ctx, st, snap.run.ID)
+		run, found, log, pend, err := readLog(ctx, st, snap.run.ID)
 		if ctx.Err() != nil {
 			return exitInterrupted
 		}
 		if err != nil {
 			return emit(std.Err, storePrefix(flags)+openError(err, flags.DSN)+"\n", 1)
+		}
+		if !found {
+			return emit(std.Err, "run "+Printable(snap.run.ID)+" not found\n", 1)
 		}
 		for _, lt := range log {
 			if seen[lt.t.ID] {
@@ -91,7 +111,7 @@ func followRun(ctx context.Context, st store.Store, snap snapshot, view string, 
 				return code
 			}
 		}
-		status = run.Status
+		status, pending = run.Status, pend
 		timer.Reset(followInterval)
 	}
 	return 0
@@ -107,19 +127,20 @@ func followLine(seq int, lt loggedTransition, asJSON bool) (string, error) {
 }
 
 // readLog reads runID's run and its whole log, each transition with the
-// stage of its stage run, in one transaction. A store never deletes a run,
-// so one status found is there on every later read.
-func readLog(ctx context.Context, st store.Store, runID string) (run store.Run, log []loggedTransition, err error) {
+// stage of its stage run, and whether work of the run is pending, in one
+// transaction; found is false when the store no longer holds the run.
+func readLog(ctx context.Context, st store.Store, runID string) (run store.Run, found bool, log []loggedTransition, pending bool, err error) {
 	err = st.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		r, _, err := tx.Run(ctx, runID)
-		if err != nil {
+		r, ok, err := tx.Run(ctx, runID)
+		if err != nil || !ok {
 			return err
 		}
-		run = r
+		run, found = r, true
 		stageRuns, err := tx.ListStageRuns(ctx, store.StageRunFilter{RunID: runID, Limit: math.MaxInt})
 		if err != nil {
 			return err
 		}
+		pending = pendingWork(stageRuns)
 		stages := make(map[string]string, len(stageRuns))
 		for _, sr := range stageRuns {
 			stages[sr.ID] = sr.Stage
@@ -134,5 +155,5 @@ func readLog(ctx context.Context, st store.Store, runID string) (run store.Run, 
 		}
 		return nil
 	})
-	return run, log, err
+	return run, found, log, pending, err
 }
