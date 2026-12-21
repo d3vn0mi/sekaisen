@@ -147,8 +147,8 @@ func (rc *runc) inputs() (any, error) {
 // stageCtx is the context a host function sees. Everything in it is read
 // when the call is prepared, so the function sees one consistent picture of
 // the run, and it is the function's own: its inputs are decoded afresh and
-// every Field answer is a new copy, so nothing the function changes reaches
-// the store, another call, or a later answer.
+// every Field and Stages answer is a new copy, so nothing the function
+// changes reaches the store, another call, or a later answer.
 func (rc *runc) stageCtx(sr store.StageRun) (host.StageCtx, error) {
 	inputs, err := rc.inputs()
 	if err != nil {
@@ -172,6 +172,13 @@ func (rc *runc) stageCtx(sr store.StageRun) (host.StageCtx, error) {
 				return nil, false
 			}
 			return cloneValue(v), true
+		},
+		Stages: func() map[string]any {
+			out := make(map[string]any, len(fields))
+			for id, v := range fields {
+				out[id] = cloneValue(v)
+			}
+			return out
 		},
 	}, nil
 }

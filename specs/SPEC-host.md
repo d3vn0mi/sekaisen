@@ -18,6 +18,7 @@ type StageCtx struct {
 	Inputs any
 	Now    time.Time
 	Field  func(stage, name string) (any, bool) // a field a finished stage reported
+	Stages func() map[string]any                // every completed stage's latest fields, a fresh copy
 }
 
 type CheckFunc  func(ctx context.Context, sc StageCtx) (string, error) // the outcome to follow

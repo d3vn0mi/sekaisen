@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -93,6 +94,41 @@ stages:
 	r.tick(t)
 	if field != "https://example.test/pr/1" || r.run(t, id).Status != store.RunCompleted {
 		t.Fatalf("field %v, run %+v", field, r.run(t, id))
+	}
+}
+
+func TestCheckSeesAllStages(t *testing.T) {
+	var first, second []byte
+	r := newRig(t, `format: 1
+id: flow
+version: 1
+start: draft
+stages:
+  draft:
+    type: agent
+    agent: drafter
+    brief: briefs/draft.md
+    outcomes:
+      drafted: { fields: { pr_url: string }, next: c }
+  c: { type: check, check: demo.ready, outcomes: { yes: done } }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`, func(reg *host.Registry) {
+		_ = reg.RegisterCheck("demo.ready", func(_ context.Context, sc host.StageCtx) (string, error) {
+			stages := sc.Stages()
+			first, _ = json.Marshal(stages)
+			// A change to the copy reaches neither the store nor a later call.
+			stages["draft"].(*format.Object).Set("pr_url", "x")
+			second, _ = json.Marshal(sc.Stages())
+			return "yes", nil
+		})
+	})
+	id := r.start(t, "flow", nil)
+	mustComplete(t, r.e, id, "drafted", `{"pr_url":"https://example.test/pr/1"}`, "c")
+	r.tick(t)
+	const want = `{"draft":{"pr_url":"https://example.test/pr/1"}}`
+	if string(first) != want || string(second) != want {
+		t.Fatalf("first %s, second %s", first, second)
 	}
 }
 

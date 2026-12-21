@@ -24,6 +24,10 @@ type StageCtx struct {
 	Now    time.Time
 	// Field returns a field a finished stage reported.
 	Field func(stage, name string) (any, bool)
+	// Stages returns the fields of every stage that has completed in the
+	// run, from its latest completion, keyed by stage id. Each call returns
+	// a fresh copy.
+	Stages func() map[string]any
 }
 
 // CheckFunc returns the name of the outcome to follow.
