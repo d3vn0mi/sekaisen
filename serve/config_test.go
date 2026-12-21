@@ -66,6 +66,13 @@ control:
 notify:
   command: [%s, --quiet]
   timeout: 10s
+hooks:
+  checks:
+    ci.green: { command: [/usr/local/bin/ci-green, --repo, main] }
+  actions:
+    demo.publish: { command: [/usr/local/bin/publish], timeout: 10s }
+  facts:
+    pr.merged: { command: [/usr/local/bin/pr-merged], timeout: 2s }
 `, e.secret, e.pipelines, e.identity, e.device, e.bootstrap, e.socket, e.notify)
 }
 
@@ -120,6 +127,42 @@ func TestConfigEveryKey(t *testing.T) {
 	}
 	if c.Notify == nil || strings.Join(c.Notify.Command, " ") != e.notify+" --quiet" || c.Notify.Timeout != 10*time.Second {
 		t.Errorf("notify = %+v", c.Notify)
+	}
+	h := c.Hooks
+	if h == nil || len(h.Checks) != 1 || len(h.Actions) != 1 || len(h.Facts) != 1 ||
+		strings.Join(h.Checks["ci.green"].Command, " ") != "/usr/local/bin/ci-green --repo main" || h.Checks["ci.green"].Timeout != 0 ||
+		strings.Join(h.Actions["demo.publish"].Command, " ") != "/usr/local/bin/publish" || h.Actions["demo.publish"].Timeout != 10*time.Second ||
+		strings.Join(h.Facts["pr.merged"].Command, " ") != "/usr/local/bin/pr-merged" || h.Facts["pr.merged"].Timeout != 2*time.Second {
+		t.Errorf("hooks = %+v", h)
+	}
+}
+
+func TestConfigHooksRefused(t *testing.T) {
+	e := newCfgEnv(t)
+	base := e.minimal()
+	cases := []struct{ name, text, want string }{
+		{"unknown key in a hook", base + "hooks:\n  checks:\n    a: { command: [/bin/true], retries: 2 }\n", "field retries not found"},
+		{"unknown kind", base + "hooks:\n  probes:\n    a: { command: [/bin/true] }\n", "field probes not found"},
+		{"no command", base + "hooks:\n  checks:\n    ci.green: { timeout: 5s }\n", "hooks.checks.ci.green.command must name a program"},
+		{"empty program", base + "hooks:\n  facts:\n    f: { command: [\"\"] }\n", "hooks.facts.f.command must name a program"},
+		{"relative program", base + "hooks:\n  actions:\n    demo.publish: { command: [publish.sh] }\n", "hooks.actions.demo.publish.command[0] must be an absolute path"},
+		{"negative timeout", base + "hooks:\n  actions:\n    a: { command: [/bin/true], timeout: -1s }\n", "hooks.actions.a.timeout must be positive and under 30s"},
+		{"timeout at the call timeout", base + "hooks:\n  checks:\n    a: { command: [/bin/true], timeout: 30s }\n", "hooks.checks.a.timeout must be positive and under 30s"},
+		{"empty name", base + "hooks:\n  checks:\n    \"\": { command: [/bin/true] }\n", "hooks.checks has an empty name or one with a control character"},
+		{"control character in name", base + "hooks:\n  facts:\n    \"a\\tb\": { command: [/bin/true] }\n", "hooks.facts has an empty name or one with a control character"},
+	}
+	for _, c := range cases {
+		if _, err := load(t, c.text, nil); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+	}
+	// The problems come in a fixed order, the names sorted.
+	text := base + "hooks:\n  checks:\n    b: { command: [b] }\n    a: { command: [a] }\n"
+	for range 20 {
+		_, err := load(t, text, nil)
+		if err == nil || !strings.Contains(err.Error(), "hooks.checks.a.command[0] must be an absolute path; hooks.checks.b.command[0]") {
+			t.Fatalf("err = %v", err)
+		}
 	}
 }
 

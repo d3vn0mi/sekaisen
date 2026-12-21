@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
@@ -44,6 +45,7 @@ type Config struct {
 	Scheduler       SchedulerConfig `yaml:"scheduler"`
 	Control         ControlConfig   `yaml:"control"`
 	Notify          *NotifyConfig   `yaml:"notify"`
+	Hooks           *HooksConfig    `yaml:"hooks"`
 }
 
 // StoreConfig is where runs are kept: a connection string without a
@@ -83,6 +85,21 @@ type ControlConfig struct {
 
 // NotifyConfig is the command run once per event, and how long it may run.
 type NotifyConfig struct {
+	Command []string      `yaml:"command"`
+	Timeout time.Duration `yaml:"timeout"`
+}
+
+// HooksConfig names the commands serve registers as the host's checks,
+// actions and facts, each kind by name.
+type HooksConfig struct {
+	Checks  map[string]HookConfig `yaml:"checks"`
+	Actions map[string]HookConfig `yaml:"actions"`
+	Facts   map[string]HookConfig `yaml:"facts"`
+}
+
+// HookConfig is one hook: its command, and how long it may run when that is
+// less than the engine's call timeout; zero leaves the call timeout alone.
+type HookConfig struct {
 	Command []string      `yaml:"command"`
 	Timeout time.Duration `yaml:"timeout"`
 }
@@ -263,6 +280,31 @@ func (c *Config) validate(env func(string) string) error {
 			bad("notify.timeout must not be negative")
 		} else if n.Timeout == 0 {
 			n.Timeout = DefaultNotifyTimeout
+		}
+	}
+
+	if h := c.Hooks; h != nil {
+		for _, kind := range []struct {
+			key   string
+			hooks map[string]HookConfig
+		}{{"checks", h.Checks}, {"actions", h.Actions}, {"facts", h.Facts}} {
+			for _, name := range slices.Sorted(maps.Keys(kind.hooks)) {
+				hk := kind.hooks[name]
+				if name == "" || strings.ContainsFunc(name, unicode.IsControl) {
+					bad("hooks.%s has an empty name or one with a control character", kind.key)
+					continue
+				}
+				key := "hooks." + kind.key + "." + name
+				switch {
+				case len(hk.Command) == 0 || hk.Command[0] == "":
+					bad("%s.command must name a program", key)
+				case !filepath.IsAbs(hk.Command[0]):
+					bad("%s.command[0] must be an absolute path", key)
+				}
+				if hk.Timeout < 0 || hk.Timeout >= engine.DefaultCallTimeout {
+					bad("%s.timeout must be positive and under %s", key, engine.DefaultCallTimeout)
+				}
+			}
 		}
 	}
 
