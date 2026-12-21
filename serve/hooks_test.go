@@ -163,6 +163,8 @@ func TestHookBadAnswers(t *testing.T) {
 		{"unknown key", `echo '{"outcome":"a","x":1}'`},
 		{"wrong type", `echo '{"outcome":1}'`},
 		{"missing value", `echo '{}'`},
+		{"another case", `echo '{"OUTCOME":"yes"}'`},
+		{"a repeated key", `echo '{"outcome":"yes","outcome":"no"}'`},
 		{"nothing", `true`},
 		{"too much", `head -c 71680 /dev/zero`},
 	}
@@ -172,7 +174,8 @@ func TestHookBadAnswers(t *testing.T) {
 			t.Errorf("%s: err = %v", c.name, err)
 		}
 	}
-	for _, print := range []string{`echo '{"holds":"yes"}'`, `echo '{"holds":null}'`, `echo '[true]'`} {
+	for _, print := range []string{`echo '{"holds":"yes"}'`, `echo '{"holds":null}'`, `echo '[true]'`,
+		`echo '{"Holds":true}'`, `echo '{"holds":true,"holds":false}'`, `echo '{"holds":true,"Holds":false}'`} {
 		if _, err := factHook(t, "cat > /dev/null; "+print)(context.Background(), hookCtx("r1")); err == nil || !strings.Contains(err.Error(), "fact pr.merged") {
 			t.Errorf("%s: err = %v", print, err)
 		}
@@ -257,14 +260,15 @@ func TestHookConcurrent(t *testing.T) {
 
 func TestHookFailureLogged(t *testing.T) {
 	var logs syncBuffer
-	err := actionHook(t, &logs, `cat > /dev/null; echo nope >&2; exit 2`, 0)(context.Background(), hookCtx("r9"), "k")
+	err := actionHook(t, &logs, `cat > /dev/null; printf '\nnope\n  at line 3\n' >&2; exit 2`, 0)(context.Background(), hookCtx("r9"), "k")
 	if err == nil {
 		t.Fatal("no error")
 	}
 	l := logs.lines("hook failed")
 	if len(l) != 1 || !strings.Contains(l[0], "level=WARN") || !strings.Contains(l[0], "kind=action") ||
 		!strings.Contains(l[0], "name=demo.publish") || !strings.Contains(l[0], "run=r9") ||
-		!strings.Contains(l[0], "stage=publish") || !strings.Contains(l[0], "exit status 2: nope") {
+		!strings.Contains(l[0], "stage=publish") || !strings.Contains(l[0], "exit status 2: nope") ||
+		!strings.Contains(l[0], `stderr="\nnope\n  at line 3\n"`) {
 		t.Fatalf("log %q", logs.String())
 	}
 	var quiet syncBuffer

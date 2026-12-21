@@ -81,43 +81,44 @@ func NewHookRegistry(h *HooksConfig, logw io.Writer) (*host.Registry, error) {
 }
 
 func (h *hook) check(ctx context.Context, sc host.StageCtx) (string, error) {
-	var a struct {
-		Outcome *string `json:"outcome"`
-	}
-	if err := h.call(ctx, sc, "", &a, func() bool { return a.Outcome != nil }); err != nil {
+	var outcome string
+	if err := h.call(ctx, sc, "", "outcome", &outcome); err != nil {
 		return "", err
 	}
-	return *a.Outcome, nil
+	return outcome, nil
 }
 
 func (h *hook) action(ctx context.Context, sc host.StageCtx, key string) error {
-	return h.call(ctx, sc, key, nil, nil)
+	return h.call(ctx, sc, key, "", nil)
 }
 
 func (h *hook) fact(ctx context.Context, sc host.StageCtx) (bool, error) {
-	var a struct {
-		Holds *bool `json:"holds"`
-	}
-	if err := h.call(ctx, sc, "", &a, func() bool { return a.Holds != nil }); err != nil {
+	var holds bool
+	if err := h.call(ctx, sc, "", "holds", &holds); err != nil {
 		return false, err
 	}
-	return *a.Holds, nil
+	return holds, nil
 }
 
 // call runs the hook once for sc and, when answer is not nil, reads its
-// stdout into answer, which complete then checks. A failure is logged and
-// returned as an error that names the hook.
-func (h *hook) call(ctx context.Context, sc host.StageCtx, key string, answer any, complete func() bool) error {
-	err := h.run(ctx, sc, key, answer, complete)
+// stdout as the one-key object {"<field>": <answer>}. A failure is logged,
+// with the head of the hook's stderr, and returned as an error that names
+// the hook.
+func (h *hook) call(ctx context.Context, sc host.StageCtx, key, field string, answer any) error {
+	stderr, err := h.run(ctx, sc, key, field, answer)
 	if err == nil {
 		return nil
 	}
 	err = fmt.Errorf("hook %s %s: %w", h.kind, h.name, err)
-	h.log.Warn("hook failed", "kind", h.kind, "name", h.name, "run", sc.RunID, "stage", sc.Stage, "err", err.Error())
+	attrs := []any{"kind", h.kind, "name", h.name, "run", sc.RunID, "stage", sc.Stage, "err", err.Error()}
+	if len(stderr) > 0 {
+		attrs = append(attrs, "stderr", string(stderr))
+	}
+	h.log.Warn("hook failed", attrs...)
 	return err
 }
 
-func (h *hook) run(ctx context.Context, sc host.StageCtx, key string, answer any, complete func() bool) error {
+func (h *hook) run(ctx context.Context, sc host.StageCtx, key, field string, answer any) ([]byte, error) {
 	req := hookRequest{
 		Kind: h.kind, Name: h.name, Run: sc.RunID, Stage: sc.Stage,
 		Now:    sc.Now.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
@@ -128,7 +129,7 @@ func (h *hook) run(ctx context.Context, sc host.StageCtx, key string, answer any
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
-		return fmt.Errorf("the request cannot be encoded: %w", err)
+		return nil, fmt.Errorf("the request cannot be encoded: %w", err)
 	}
 	body = append(body, '\n')
 
@@ -144,37 +145,72 @@ func (h *hook) run(ctx context.Context, sc host.StageCtx, key string, answer any
 	res := runProc(ctx, h.argv, body, stdoutMax)
 	switch {
 	case res.timedOut && errors.Is(context.Cause(ctx), errHookTimeout):
-		return fmt.Errorf("timed out after %s; its process group was killed", h.timeout)
+		return res.stderr, fmt.Errorf("timed out after %s; its process group was killed", h.timeout)
 	case res.timedOut:
-		return context.Cause(ctx)
+		return res.stderr, context.Cause(ctx)
 	case res.err != nil:
 		if line := stderrLine(res.stderr); line != "" {
-			return fmt.Errorf("%w: %s", res.err, line)
+			return res.stderr, fmt.Errorf("%w: %s", res.err, line)
 		}
-		return res.err
+		return res.stderr, res.err
 	case answer == nil:
-		return nil
+		return nil, nil
 	case res.overflow:
-		return fmt.Errorf("it printed more than %d KiB", hookStdoutMax>>10)
+		return res.stderr, fmt.Errorf("it printed more than %d KiB", hookStdoutMax>>10)
 	}
-	dec := json.NewDecoder(bytes.NewReader(res.stdout))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(answer); err != nil {
-		return fmt.Errorf("its answer is not one JSON object of the expected shape: %w", err)
+	if err := decodeAnswer(res.stdout, field, answer); err != nil {
+		return res.stderr, fmt.Errorf("its answer is not {%q: ...}: %w", field, err)
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("its answer is more than one JSON value")
-	}
-	if !complete() {
-		return errors.New("its answer lacks its value")
-	}
-	return nil
+	return nil, nil
 }
 
-// stderrLine is the first line of stderr, without control characters, at
-// most 200 bytes of valid UTF-8.
+// decodeAnswer reads data as exactly one JSON object with the one key
+// field, spelled exactly so and given once, and its value, not null, into
+// answer.
+func decodeAnswer(data []byte, field string, answer any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return errors.New("it is not a JSON object")
+	}
+	var raw json.RawMessage
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		k, _ := tok.(string)
+		if k != field {
+			return fmt.Errorf("unknown key %q", k)
+		}
+		if raw != nil {
+			return fmt.Errorf("key %q given twice", k)
+		}
+		if err := dec.Decode(&raw); err != nil {
+			return err
+		}
+	}
+	if _, err := dec.Token(); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("more than one JSON value")
+	}
+	if raw == nil || string(raw) == "null" {
+		return fmt.Errorf("no value for %q", field)
+	}
+	return json.Unmarshal(raw, answer)
+}
+
+// stderrLine is the first line of stderr that is not blank, without control
+// characters, at most 200 bytes of valid UTF-8.
 func stderrLine(stderr []byte) string {
-	line, _, _ := strings.Cut(string(stderr), "\n")
+	var line string
+	for l := range strings.Lines(string(stderr)) {
+		if strings.TrimSpace(l) != "" {
+			line = l
+			break
+		}
+	}
 	line = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
