@@ -801,3 +801,66 @@ func TestServeEndToEndRestart(t *testing.T) {
 		})
 	}
 }
+
+// shippingPipeline is built by an agent, then checked and published by
+// hooks.
+const shippingPipeline = `format: 1
+id: shipping
+version: 1
+inputs: { type: object }
+start: work
+stages:
+  work:
+    type: agent
+    agent: builder
+    brief: briefs/work.md
+    deadline: 30m
+    outcomes:
+      done: { fields: { summary: string }, next: check }
+  check: { type: check, check: summary.ok, outcomes: { "yes": publish, "no": failed } }
+  publish: { type: action, action: demo.publish, next: done, retry: { max: 2 }, on_exhausted: failed }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+
+// TestServeEndToEndHooks: on PostgreSQL, a check hook reads what the agent
+// reported, an action hook publishes, and an action that keeps failing
+// retries and ends the run in its on_exhausted target.
+func TestServeEndToEndHooks(t *testing.T) {
+	x := newE2E(t)
+	write(t, filepath.Join(x.cfg.PipelinesDir, "shipping", "pipeline.yaml"), shippingPipeline)
+	write(t, filepath.Join(x.cfg.PipelinesDir, "shipping", "briefs", "work.md"), workBrief)
+	x.cfg.Hooks = &HooksConfig{
+		Checks: map[string]HookConfig{"summary.ok": {Command: script(t, t.TempDir(), `case "$(cat)" in
+*'"stages":{"work":{"summary":"ship it"}}'*) echo '{"outcome":"yes"}' ;;
+*) echo '{"outcome":"no"}' ;;
+esac`)}},
+		Actions: map[string]HookConfig{"demo.publish": {Command: script(t, t.TempDir(), `case "$(cat)" in
+*'"topic":"doomed"'*) echo 'the registry refused it' >&2; exit 1 ;;
+esac`)}},
+	}
+	x.start()
+	start := func(topic string) string {
+		id, err := x.c.Start(context.Background(), StartRequest{Pipeline: "shipping", Inputs: map[string]any{"topic": topic}, Actor: "operator"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	fine := start("fine")
+	x.complete(x.turn("builder"), "done", map[string]any{"summary": "ship it"})
+	if v := x.waitStatus(fine, "completed"); v.Run.Stage != "done" {
+		t.Fatalf("fine: %+v", v.Run)
+	}
+
+	doomed := start("doomed")
+	x.complete(x.turn("builder"), "done", map[string]any{"summary": "ship it"})
+	if v := x.waitStatus(doomed, "failed"); v.Run.Stage != "failed" {
+		t.Fatalf("doomed: %+v", v.Run)
+	}
+	// retry.max counts retries: three attempts.
+	if l := x.logs.lines("run=" + doomed); len(l) != 3 || !strings.Contains(l[0], "exit status 1: the registry refused it") {
+		t.Fatalf("doomed's hook log %q", l)
+	}
+}

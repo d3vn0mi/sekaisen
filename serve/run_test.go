@@ -691,3 +691,70 @@ func TestOpenPostgresKeepsTheDSNOut(t *testing.T) {
 		})
 	}
 }
+
+// hookedPipeline runs a check, an action and a poll gate, each a hook.
+const hookedPipeline = `format: 1
+id: hooked
+version: 1
+inputs: { type: object }
+start: check
+stages:
+  check: { type: check, check: ci.green, outcomes: { "yes": publish, "no": failed } }
+  publish: { type: action, action: demo.publish, next: merged, retry: { max: 3 } }
+  merged:
+    type: gate
+    poll: { fact: pr.merged, every: 1s }
+    timeout: 1h
+    outcomes: { merged: { next: done } }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+
+// TestRunHooks: the hooks reach both the pipelines folder, which loads a
+// pipeline that names them, and the engine, which calls them.
+func TestRunHooks(t *testing.T) {
+	work := t.TempDir()
+	hook := func(name, body string) HookConfig {
+		return HookConfig{Command: script(t, filepath.Join(work, name), body)}
+	}
+	for _, d := range []string{"check", "action", "fact"} {
+		if err := os.MkdirAll(filepath.Join(work, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := newServeRig(t, func(cfg *Config, _ *deps) {
+		write(t, filepath.Join(cfg.PipelinesDir, "hooked", "pipeline.yaml"), hookedPipeline)
+		cfg.Hooks = &HooksConfig{
+			Checks: map[string]HookConfig{"ci.green": hook("check", `cat > /dev/null; echo '{"outcome":"yes"}'`)},
+			// The first call fails; the retry succeeds.
+			Actions: map[string]HookConfig{"demo.publish": hook("action", `cat > /dev/null
+if [ ! -e `+work+`/published ]; then : > `+work+`/published; echo 'not yet' >&2; exit 1; fi`)},
+			Facts: map[string]HookConfig{"pr.merged": hook("fact", `cat > /dev/null; echo '{"holds":true}'`)},
+		}
+	})
+	r.start()
+	ps, err := r.c.Pipelines(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range ps {
+		if p.ID == "hooked" && p.State != "ready" {
+			t.Fatalf("hooked: %+v", p)
+		}
+	}
+	id, err := r.c.Start(context.Background(), StartRequest{Pipeline: "hooked", Inputs: map[string]any{}, Actor: "operator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v RunView
+	waitFor(t, "the run to end", func() bool {
+		v, err = r.c.Run(context.Background(), id)
+		return err == nil && v.Run.Status != "working" && v.Run.Status != "submitted"
+	})
+	if v.Run.Status != "completed" || v.Run.Stage != "done" {
+		t.Fatalf("run %+v\n%s", v.Run, r.logs)
+	}
+	if l := r.logs.lines("hook failed"); len(l) != 1 || !strings.Contains(l[0], "exit status 1: not yet") {
+		t.Fatalf("hook log %q", l)
+	}
+}

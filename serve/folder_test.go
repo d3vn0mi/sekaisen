@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -483,6 +484,47 @@ func TestFolderReloadWhenTheFolderVanishes(t *testing.T) {
 		}
 		if _, ok := f.Current(s.ID); !ok {
 			t.Errorf("%s lost its last good version", s.ID)
+		}
+	}
+}
+
+// TestFolderHooks: a pipeline whose check, action and fact are hooks loads
+// when every one is registered, and is refused while one is missing.
+func TestFolderHooks(t *testing.T) {
+	cmd := HookConfig{Command: []string{"/bin/true"}}
+	cases := []struct {
+		name  string
+		hooks HooksConfig
+		ready bool
+	}{
+		{"all three", HooksConfig{
+			Checks: map[string]HookConfig{"ci.green": cmd}, Actions: map[string]HookConfig{"demo.publish": cmd}, Facts: map[string]HookConfig{"pr.merged": cmd},
+		}, true},
+		{"no fact", HooksConfig{
+			Checks: map[string]HookConfig{"ci.green": cmd}, Actions: map[string]HookConfig{"demo.publish": cmd},
+		}, false},
+		// A name registered as another kind does not cover it.
+		{"the fact as a check", HooksConfig{
+			Checks: map[string]HookConfig{"ci.green": cmd, "pr.merged": cmd}, Actions: map[string]HookConfig{"demo.publish": cmd},
+		}, false},
+	}
+	for _, c := range cases {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "hooked", "pipeline.yaml"), hookedPipeline)
+		reg, err := NewHookRegistry(&c.hooks, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := OpenFolder(dir, reg, testCaps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := state(t, f, "hooked")
+		if s.Ready != c.ready {
+			t.Errorf("%s: ready %v, findings %v", c.name, s.Ready, s.Findings)
+		}
+		if !c.ready && !hasFinding(s.Findings, "fact pr.merged is not registered by the host") {
+			t.Errorf("%s: findings %v", c.name, s.Findings)
 		}
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/d3vn0mi/sekaisen/adapter/openclaw"
 	"github.com/d3vn0mi/sekaisen/diag"
 	"github.com/d3vn0mi/sekaisen/engine"
+	"github.com/d3vn0mi/sekaisen/host"
 	"github.com/d3vn0mi/sekaisen/internal/storedsn"
 	"github.com/d3vn0mi/sekaisen/scheduler"
 	"github.com/d3vn0mi/sekaisen/store"
@@ -131,6 +132,7 @@ type Server struct {
 	first  atomic.Pointer[LedgerRead]
 
 	// Set while Run starts, before the control socket opens.
+	reg *host.Registry // the hooks, filled once and never changed
 	st  store.Store
 	gw  gateway
 	eng *engine.Engine
@@ -188,6 +190,12 @@ func (s *Server) run(ctx context.Context) error {
 		return fmt.Errorf("serve: read the token secret: %w", err)
 	}
 
+	reg, err := NewHookRegistry(cfg.Hooks, s.logw)
+	if err != nil {
+		return fmt.Errorf("serve: the hooks: %w", err)
+	}
+	s.reg = reg
+
 	s.step("store")
 	st, closeStore, err := s.deps.openStore(ctx, cfg)
 	if err != nil {
@@ -207,7 +215,7 @@ func (s *Server) run(ctx context.Context) error {
 	}
 
 	s.step("pipelines")
-	f, err := OpenFolder(cfg.PipelinesDir, nil, caps)
+	f, err := OpenFolder(cfg.PipelinesDir, reg, caps)
 	if err != nil {
 		return err
 	}
@@ -381,6 +389,7 @@ func (s *Server) engineOptions(st store.Store, gw gateway, f *Folder, secret []b
 		Definitions:     f,
 		TokenSecret:     secret,
 		Scheduler:       sched,
+		Registry:        s.reg,
 		CompletionTools: s.cfg.CompletionTools(),
 		OnError: func(msg string, err error) {
 			if err != nil {
