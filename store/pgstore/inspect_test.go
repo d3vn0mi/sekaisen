@@ -459,3 +459,24 @@ func TestAttachChecksTheSchemaNameFirst(t *testing.T) {
 		t.Fatalf("Attach = %v, want the reserved-name error", err)
 	}
 }
+
+// Harness is the name the schema is bound to, however it was opened.
+func TestHarness(t *testing.T) {
+	schema := newSchema(t)
+	owned := open(t, schema, harnessA)
+	a, err := attach(pgPool(t), schema, harnessA, adminRole())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	ins, err := inspect(pgPool(t), schema, adminRole())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ins.Close() })
+	for name, st := range map[string]*pgstore.Store{"Open": owned, "Attach": a, "Inspect": ins} {
+		if got := st.Harness(); got != harnessA {
+			t.Errorf("%s: Harness() = %q", name, got)
+		}
+	}
+}

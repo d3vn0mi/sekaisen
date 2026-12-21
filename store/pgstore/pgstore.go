@@ -77,6 +77,8 @@ type Store struct {
 	closed  atomic.Bool
 	// readOnly makes every transaction REPEATABLE READ READ ONLY (Inspect).
 	readOnly bool
+	// harness is the harness name the schema is bound to.
+	harness string
 }
 
 // Open checks the server, creates or migrates the schema, and returns the
@@ -167,7 +169,7 @@ func openWith(ctx context.Context, pool *pgxpool.Pool, o Options, migrations []m
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("pgstore: open: commit: %w", err)
 	}
-	return &Store{pool: pool, schema: quoted, name: o.Schema, channel: o.Schema + channelSuffix}, nil
+	return &Store{pool: pool, schema: quoted, name: o.Schema, channel: o.Schema + channelSuffix, harness: o.Harness}, nil
 }
 
 // Attach opens a schema that already exists, for a process that only commits
@@ -283,13 +285,17 @@ func attachTo(ctx context.Context, pool *pgxpool.Pool, o Options, inspect bool) 
 	case !inspect && recorded != o.Harness:
 		return nil, fmt.Errorf("pgstore: schema %s is bound to harness %q, not %q", o.Schema, recorded, o.Harness)
 	}
-	return &Store{pool: pool, schema: quoted, name: o.Schema, channel: o.Schema + channelSuffix, readOnly: inspect}, nil
+	return &Store{pool: pool, schema: quoted, name: o.Schema, channel: o.Schema + channelSuffix, readOnly: inspect, harness: recorded}, nil
 }
 
 // Channel is the NOTIFY channel of the schema: "<schema>_transitions". Its
 // payloads are wake-up hints any role on the database can read or forge, so a
 // listener re-reads the store before it acts on one.
 func (s *Store) Channel() string { return s.channel }
+
+// Harness is the harness name the schema is bound to: the one Open recorded,
+// as Open, Attach and Inspect read it.
+func (s *Store) Harness() string { return s.harness }
 
 // Close marks the store closed: a later InTx returns an error. The pool
 // stays the host's, so it is not closed. Closing twice is fine.

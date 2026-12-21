@@ -57,6 +57,8 @@ type Store struct {
 	// readOnly makes every transaction BEGIN DEFERRED on a mode=ro + query_only=ON
 	// connection (Inspect).
 	readOnly bool
+	// harness is the harness name the file is bound to.
+	harness string
 }
 
 // Open opens or creates the SQLite file at path (or ":memory:"), switches
@@ -169,7 +171,7 @@ func openWith(ctx context.Context, path string, o Options, timeout time.Duration
 		return nil, fmt.Errorf("sqlitestore: open: commit: %w", err)
 	}
 	keep = true
-	return &Store{db: db, path: path, busyTimeout: timeout}, nil
+	return &Store{db: db, path: path, busyTimeout: timeout, harness: o.Harness}, nil
 }
 
 // Attach opens an existing SQLite file for a process that only commits
@@ -282,11 +284,15 @@ func attachTo(ctx context.Context, path string, o Options, timeout time.Duration
 		rw.SetMaxOpenConns(1)
 		rw.SetMaxIdleConns(1)
 		keep = true
-		return &Store{db: rw, path: path, busyTimeout: timeout}, nil
+		return &Store{db: rw, path: path, busyTimeout: timeout, harness: recorded}, nil
 	}
 	keep = true
-	return &Store{db: db, path: path, busyTimeout: timeout, readOnly: inspect}, nil
+	return &Store{db: db, path: path, busyTimeout: timeout, readOnly: inspect, harness: recorded}, nil
 }
+
+// Harness is the harness name the file is bound to: the one Open recorded,
+// as Open, Attach and Inspect read it.
+func (s *Store) Harness() string { return s.harness }
 
 // errForeign refuses a versioned database that records no harness: this store
 // always records one, and the TypeScript build's files never did.

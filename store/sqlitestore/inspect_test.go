@@ -139,3 +139,29 @@ func TestInspectSnapshotIsolationAndReadOnly(t *testing.T) {
 		t.Fatalf("expected readonly error on Inspect write, got: %v", writeErr)
 	}
 }
+
+// Harness is the name the file is bound to, however it was opened.
+func TestHarness(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, err := Open(ctx, path, Options{Harness: "demo@host-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	a, err := Attach(ctx, path, Options{Harness: "demo@host-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	ins, err := Inspect(ctx, path, Options{Harness: "ignored"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ins.Close() })
+	for name, st := range map[string]*Store{"Open": s, "Attach": a, "Inspect": ins} {
+		if got := st.Harness(); got != "demo@host-a" {
+			t.Errorf("%s: Harness() = %q", name, got)
+		}
+	}
+}
