@@ -13,7 +13,7 @@ import (
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
-const statusUsage = "sekaisen status <run_id> --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--json] [--mermaid]"
+const statusUsage = "sekaisen status <run_id> --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow]"
 
 // shownTransitions is how many of the newest transitions status shows.
 const shownTransitions = 20
@@ -23,7 +23,7 @@ const hashShort = 12
 
 // statusOptions are the options of status.
 var statusOptions = withStoreOptions(optionSet{
-	"json": boolOption, "mermaid": boolOption, "help": boolOption,
+	"json": boolOption, "mermaid": boolOption, "follow": boolOption, "help": boolOption,
 })
 
 // snapshot is what status reads of one run, in one transaction.
@@ -54,6 +54,10 @@ type loggedTransition struct {
 // transaction and never writes. Exit 1 when the store cannot be opened or
 // read, the run is not there, or --mermaid finds no definition to draw; 2 on
 // a usage error.
+//
+// --follow then prints each transition the run gains until it ends (see
+// follow), with --json as JSON lines: the object on one line, then one
+// transition object per line.
 func Status(ctx context.Context, args []string, std IO, o Options) int {
 	c := command{usage: statusUsage, std: std}
 	p, code, done := c.parse(args, statusOptions)
@@ -65,6 +69,10 @@ func Status(ctx context.Context, args []string, std IO, o Options) int {
 		return c.usageError("")
 	}
 	runID := p.positionals[0]
+	mermaid, following := p.flag("mermaid"), p.flag("follow")
+	if mermaid && following {
+		return c.usageError("sekaisen: --follow cannot be used with --mermaid")
+	}
 
 	st, closeStore, code, done := c.openStore(ctx, flags, pgOnly, o)
 	if done {
@@ -106,7 +114,6 @@ func Status(ctx context.Context, args []string, std IO, o Options) int {
 		}
 		diagram = render.Mermaid(l.Def, render.Options{Current: snap.run.CurrentStage, Taken: taken})
 	}
-	mermaid := p.flag("mermaid")
 	if mermaid && edges == nil {
 		return emit(std.Err, storePrefix(flags)+"the definition "+Printable(snap.run.DefHash)+" of run "+
 			Printable(runID)+" "+Printable(why)+"\n", 1)
@@ -115,6 +122,9 @@ func Status(ctx context.Context, args []string, std IO, o Options) int {
 	first := max(len(snap.log)-shownTransitions, 0)
 	shown := snap.log[first:]
 	switch {
+	case following:
+		view, err := statusView(snap, shown, first, edges, p.flag("json"))
+		return followRun(ctx, st, snap, view, err, p.flag("json"), std, flags)
 	case p.flag("json"):
 		view := statusJSON(snap, shown, first, edges)
 		if mermaid {
@@ -237,16 +247,7 @@ func statusJSON(s snapshot, shown []loggedTransition, first int, edges *simulate
 	v.Set("providers", providers)
 	transitions := make([]any, 0, len(shown))
 	for i, lt := range shown {
-		t := format.NewObject()
-		t.Set("seq", first+i+1)
-		t.Set("stage", stringOrNull(lt.stage))
-		t.Set("from", stringOrNull(lt.t.From))
-		t.Set("to", lt.t.To)
-		t.Set("event", lt.t.Event)
-		t.Set("outcome", stringOrNull(lt.t.Outcome))
-		t.Set("actor", lt.t.Actor)
-		t.Set("at", isoOrNull(lt.t.At))
-		transitions = append(transitions, t)
+		transitions = append(transitions, transitionJSON(first+i+1, lt))
 	}
 	v.Set("transitions", transitions)
 	if edges != nil {
@@ -310,21 +311,42 @@ func statusText(s snapshot, shown []loggedTransition, first int, edges *simulate
 	}
 	out = append(out, "", "transitions (last "+strconv.Itoa(len(shown))+" of "+strconv.Itoa(len(s.log))+"):")
 	for i, lt := range shown {
-		stage := lt.stage
-		if stage == "" {
-			stage = "run"
-		}
-		outcome := ""
-		if lt.t.Outcome != "" {
-			outcome = " [" + p(lt.t.Outcome) + "]"
-		}
-		out = append(out, "  "+strconv.Itoa(first+i+1)+" "+p(stage)+": "+p(orDash(lt.t.From))+" → "+p(lt.t.To)+" "+
-			p(lt.t.Event)+outcome+" "+p(lt.t.Actor))
+		out = append(out, transitionLine(first+i+1, lt))
 	}
 	if edges != nil {
 		out = append(out, "", "edges: "+strconv.Itoa(len(edges.Taken))+"/"+strconv.Itoa(len(edges.Taken)+len(edges.Untaken)))
 	}
 	return strings.Join(out, "\n") + "\n"
+}
+
+// transitionJSON is the --json object of the transition numbered seq.
+func transitionJSON(seq int, lt loggedTransition) *format.Object {
+	t := format.NewObject()
+	t.Set("seq", seq)
+	t.Set("stage", stringOrNull(lt.stage))
+	t.Set("from", stringOrNull(lt.t.From))
+	t.Set("to", lt.t.To)
+	t.Set("event", lt.t.Event)
+	t.Set("outcome", stringOrNull(lt.t.Outcome))
+	t.Set("actor", lt.t.Actor)
+	t.Set("at", isoOrNull(lt.t.At))
+	return t
+}
+
+// transitionLine is the text line, without its line feed, of the transition
+// numbered seq, every value made printable.
+func transitionLine(seq int, lt loggedTransition) string {
+	p := Printable
+	stage := lt.stage
+	if stage == "" {
+		stage = "run"
+	}
+	outcome := ""
+	if lt.t.Outcome != "" {
+		outcome = " [" + p(lt.t.Outcome) + "]"
+	}
+	return "  " + strconv.Itoa(seq) + " " + p(stage) + ": " + p(orDash(lt.t.From)) + " → " + p(lt.t.To) + " " +
+		p(lt.t.Event) + outcome + " " + p(lt.t.Actor)
 }
 
 // orDash is s, or "-" when it is empty.

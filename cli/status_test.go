@@ -172,6 +172,8 @@ func TestStatusNeverWrites(t *testing.T) {
 		{"status", fx.gated, "--store", memDSN, "--mermaid"},
 		{"status", fx.done, "--store", memDSN, "--json"},
 		{"status", fx.done, "--store", memDSN},
+		{"status", fx.done, "--store", memDSN, "--follow"},
+		{"status", fx.done, "--store", memDSN, "--follow", "--json"},
 	} {
 		if r := cliWith(t, o, argv...); r.code != 0 {
 			t.Errorf("%q: %+v", argv, r)
