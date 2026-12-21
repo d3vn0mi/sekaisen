@@ -47,6 +47,16 @@ type Options struct {
 	BusyTimeout time.Duration
 }
 
+// ErrNotCreated is the error, by errors.Is, of Attach and Inspect on a file
+// that does not exist or holds no sekaisen tables yet: nothing has Opened it.
+var ErrNotCreated = errors.New("sqlitestore: not created")
+
+// notCreated is an ErrNotCreated with its own words.
+type notCreated struct{ msg string }
+
+func (e notCreated) Error() string      { return e.msg }
+func (notCreated) Is(target error) bool { return target == ErrNotCreated }
+
 // Store is the SQLite store for one file (or ":memory:"). It owns its *sql.DB
 // and closes it in Close.
 type Store struct {
@@ -210,7 +220,7 @@ func attachTo(ctx context.Context, path string, o Options, timeout time.Duration
 	}
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("sqlitestore: %s does not exist; the program that owns it must Open it first", path)
+			return nil, notCreated{fmt.Sprintf("sqlitestore: %s does not exist; the program that owns it must Open it first", path)}
 		}
 		return nil, fmt.Errorf("sqlitestore: %s: stat %s: %w", verb, path, err)
 	}
@@ -255,7 +265,7 @@ func attachTo(ctx context.Context, path string, o Options, timeout time.Duration
 	}
 	switch {
 	case current == 0:
-		return nil, fmt.Errorf("sqlitestore: %s holds no sekaisen tables; the program that owns it must Open it first", path)
+		return nil, notCreated{fmt.Sprintf("sqlitestore: %s holds no sekaisen tables; the program that owns it must Open it first", path)}
 	case recorded == "":
 		return nil, errForeign(path)
 	case current < latest:

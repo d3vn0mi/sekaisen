@@ -480,3 +480,26 @@ func TestHarness(t *testing.T) {
 		}
 	}
 }
+
+// A schema that is not there, or holds no sekaisen tables, is ErrNotCreated
+// to Inspect, with the words it always had.
+func TestNotCreated(t *testing.T) {
+	ctx := testCtx(t)
+	missing := randomName(t, "t_")
+	if _, err := inspect(pgPool(t), missing, ""); !errors.Is(err, pgstore.ErrNotCreated) ||
+		err.Error() != "pgstore: schema "+missing+" does not exist; the program that owns it must Open it first" {
+		t.Errorf("a missing schema: %v", err)
+	}
+	empty := newSchema(t)
+	if _, err := pgPool(t).Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+pgx.Identifier{empty}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inspect(pgPool(t), empty, ""); !errors.Is(err, pgstore.ErrNotCreated) ||
+		err.Error() != "pgstore: schema "+empty+" holds no sekaisen tables; the program that owns it must Open it first" {
+		t.Errorf("an empty schema: %v", err)
+	}
+	open(t, empty, harnessA)
+	if _, err := attach(pgPool(t), empty, "other@host", adminRole()); err == nil || errors.Is(err, pgstore.ErrNotCreated) {
+		t.Errorf("another harness: %v", err)
+	}
+}

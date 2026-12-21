@@ -60,6 +60,16 @@ type Options struct {
 	Owner string
 }
 
+// ErrNotCreated is the error, by errors.Is, of Attach and Inspect on a schema
+// that does not exist or holds no sekaisen tables yet: nothing has Opened it.
+var ErrNotCreated = errors.New("pgstore: not created")
+
+// notCreated is an ErrNotCreated with its own words.
+type notCreated struct{ msg string }
+
+func (e notCreated) Error() string      { return e.msg }
+func (notCreated) Is(target error) bool { return target == ErrNotCreated }
+
 // Store is the PostgreSQL store of one schema. The pool stays the host's.
 //
 // No row is shared across schemas, but two things are database-wide and need
@@ -260,7 +270,7 @@ func attachTo(ctx context.Context, pool *pgxpool.Pool, o Options, inspect bool) 
 		return nil, fmt.Errorf("pgstore: %s: look for schema: %w", verb, err)
 	}
 	if !exists {
-		return nil, fmt.Errorf("pgstore: schema %s does not exist; the program that owns it must Open it first", o.Schema)
+		return nil, notCreated{fmt.Sprintf("pgstore: schema %s does not exist; the program that owns it must Open it first", o.Schema)}
 	}
 	if inspect && o.Owner == "" {
 		err = checkOwners(ctx, tx, o.Schema)
@@ -277,7 +287,7 @@ func attachTo(ctx context.Context, pool *pgxpool.Pool, o Options, inspect bool) 
 	}
 	switch {
 	case current == 0:
-		return nil, fmt.Errorf("pgstore: schema %s holds no sekaisen tables; the program that owns it must Open it first", o.Schema)
+		return nil, notCreated{fmt.Sprintf("pgstore: schema %s holds no sekaisen tables; the program that owns it must Open it first", o.Schema)}
 	case current < latest:
 		return nil, fmt.Errorf("pgstore: schema %s is at version %d, older than this sekaisen's version %d; the program that owns it must Open it to migrate", o.Schema, current, latest)
 	case current > latest:

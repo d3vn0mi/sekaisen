@@ -3,6 +3,8 @@ package sqlitestore
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -163,5 +165,48 @@ func TestHarness(t *testing.T) {
 		if got := st.Harness(); got != "demo@host-a" {
 			t.Errorf("%s: Harness() = %q", name, got)
 		}
+	}
+}
+
+// A file that is not there, or holds no sekaisen tables, is ErrNotCreated to
+// Attach and Inspect, with the words it always had.
+func TestNotCreated(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.db")
+	empty := filepath.Join(dir, "empty.db")
+	db, err := sql.Open("sqlite", empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE other (x INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if err := os.Chmod(empty, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{missing, empty} {
+		for name, open := range map[string]func() (*Store, error){
+			"Inspect": func() (*Store, error) { return Inspect(ctx, path, Options{}) },
+			"Attach":  func() (*Store, error) { return Attach(ctx, path, Options{Harness: "h"}) },
+		} {
+			_, err := open()
+			if !errors.Is(err, ErrNotCreated) || !strings.HasPrefix(err.Error(), "sqlitestore: "+path+" ") {
+				t.Errorf("%s %s: %v", name, filepath.Base(path), err)
+			}
+		}
+	}
+	created := filepath.Join(dir, "created.db")
+	s, err := Open(ctx, created, Options{Harness: "h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	if _, err := Inspect(ctx, created, Options{Harness: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Attach(ctx, created, Options{Harness: "other"}); err == nil || errors.Is(err, ErrNotCreated) {
+		t.Errorf("another harness: %v", err)
 	}
 }
