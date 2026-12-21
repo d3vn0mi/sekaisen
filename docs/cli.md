@@ -37,7 +37,7 @@ commands:
                              (each path at most --max-steps ticks, 200 by default)
   runs --store <dsn> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
                              list runs, most recently updated first
-  status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid]
+  status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow]
                              show one run (read in a read-only transaction)
   serve --config <file>      run the engine as a service
   pipelines --control <socket> [--json]
@@ -270,7 +270,7 @@ as repeated options or joined by commas (`--status working,input_required`); a w
 ## `status`
 
 ```text
-usage: sekaisen status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid]
+usage: sekaisen status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow]
 ```
 
 Shows one run: its header, the live stage run, the gate it waits at, the provider of each stage run
@@ -318,6 +318,32 @@ A run the store does not hold is `run <run_id> not found`, exit 1. `--mermaid` f
 definition is not in the store, or does not load, is
 `<schema>: error store the definition <hash> of run <run_id> is not in the store`, or
 `... cannot be loaded: <why>`, exit 1. It exits 0 otherwise.
+
+### Following a run
+
+`--follow` prints the status, then waits for the run to end. Every second it reads the run and its
+log again, in one read-only transaction, and prints each transition it has not printed yet as one
+line of the `transitions` section's format, numbered on from the status's:
+
+```text
+  <seq> <stage, or run>: <from, or -> → <to> <event>[ [<outcome>]] <actor>
+```
+
+With `--json` it prints JSON lines instead: the status object on one line, then one line per
+transition holding the object `transitions` holds (`seq`, `stage`, `from`, `to`, `event`, `outcome`,
+`actor`, `at`). `--follow` with `--mermaid` is a usage error,
+`sekaisen: --follow cannot be used with --mermaid`, exit 2.
+
+It exits 0 once the run is `completed`, `failed` or `canceled`, after the transitions of the read that
+found it so; a run that has already ended prints the status and exits 0 at once. `SIGINT` or `SIGTERM`
+before the run ends stops it with exit 130, so a script waiting for a run can tell the two apart. A
+read that fails while following ends it with the line a failed read prints, exit 1.
+
+On PostgreSQL ids are not given in commit order, so a transition that commits late can have a lower
+id than one already printed. `--follow` remembers which transitions it has printed, not the highest
+id, and prints the late one when it appears: lines are in the order the command saw them, and `seq`
+counts lines. On SQLite transactions commit in id order. It works the same on both stores and never
+waits on PostgreSQL's `NOTIFY` channel.
 
 ## `serve`
 

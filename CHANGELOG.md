@@ -18,6 +18,9 @@ a new `format` number.
   with JSON on stdout and its exit status. `serve` reads the hooks once, at start.
 - `host.StageCtx.Stages`: every completed stage's latest fields, keyed by stage id, a fresh copy on
   each call.
+- `sekaisen status --follow`: after the status, prints each transition the run gains as it commits,
+  until the run ends (exit 0) or a signal stops it (exit 130); `--json` makes it JSON lines. It reads
+  the store again every second, the same way on PostgreSQL and SQLite.
 
 ## [0.1.0-rc.3] - 2026-12-21
 

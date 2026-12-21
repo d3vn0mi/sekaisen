@@ -405,7 +405,7 @@ gateway.
 | `sekaisen simulate <file> --script <yaml>` | Runs a scripted simulation on a virtual clock and prints the transition log and coverage |
 | `sekaisen simulate <file> --explore` | Walks every path up to a bound |
 | `sekaisen runs --store <dsn\|sqlite:path>` | Lists the runs a PostgreSQL schema or SQLite file holds, read only |
-| `sekaisen status <run_id> --store <dsn\|sqlite:path>` | Shows one run, read only |
+| `sekaisen status <run_id> --store <dsn\|sqlite:path> [--follow]` | Shows one run, read only; `--follow` prints each new transition until the run ends |
 | `sekaisen serve --config <file>` | Runs the engine as a service beside an OpenClaw gateway |
 | `sekaisen pipelines \| start \| cancel \| resolve \| reload --control <socket>` | Lists the pipelines of a running `serve`, starts, cancels and answers runs, and reloads the pipelines folder |
 | `sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]` | Serves `stage_complete` and `stage_progress` to an agent over MCP on stdio (PostgreSQL) |
