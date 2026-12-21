@@ -173,5 +173,6 @@ new one of its own kind ([the CLI](cli.md#copy-store)). To move a program:
    flight is still accepted.
 
 The copy is written in one transaction and compared with the source before it commits, so a failed
-copy leaves the new store empty. The old store is not changed; keep it until the new one has run.
+copy writes no row; a new store it created is left created and empty. A new store that already holds
+runs is refused without being changed. The old store is not changed; keep it until the new one has run.
 

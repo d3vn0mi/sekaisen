@@ -21,7 +21,7 @@ import (
 
 func copyOf(t *testing.T, src, dst store.Store) Counts {
 	t.Helper()
-	snap, err := Read(context.Background(), src, copytest.Now)
+	snap, err := Read(context.Background(), src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,8 @@ func copyOf(t *testing.T, src, dst store.Store) Counts {
 	return snap.Counts()
 }
 
-var wantCounts = Counts{Runs: 3, StageRuns: 6, Transitions: 8, Gates: 2, Limits: 1, Definitions: 2}
+// wantCounts is what Fill holds: every limit, the ended one too.
+var wantCounts = Counts{Runs: 3, StageRuns: 6, Transitions: 8, Gates: 2, Limits: 2, Definitions: 2}
 
 // Every row a memstore holds, copied into another: the same contents in the
 // same order, the definition no run pins left out.
@@ -91,7 +92,7 @@ func TestCopyRefusesADestinationWithRuns(t *testing.T) {
 		return err
 	})
 	before := copytest.Read(t, dst)
-	snap, err := Read(context.Background(), src, copytest.Now)
+	snap, err := Read(context.Background(), src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,20 +102,88 @@ func TestCopyRefusesADestinationWithRuns(t *testing.T) {
 	copytest.Same(t, before, copytest.Read(t, dst))
 }
 
-// A destination an engine has started on holds definitions and limits:
-// copied into, keeping the later pause.
-func TestCopyIntoAStartedEngine(t *testing.T) {
-	src, dst := memstore.New(), memstore.New()
+// A destination that holds a definition and nothing else is copied into;
+// one that holds a limit, even an ended one, is refused like one that holds a
+// run, and Empty says so before anything is written.
+func TestCopyIntoAStoreWithAStoredDefinition(t *testing.T) {
+	src := memstore.New()
 	copytest.Fill(t, src)
-	copytest.InTx(t, dst, func(ctx context.Context, tx store.Tx) error {
-		if err := tx.PutDefinition(ctx, store.Definition{PipelineID: "p", Hash: "h1", Version: 1, Source: []byte("format: 1\n"),
-			Briefs: map[string][]byte{"b.md": {0xff, 'x'}}, LoadedAt: copytest.MS(1_700_000_000_000)}); err != nil {
-			return err
-		}
-		return tx.PutLimit(ctx, store.Limit{Scope: "provider", Key: "prov", PausedUntil: copytest.MS(1_700_000_900_000), Reason: "sooner", SetAt: copytest.Now})
+	def := memstore.New()
+	copytest.InTx(t, def, func(ctx context.Context, tx store.Tx) error {
+		return tx.PutDefinition(ctx, store.Definition{PipelineID: "p", Hash: "h1", Version: 1, Source: []byte("format: 1\n"),
+			Briefs: map[string][]byte{"b.md": {0xff, 'x'}}, LoadedAt: copytest.MS(1_700_000_000_000)})
 	})
-	copyOf(t, src, dst)
-	copytest.Same(t, copytest.Read(t, src), copytest.Read(t, dst))
+	if err := Empty(context.Background(), def); err != nil {
+		t.Fatalf("Empty: %v", err)
+	}
+	copyOf(t, src, def)
+	copytest.Same(t, copytest.Read(t, src), copytest.Read(t, def))
+
+	paused := memstore.New()
+	copytest.InTx(t, paused, func(ctx context.Context, tx store.Tx) error {
+		return tx.PutLimit(ctx, store.Limit{Scope: "provider", Key: "x", PausedUntil: copytest.MS(1), Reason: "long ended", SetAt: copytest.MS(0)})
+	})
+	if err := Empty(context.Background(), paused); !errors.Is(err, ErrNotEmpty) {
+		t.Errorf("Empty with a limit: %v", err)
+	}
+	snap, err := Read(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(context.Background(), paused, snap); !errors.Is(err, ErrNotEmpty) {
+		t.Errorf("Write with a limit: %v", err)
+	}
+	if err := Empty(context.Background(), src); !errors.Is(err, ErrNotEmpty) {
+		t.Errorf("Empty with runs: %v", err)
+	}
+}
+
+// field finds a difference in every kind of value a row holds, and lets
+// pass only what the store assigns, a finer time than a millisecond and an
+// empty value against a nil one.
+func TestFieldSeesEveryKindOfValue(t *testing.T) {
+	base := store.StageRun{ID: "s", CreatedAt: copytest.MS(5), Runtime: &store.Runtime{Provider: "p"}, Fields: []byte(`{}`)}
+	g := store.Gate{StageRunID: "s", Prompt: str("x"), Outcomes: []string{"a"}}
+	d := store.Definition{PipelineID: "p", Briefs: map[string][]byte{"b": {1}}, Version: 1}
+	for _, c := range []struct {
+		name string
+		a, b any
+		want string
+	}{
+		{"a time", base, with(base, func(s *store.StageRun) { s.CreatedAt = copytest.MS(6) }), "CreatedAt"},
+		{"a pointer's value", base, with(base, func(s *store.StageRun) { s.Runtime = &store.Runtime{Provider: "q"} }), "Runtime"},
+		{"a nil pointer", base, with(base, func(s *store.StageRun) { s.Runtime = nil }), "Runtime"},
+		{"bytes", base, with(base, func(s *store.StageRun) { s.Fields = []byte(`{"a":1}`) }), "Fields"},
+		{"a prompt", g, store.Gate{StageRunID: "s", Prompt: str("y"), Outcomes: []string{"a"}}, "Prompt"},
+		{"an empty prompt", g, store.Gate{StageRunID: "s", Prompt: str(""), Outcomes: []string{"a"}}, "Prompt"},
+		{"a map's value", d, store.Definition{PipelineID: "p", Briefs: map[string][]byte{"b": {2}}, Version: 1}, "Briefs"},
+		{"a definition's own version", d, store.Definition{PipelineID: "p", Briefs: map[string][]byte{"b": {1}}, Version: 2}, "Version"},
+		{"the store's numbering", base, with(base, func(s *store.StageRun) { s.Version, s.InsertSeq = 9, 9 }), ""},
+		{"a finer time", base, with(base, func(s *store.StageRun) { s.CreatedAt = s.CreatedAt.Add(time.Microsecond) }), ""},
+		{"empty and nil", g, store.Gate{StageRunID: "s", Prompt: str("x"), Outcomes: []string{"a"}}, ""},
+		{"an empty map", store.Definition{Briefs: map[string][]byte{}}, store.Definition{}, ""},
+	} {
+		if got := field(c.a, c.b); got != c.want {
+			t.Errorf("%s: field = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func with(sr store.StageRun, change func(*store.StageRun)) store.StageRun {
+	change(&sr)
+	return sr
+}
+
+func str(s string) *string { return &s }
+
+// The check sees stage runs that the destination numbers in another order,
+// even when no listing by time shows it.
+func TestDiffSeesInsertOrder(t *testing.T) {
+	a := &Snapshot{stageRuns: []store.StageRun{{ID: "x", InsertSeq: 1, CreatedAt: copytest.MS(1)}, {ID: "y", InsertSeq: 2, CreatedAt: copytest.MS(2)}}}
+	b := &Snapshot{stageRuns: []store.StageRun{{ID: "x", InsertSeq: 7, CreatedAt: copytest.MS(1)}, {ID: "y", InsertSeq: 5, CreatedAt: copytest.MS(2)}}}
+	if got := diff(a, b); got != "stage runs in another insert order: y before x" {
+		t.Errorf("diff = %q", got)
+	}
 }
 
 // failing is a store whose transactions fail AppendTransition from the
@@ -160,7 +229,7 @@ func (t failingTx) AppendTransition(ctx context.Context, tr store.Transition) (i
 func TestCopyFailsWhole(t *testing.T) {
 	src := memstore.New()
 	copytest.Fill(t, src)
-	snap, err := Read(context.Background(), src, copytest.Now)
+	snap, err := Read(context.Background(), src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,8 +249,9 @@ func TestCopyFailsWhole(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("Write: %v, want %q", err, c.want)
 			}
-			if got := copytest.Read(t, dst); len(got.Runs) != 0 || len(got.StageRuns) != 0 || len(got.Limits) != 0 {
-				t.Errorf("the destination holds %+v", got)
+			copytest.Same(t, copytest.Contents{}, copytest.Read(t, dst))
+			if err := Empty(context.Background(), dst); err != nil {
+				t.Errorf("Empty after a failed copy: %v", err)
 			}
 		})
 	}
@@ -225,7 +295,7 @@ func TestEngineCarriesOnFromACopy(t *testing.T) {
 	}
 
 	dst := openSQLite(t)
-	snap, err := Read(ctx, src, time.Now())
+	snap, err := Read(ctx, src)
 	if err != nil {
 		t.Fatal(err)
 	}

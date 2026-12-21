@@ -22,8 +22,13 @@ import (
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
-// ErrNotEmpty is a destination that already holds a run.
-var ErrNotEmpty = errors.New("the destination holds runs; copy-store writes only to an empty store")
+// ErrNotEmpty is a destination that already holds a run or a limit.
+var ErrNotEmpty = errors.New("the destination holds runs or scheduler pauses; copy-store writes only to an empty store")
+
+// everLimits is the time limits are listed after: before any pause, so a
+// copy holds every limit, the ended ones too, whatever the clock of the
+// machine that copies.
+var everLimits = time.Unix(0, 0).UTC()
 
 // Counts is how many rows of each kind a copy holds.
 type Counts struct {
@@ -32,7 +37,6 @@ type Counts struct {
 
 // Snapshot is what Read read of a store.
 type Snapshot struct {
-	now  time.Time
 	defs []store.Definition
 	// runs in ListRuns order.
 	runs []store.Run
@@ -54,20 +58,41 @@ func (s *Snapshot) Counts() Counts {
 }
 
 // Read reads every run of src, its stage runs with their gates, its
-// transitions, the definition version it is pinned to, and the limits whose
-// pause has not ended at now, in one transaction.
-func Read(ctx context.Context, src store.Store, now time.Time) (*Snapshot, error) {
+// transitions, the definition version it is pinned to, and every limit, in
+// one transaction.
+func Read(ctx context.Context, src store.Store) (*Snapshot, error) {
 	var s *Snapshot
 	err := src.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		var err error
-		s, err = readTx(ctx, tx, now)
+		s, err = readTx(ctx, tx)
 		return err
 	})
 	return s, err
 }
 
-func readTx(ctx context.Context, tx store.Tx, now time.Time) (*Snapshot, error) {
-	s := &Snapshot{now: now}
+// Empty is ErrNotEmpty when st holds a run or a limit, nil when it holds
+// neither: a store Write would copy into.
+func Empty(ctx context.Context, st store.Store) error {
+	return st.InTx(ctx, emptyTx)
+}
+
+func emptyTx(ctx context.Context, tx store.Tx) error {
+	runs, err := tx.ListRuns(ctx, store.RunFilter{Limit: 1})
+	if err != nil {
+		return err
+	}
+	limits, err := tx.Limits(ctx, everLimits)
+	if err != nil {
+		return err
+	}
+	if len(runs) > 0 || len(limits) > 0 {
+		return ErrNotEmpty
+	}
+	return nil
+}
+
+func readTx(ctx context.Context, tx store.Tx) (*Snapshot, error) {
+	s := &Snapshot{}
 	runs, err := tx.ListRuns(ctx, store.RunFilter{Limit: math.MaxInt})
 	if err != nil {
 		return nil, err
@@ -105,10 +130,21 @@ func readTx(ctx context.Context, tx store.Tx, now time.Time) (*Snapshot, error) 
 			s.gates = append(s.gates, g)
 		}
 	}
-	if s.limits, err = tx.Limits(ctx, now); err != nil {
+	if s.limits, err = tx.Limits(ctx, everLimits); err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+// bySeq is the ids of stageRuns in InsertSeq order.
+func bySeq(stageRuns []store.StageRun) []string {
+	sorted := slices.Clone(stageRuns)
+	slices.SortStableFunc(sorted, func(a, b store.StageRun) int { return compareInt(a.InsertSeq, b.InsertSeq) })
+	ids := make([]string, len(sorted))
+	for i, sr := range sorted {
+		ids[i] = sr.ID
+	}
+	return ids
 }
 
 func compareInt(a, b int64) int {
@@ -122,22 +158,18 @@ func compareInt(a, b int64) int {
 }
 
 // Write puts s into dst in one transaction: ErrNotEmpty when dst holds a
-// run, the store's error when a write fails, and an error naming the row and
-// the field when dst, read back, does not hold what s holds. On any error
-// nothing is written.
+// run or a limit, the store's error when a write fails, and an error naming
+// the row and the field when dst, read back, does not hold what s holds. On
+// any error nothing is written.
 func Write(ctx context.Context, dst store.Store, s *Snapshot) error {
 	return dst.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		held, err := tx.ListRuns(ctx, store.RunFilter{Limit: 1})
-		if err != nil {
+		if err := emptyTx(ctx, tx); err != nil {
 			return err
-		}
-		if len(held) > 0 {
-			return ErrNotEmpty
 		}
 		if err := writeTx(ctx, tx, s); err != nil {
 			return err
 		}
-		back, err := readTx(ctx, tx, s.now)
+		back, err := readTx(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -211,6 +243,14 @@ func diff(a, b *Snapshot) string {
 	for i := range a.stageRuns {
 		if f := field(a.stageRuns[i], b.stageRuns[i]); f != "" {
 			return fmt.Sprintf("stage run %s: %s", a.stageRuns[i].ID, f)
+		}
+	}
+	// InsertSeq is the store's own, but its order is not: some reads take
+	// the first inserted row.
+	sa, sb := bySeq(a.stageRuns), bySeq(b.stageRuns)
+	for i := range sa {
+		if sa[i] != sb[i] {
+			return fmt.Sprintf("stage runs in another insert order: %s before %s", sb[i], sa[i])
 		}
 	}
 	for i := range a.transitions {

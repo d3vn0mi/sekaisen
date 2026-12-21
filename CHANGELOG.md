@@ -22,9 +22,11 @@ a new `format` number.
   until the run ends (exit 0) or a signal stops it (exit 130); `--json` makes it JSON lines. It reads
   the store again every second, the same way on PostgreSQL and SQLite.
 - `sekaisen copy-store --from <store> --to <store>`: copies every run, stage run, gate, transition,
-  scheduler pause in force and pinned definition of one store into an empty one, PostgreSQL to SQLite
-  or SQLite to PostgreSQL, in one transaction checked against the source before it commits.
+  scheduler pause and pinned definition of one store into an empty one, PostgreSQL to SQLite or SQLite
+  to PostgreSQL, in one transaction checked against the source before it commits.
 - `Harness()` on `*pgstore.Store` and `*sqlitestore.Store`: the harness a schema or file is bound to.
+- `pgstore.ErrNotCreated` and `sqlitestore.ErrNotCreated`: `Attach` and `Inspect` on a schema or file
+  that does not exist or holds no sekaisen tables return an error that matches it.
 
 ## [0.1.0-rc.3] - 2026-12-21
 

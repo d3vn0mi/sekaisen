@@ -2,11 +2,13 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/d3vn0mi/sekaisen/internal/pgdsn"
@@ -29,13 +31,14 @@ var copyStoreOptions = optionSet{
 type harnessBound interface{ Harness() string }
 
 // CopyStore copies every run of the store --from names, with its stage runs,
-// gates, transitions and pinned definition, and the limits in force, into the
-// store --to names, which must hold no run: read in one read-only transaction,
-// written in one transaction and compared with the source before it commits.
-// The destination is opened for writing (created when missing) and bound to
-// the source's harness. It prints one line of counts and exits 0; 1 when a
-// store cannot be opened, read or written, the destination holds runs or the
-// copy differs from the source, with nothing written; 2 on a usage error.
+// gates, transitions and pinned definition, and every limit, into the store
+// --to names, which must hold no run and no limit: read in one read-only
+// transaction, written in one transaction and compared with the source before
+// it commits. A destination that exists is read first and refused before
+// anything opens it for writing; one that does not is created, bound to the
+// source's harness. It prints one line of counts and exits 0; 1 when a store
+// cannot be opened, read or written, the destination is not empty or the copy
+// differs from the source, with no row written; 2 on a usage error.
 func CopyStore(ctx context.Context, args []string, std IO, o Options) int {
 	c := command{usage: copyStoreUsage, std: std}
 	p, code, done := c.parse(args, copyStoreOptions)
@@ -74,13 +77,20 @@ func CopyStore(ctx context.Context, args []string, std IO, o Options) int {
 	case sameStore(fromSQLite, fromPath, toSQLite, toPath, from, to):
 		return c.usageError("sekaisen: --from and --to name the same store")
 	}
-	if !toSQLite {
-		hasPassword, err := pgdsn.HasPassword(to.DSN)
+	for _, side := range []struct {
+		flag     string
+		f        StoreFlags
+		isSQLite bool
+	}{{"--from", from, fromSQLite}, {"--to", to, toSQLite}} {
+		if side.isSQLite {
+			continue
+		}
+		hasPassword, err := pgdsn.HasPassword(side.f.DSN)
 		if err != nil {
-			return emit(std.Err, storePrefix(to)+pgdsn.ErrUnreadable.Error()+"\n", 1)
+			return emit(std.Err, storePrefix(side.f)+pgdsn.ErrUnreadable.Error()+"\n", 1)
 		}
 		if hasPassword {
-			return c.usageError(refusedStoreLine)
+			return c.usageError("sekaisen: " + side.flag + " carries a password; give it through PGPASSWORD, a passfile (PGPASSFILE) or peer authentication instead")
 		}
 	}
 
@@ -94,7 +104,7 @@ func CopyStore(ctx context.Context, args []string, std IO, o Options) int {
 	if !ok {
 		return emit(std.Err, fromPrefix+"the source does not say which harness it is bound to\n", 1)
 	}
-	snap, err := storecopy.Read(ctx, src, time.Now())
+	snap, err := storecopy.Read(ctx, src)
 	if err != nil {
 		return emit(std.Err, fromPrefix+openError(err, from.DSN)+"\n", 1)
 	}
@@ -114,18 +124,32 @@ func CopyStore(ctx context.Context, args []string, std IO, o Options) int {
 		strconv.Itoa(n.Definitions)+" definitions\n", 0)
 }
 
-// sameStore reports whether the two sides name one store: the same SQLite
-// file, or the same connection string and schema.
+// sameStore reports whether the two sides name one store: one SQLite file
+// however its paths are spelled (through links too), or one schema of one
+// database on one server however the connection strings are spelled.
 func sameStore(fromSQLite bool, fromPath string, toSQLite bool, toPath string, from, to StoreFlags) bool {
 	if fromSQLite != toSQLite {
 		return false
 	}
 	if fromSQLite {
-		a, errA := filepath.Abs(fromPath)
-		b, errB := filepath.Abs(toPath)
-		return errA == nil && errB == nil && a == b
+		a, errA := os.Stat(fromPath)
+		b, errB := os.Stat(toPath)
+		if errA == nil && errB == nil {
+			return os.SameFile(a, b)
+		}
+		absA, errA := filepath.Abs(fromPath)
+		absB, errB := filepath.Abs(toPath)
+		return errA == nil && errB == nil && absA == absB
 	}
-	return from.DSN == to.DSN && from.Schema == to.Schema
+	if from.Schema != to.Schema {
+		return false
+	}
+	a, errA := pgconn.ParseConfig(from.DSN)
+	b, errB := pgconn.ParseConfig(to.DSN)
+	if errA != nil || errB != nil {
+		return from.DSN == to.DSN
+	}
+	return a.Host == b.Host && a.Port == b.Port && a.Database == b.Database
 }
 
 // sidePrefix starts each line about one side: its SQLite path, or its
@@ -137,19 +161,27 @@ func sidePrefix(f StoreFlags, isSQLite bool, path string) string {
 	return storePrefix(f)
 }
 
-// openDestination opens the store to write the copy into, bound to harness:
-// sqlitestore.Open on the path, which creates the file, or pgstore.Open on
-// the schema, which creates or migrates it, over a pool of the connection
-// string. Opening gets openTimeout.
+// openDestination opens the store to write the copy into, bound to harness.
+// A store that exists is first read with Inspect, which changes nothing: one
+// that holds a run or a limit is storecopy.ErrNotEmpty, and one Inspect
+// refuses (another schema version, say) is refused, before Open could
+// migrate it or record anything. Then Open: sqlitestore.Open on the path,
+// which creates the file, or pgstore.Open on the schema, which creates it,
+// over a pool of the connection string. Opening gets openTimeout.
 func openDestination(ctx context.Context, f StoreFlags, isSQLite bool, path, harness string) (store.Store, func(), error) {
 	octx, cancel := context.WithTimeout(ctx, openTimeout)
 	defer cancel()
 	if isSQLite {
+		if err := checkEmpty(octx, func() (store.Store, error) { return sqlitestore.Inspect(octx, path, sqlitestore.Options{}) }); err != nil {
+			return nil, nil, err
+		}
 		st, err := sqlitestore.Open(octx, path, sqlitestore.Options{Harness: harness})
 		if err != nil {
 			return nil, nil, err
 		}
-		return st, func() { _ = st.Close() }, nil
+		return st, func() {
+			_ = st.Close() // the copy has committed or rolled back: nothing is left to flush
+		}, nil
 	}
 	cfg, err := pgxpool.ParseConfig(f.DSN)
 	if err != nil {
@@ -158,6 +190,12 @@ func openDestination(ctx context.Context, f StoreFlags, isSQLite bool, path, har
 	cfg.MaxConns, cfg.MinConns = 2, 0
 	pool, err := pgxpool.NewWithConfig(octx, cfg)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkEmpty(octx, func() (store.Store, error) {
+		return pgstore.Inspect(octx, pool, pgstore.Options{Schema: f.Schema})
+	}); err != nil {
+		pool.Close()
 		return nil, nil, err
 	}
 	st, err := pgstore.Open(octx, pool, pgstore.Options{Schema: f.Schema, Harness: harness})
@@ -169,6 +207,23 @@ func openDestination(ctx context.Context, f StoreFlags, isSQLite bool, path, har
 		_ = st.Close() // only marks the store closed
 		pool.Close()
 	}, nil
+}
+
+// checkEmpty inspects a destination with inspect: nil when it has not been
+// created or holds no run and no limit, storecopy.ErrNotEmpty when it holds
+// one, and inspect's error otherwise.
+func checkEmpty(ctx context.Context, inspect func() (store.Store, error)) error {
+	st, err := inspect()
+	if errors.Is(err, sqlitestore.ErrNotCreated) || errors.Is(err, pgstore.ErrNotCreated) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = st.Close() // read only: nothing to flush
+	}()
+	return storecopy.Empty(ctx, st)
 }
 
 // destinationError is the text of openDestination's error: a SQLite

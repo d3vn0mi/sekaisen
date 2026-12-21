@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -69,8 +70,39 @@ func TestCopyStoreSQLite(t *testing.T) {
 
 	again := cliWith(t, Options{}, "copy-store", "--from", "sqlite:"+from, "--to", "sqlite:"+to)
 	if again.code != 1 || again.out != "" ||
-		again.err != to+": error store the destination holds runs; copy-store writes only to an empty store\n" {
+		again.err != to+": error store the destination holds runs or scheduler pauses; copy-store writes only to an empty store\n" {
 		t.Errorf("a second copy: %+v", again)
+	}
+}
+
+// A destination that exists is read before it is opened for writing: one
+// that holds runs is refused as such, though it is bound to another harness
+// (which Open would refuse first), and keeps its file as it was.
+func TestCopyStoreChecksBeforeOpening(t *testing.T) {
+	from, _ := sqliteFixture(t)
+	to := filepath.Join(t.TempDir(), "busy.db")
+	busy, err := sqlitestore.Open(context.Background(), to, sqlitestore.Options{Harness: "other@host"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := busy.InTx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		_, err := tx.InsertRun(ctx, store.Run{ID: "mine", PipelineID: "p", DefHash: "h", Status: store.RunWorking, CreatedAt: fixtureStart, UpdatedAt: fixtureStart})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = busy.Close()
+	before, err := os.ReadFile(to) //nolint:gosec // the test's own temporary file
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := cliWith(t, Options{}, "copy-store", "--from", "sqlite:"+from, "--to", "sqlite:"+to)
+	if r.code != 1 || r.err != to+": error store the destination holds runs or scheduler pauses; copy-store writes only to an empty store\n" {
+		t.Errorf("got %+v", r)
+	}
+	after, err := os.ReadFile(to) //nolint:gosec // the test's own temporary file
+	if err != nil || string(after) != string(before) {
+		t.Errorf("the destination changed: %v", err)
 	}
 }
 
@@ -93,15 +125,37 @@ func TestCopyStoreUsage(t *testing.T) {
 			"sekaisen: --to-schema is PostgreSQL-only and cannot be used with a sqlite: store\n" + usage},
 		{[]string{"--from", a, "--to", "sqlite:" + filepath.Join(dir, ".", "a.db")}, "sekaisen: --from and --to name the same store\n" + usage},
 		{[]string{"--from", "host=h dbname=d", "--to", "host=h dbname=d"}, "sekaisen: --from and --to name the same store\n" + usage},
-		{[]string{"--from", "host=h dbname=d password=pw", "--to", b}, refusedStoreLine + "\n" + usage},
-		{[]string{"--from", a, "--to", "host=h dbname=d password=pw"}, refusedStoreLine + "\n" + usage},
+		{[]string{"--from", "host=h dbname=d", "--to", "postgres://h:5432/d"}, "sekaisen: --from and --to name the same store\n" + usage},
+		{[]string{"--from", "host=h dbname=d", "--to", "host=h dbname=d", "--to-schema", "other"}, ""},
+		{[]string{"--from", "host=h dbname=d password=pw", "--to", b},
+			"sekaisen: --from carries a password; give it through PGPASSWORD, a passfile (PGPASSFILE) or peer authentication instead\n" + usage},
+		{[]string{"--from", a, "--to", "host=h dbname=d password=pw"},
+			"sekaisen: --to carries a password; give it through PGPASSWORD, a passfile (PGPASSFILE) or peer authentication instead\n" + usage},
 		{[]string{"--from", "", "--to", b}, usage},
 		{[]string{"--from", a, "--to", ""}, usage},
 	} {
+		if c.err == "" {
+			continue // not a usage error: checked by the tests that connect
+		}
 		r := cli(t, append([]string{"copy-store"}, c.argv...)...)
 		if r.code != 2 || r.out != "" || r.err != c.err {
 			t.Errorf("%q: %+v\nwant %q", c.argv, r, c.err)
 		}
+	}
+	// One file reached through a linked folder is still the same store.
+	target := filepath.Join(dir, "real")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "s.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := cli(t, "copy-store", "--from", "sqlite:"+filepath.Join(target, "s.db"), "--to", "sqlite:"+filepath.Join(dir, "link", "s.db")); r.code != 2 ||
+		r.err != "sekaisen: --from and --to name the same store\n"+usage {
+		t.Errorf("through a link: %+v", r)
 	}
 	if r := cli(t, "copy-store", "--help"); r.code != 0 || r.out != usage {
 		t.Errorf("--help: %+v", r)
@@ -180,7 +234,7 @@ func TestCopyStorePostgres(t *testing.T) {
 		t.Errorf("the copy is bound to %q", h)
 	}
 	if c := cliWith(t, Options{}, "copy-store", "--from", "sqlite:"+file, "--to", admin, "--to-schema", back); c.code != 1 ||
-		c.err != back+": error store the destination holds runs; copy-store writes only to an empty store\n" {
+		c.err != back+": error store the destination holds runs or scheduler pauses; copy-store writes only to an empty store\n" {
 		t.Errorf("a second copy: %+v", c)
 	}
 }
@@ -207,7 +261,7 @@ func TestCopyEveryRowThroughPostgres(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = back.Close() })
 	for _, step := range []struct{ from, to store.Store }{{src, mid}, {mid, back}} {
-		snap, err := storecopy.Read(ctx, step.from, copytest.Now)
+		snap, err := storecopy.Read(ctx, step.from)
 		if err != nil {
 			t.Fatal(err)
 		}

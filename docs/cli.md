@@ -363,18 +363,20 @@ usage: sekaisen copy-store --from <dsn|sqlite:path> --to <dsn|sqlite:path> [--fr
 
 Copies everything one store holds into another: a PostgreSQL schema into a SQLite file, a SQLite file
 into a PostgreSQL schema, or either into a new one of its own kind. It copies every run, every stage
-run with its gate, every transition, the scheduler pauses still in force and the definition version
-each run is pinned to. A definition version no run is pinned to is left behind; an engine records its
-current versions when it starts.
+run with its gate, every transition, every scheduler pause (the ended ones too, which do nothing) and
+the definition version each run is pinned to. The engine records a definition version when it starts a
+run on it, so in a store the engine wrote every version is pinned by a run.
 
 - `--from` is read as `status` reads a store, in one read-only transaction: a PostgreSQL schema
   (`--from-schema`, `sekaisen` when absent, and `--from-owner`) or a `sqlite:` file.
-- `--to` is opened for writing, as an engine opens it: a PostgreSQL schema (`--to-schema`, `sekaisen`
-  when absent), created when it is missing, so the role needs the rights to create it; or a `sqlite:`
-  file, created when it is missing. It is bound to the harness the source is bound to.
-- The destination must hold no run. Everything is written in one transaction, then read back in that
-  transaction and compared with the source, field by field; a difference, or any failed write, rolls
-  the whole copy back.
+- `--to` must hold no run and no scheduler pause. When it exists it is first read, read-only, and
+  refused if it holds one, or if it cannot be read as it is (another schema version, say), before
+  anything opens it for writing. It is then opened as an engine opens it: a PostgreSQL schema
+  (`--to-schema`, `sekaisen` when absent), created when it is missing, so the role needs the rights to
+  create it; or a `sqlite:` file, created when it is missing. It is bound to the harness the source is
+  bound to.
+- Everything is written in one transaction, then read back in that transaction and compared with the
+  source, field by field; a difference, or any failed write, rolls the whole copy back.
 
 On success it prints one line and exits 0:
 
@@ -386,12 +388,17 @@ A row's version number, a stage run's insert order number and a transition's id 
 own, in the source's order. Times are kept to the millisecond when the destination is SQLite, which
 keeps no finer time.
 
-A password in either connection string is refused, as above. `--from-schema` or `--from-owner` with a
-`sqlite:` source, `--to-schema` with a `sqlite:` destination, and `--from` and `--to` naming the same
-store are usage errors, exit 2. A destination that holds runs is
-`<to>: error store the destination holds runs; copy-store writes only to an empty store`, exit 1; a
-store that cannot be opened, read or written is `<from or to>: error store <why>`, exit 1, where
-`<from or to>` is the schema's name or the SQLite path. Nothing is written when it exits 1.
+A password in either connection string is refused, as above, naming `--from` or `--to`. `--from-schema`
+or `--from-owner` with a `sqlite:` source, `--to-schema` with a `sqlite:` destination, and `--from` and
+`--to` naming the same store (one file however its path is spelled, links included; one schema of one
+database on one server however the connection string is spelled) are usage errors, exit 2. A
+destination that holds runs or pauses is
+`<to>: error store the destination holds runs or scheduler pauses; copy-store writes only to an empty store`,
+exit 1, and is not changed; a store that cannot be opened, read or written is
+`<from or to>: error store <why>`, exit 1, where `<from or to>` is the schema's name or the SQLite path.
+No row is written when it exits 1. A destination that did not exist is created before the copy is
+written, so a copy that fails then leaves it created, empty and bound to the source's harness: run the
+copy again into it, or remove it before copying a store with another harness.
 
 Stop every engine and `sekaisen-mcp` on the source before copying: the copy is the source as it was at
 one moment. Start the engines on the destination with the same `TokenSecret`, or an agent's call for a
