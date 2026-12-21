@@ -440,7 +440,7 @@ nothing added to its command line:
 | `now` | The engine's clock for the call, an RFC 3339 time in UTC |
 | `inputs` | The run's inputs, `null` when it has none |
 | `stages` | For each stage that has completed in the run, the fields of its latest completion, by stage id |
-| `idempotency_key` | Actions only: `<run>:<stage>:<attempt>`, the same when an attempt's call is made again (after a restart, say), so the hook can recognise a repeat; each new attempt has its own |
+| `idempotency_key` | Actions only: `<run>:<stage>:<attempt>`, or `<run>:cancel` for the pipeline's `on_cancel` action. It is the same when an attempt's call is made again (after a restart, say), so the hook can recognise a repeat. Each retry is a new attempt with its own key: an action killed at its timeout and retried must still be safe to run twice |
 
 `inputs` and the fields keep the key order they were stored with. The hook answers with its exit
 status and, for a check or a fact, one JSON object on stdout:
@@ -452,11 +452,12 @@ status and, for a check or a fact, one JSON object on stdout:
 | fact | `{"holds": true}` or `{"holds": false}`, exit 0 |
 
 Anything else fails the call: a non-zero exit (even after a valid answer), stdout of more than
-64 KiB, stdout that is not exactly one JSON object of that shape, an unknown key, or a missing
-value. The call's error names the hook and carries the exit status and the first line of the hook's
-stderr (at most 200 bytes, control characters removed); `serve` logs it as `hook failed`, with the
-kind, the name, the run and the stage. The engine then treats it as it treats a failing host
-function ([checks, actions and waits](format.md#checks-actions-and-waits)):
+64 KiB, stdout that is not exactly one JSON object of that shape, an unknown key (keys match exactly,
+case included), a key given twice, or a missing or `null` value. The call's error names the hook and
+carries the exit status and the first line of the hook's stderr that is not blank (at most 200
+bytes, control characters removed); `serve` logs it as `hook failed`, with the kind, the name, the
+run, the stage and the first 2 KiB of the hook's stderr. The engine then treats it as it treats a
+failing host function ([checks, actions and waits](format.md#checks-actions-and-waits)):
 
 - a check or an action ends its attempt as `turn_error`, and the stage's `retry` decides what
   follows. A check that names an outcome its stage does not declare ends it as

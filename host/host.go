@@ -33,7 +33,9 @@ type StageCtx struct {
 // CheckFunc returns the name of the outcome to follow.
 type CheckFunc func(ctx context.Context, sc StageCtx) (string, error)
 
-// ActionFunc performs an action; idempotencyKey is stable across retries.
+// ActionFunc performs an action. idempotencyKey is the same when one
+// attempt's call is made again, as after a restart, and new for each
+// attempt: a retry has its own.
 type ActionFunc func(ctx context.Context, sc StageCtx, idempotencyKey string) error
 
 // FactFunc reports a polled fact.

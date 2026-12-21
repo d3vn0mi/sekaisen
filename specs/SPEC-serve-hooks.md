@@ -77,8 +77,9 @@ One JSON object on stdin, then end of file:
 
 - `inputs` are the run's inputs; `stages` holds, for each stage that has completed in the run, the
   fields of its latest completion, keyed by stage id. Both keep the key order they were stored with.
-- `idempotency_key` is present for an action only: the stage run's `<run>:<stage>:<attempt>`, the
-  same when an attempt's call is made again, as after a restart, and new for each attempt.
+- `idempotency_key` is present for an action only: the stage run's `<run>:<stage>:<attempt>`
+  (`<run>:cancel` for the `on_cancel` action), the same when an attempt's call is made again, as
+  after a restart, and new for each attempt.
 - Nothing is passed on the command line beyond the configured arguments.
 
 ### What a hook answers
@@ -90,9 +91,9 @@ One JSON object on stdin, then end of file:
 | fact | exit 0 | stdout is one JSON object `{"holds": true}` or `{"holds": false}` |
 
 Anything else is an error: a non-zero exit, a kill, stdout over 64 KiB, stdout that is not exactly
-one JSON object of that shape (unknown keys refused), or a missing or wrongly typed value. The error
-text is the exit status and the first line of stderr, at most 200 bytes, with control characters
-removed. The engine then treats the error as it treats a Go function's:
+one JSON object of that shape (unknown keys refused, keys matched exactly and given once), or a missing or wrongly typed value. The error
+text is the exit status and the first line of stderr that is not blank, at most 200 bytes, with
+control characters removed. The engine then treats the error as it treats a Go function's:
 
 - a check or an action ends its attempt as `turn_error` (as `timeout` when the engine's call timeout
   passed), and the stage's `retry` decides what happens next; a check that names an outcome the stage does not declare ends
