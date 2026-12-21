@@ -2,13 +2,8 @@ package storecopy
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"math"
 	"path/filepath"
-	"reflect"
-	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -17,254 +12,16 @@ import (
 	"github.com/d3vn0mi/sekaisen/format"
 	"github.com/d3vn0mi/sekaisen/internal/brief"
 	"github.com/d3vn0mi/sekaisen/internal/fakeharness"
+	"github.com/d3vn0mi/sekaisen/internal/storecopy/copytest"
 	"github.com/d3vn0mi/sekaisen/internal/token"
 	"github.com/d3vn0mi/sekaisen/store"
 	"github.com/d3vn0mi/sekaisen/store/memstore"
 	"github.com/d3vn0mi/sekaisen/store/sqlitestore"
 )
 
-// ms is the time n milliseconds after the epoch, in UTC.
-func ms(n int64) time.Time { return time.UnixMilli(n).UTC() }
-
-// now is when the copies are made: after the ended limit, before the one in
-// force ends.
-var now = ms(1_700_000_500_000)
-
-func inTx(t *testing.T, st store.Store, fn func(ctx context.Context, tx store.Tx) error) {
-	t.Helper()
-	if err := st.InTx(context.Background(), fn); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func str(s string) *string { return &s }
-
-// fill writes every kind of row into st, every field of a stage run set on
-// one of them: three runs whose stage runs and transitions are interleaved
-// across the store, two stage runs created at the same time (InsertSeq breaks
-// the tie), an operator gate, a poll gate, a cancel action, a pending abort,
-// a reserved row, a limit in force and one that has ended, and two
-// definitions, one of them pinned by no run.
-func fill(t *testing.T, st store.Store) {
-	t.Helper()
-	inTx(t, st, func(ctx context.Context, tx store.Tx) error {
-		for _, d := range []store.Definition{
-			{PipelineID: "p", Hash: "h1", Version: 1, Source: []byte("format: 1\n"), Briefs: map[string][]byte{"b.md": {0xff, 'x'}}, LoadedAt: ms(1_700_000_000_000)},
-			{PipelineID: "q", Hash: "h2", Version: 3, Source: []byte("format: 1\nid: q\n"), LoadedAt: ms(1_700_000_000_001)},
-			{PipelineID: "p", Hash: "unpinned", Version: 2, Source: []byte("x"), LoadedAt: ms(1_700_000_000_002)},
-		} {
-			if err := tx.PutDefinition(ctx, d); err != nil {
-				return err
-			}
-		}
-		for _, r := range []store.Run{
-			{ID: "r1", PipelineID: "p", DefHash: "h1", Inputs: json.RawMessage(`{"topic":"rust","n":[1,2]}`), Status: store.RunCompleted,
-				CurrentStage: "done", Priority: 2, CreatedAt: ms(1_700_000_000_100), UpdatedAt: ms(1_700_000_000_900), EndedAt: ms(1_700_000_000_900)},
-			{ID: "r2", PipelineID: "p", DefHash: "h1", Inputs: json.RawMessage(`{}`), Status: store.RunInputRequired, CurrentStage: "review",
-				CreatedAt: ms(1_700_000_000_200), UpdatedAt: ms(1_700_000_000_300)},
-			{ID: "r3", PipelineID: "q", DefHash: "h2", Inputs: json.RawMessage(`{"a":"\u00e9"}`), Status: store.RunCanceled, CurrentStage: "work",
-				Priority: -1, CreatedAt: ms(1_700_000_000_200), UpdatedAt: ms(1_700_000_000_400), EndedAt: ms(1_700_000_000_400)},
-		} {
-			if _, err := tx.InsertRun(ctx, r); err != nil {
-				return err
-			}
-		}
-		full := store.StageRun{
-			ID: "s_full", RunID: "r3", Stage: "work", Attempt: 2, Visit: 1, RetryIndex: 1,
-			State: store.StateCanceled, Outcome: "", Ending: store.Ending("timeout"), Fields: json.RawMessage(`{"k":"v"}`),
-			TokenHash: strings.Repeat("ab", 32), AdapterRunID: "turn-9", SessionKey: "sess-1", TurnsUsed: 3, DispatchSeq: 2,
-			DispatchedAt: ms(1_700_000_000_250), ObservedAt: ms(1_700_000_000_260), StartError: "once refused",
-			Runtime: &store.Runtime{Provider: "prov", Model: "mod"}, CreatedAt: ms(1_700_000_000_210), StartedAt: ms(1_700_000_000_220),
-			EndedAt: ms(1_700_000_000_400), DeadlineAt: ms(1_700_000_003_000), HeldSince: ms(1_700_000_000_215),
-			WakeAt: ms(1_700_000_000_500), ReservedUntil: ms(1_700_000_000_600), ProgressNote: "half way", ProgressAt: ms(1_700_000_000_270),
-			ProgressSeq: 2, WaitReason: "provider paused", AbortRunID: "turn-9", AbortAttempts: 2, AbortNextAt: ms(1_700_000_000_700),
-		}
-		// Inserted in this order: InsertSeq is not the CreatedAt order.
-		for _, sr := range []struct {
-			sr     store.StageRun
-			cancel bool
-		}{
-			{store.StageRun{ID: "s_r2a", RunID: "r2", Stage: "draft", Attempt: 1, Visit: 1, State: store.StateCompleted, Outcome: "drafted",
-				Fields: json.RawMessage(`{"summary":"ok"}`), CreatedAt: ms(1_700_000_000_200), EndedAt: ms(1_700_000_000_250)}, false},
-			{store.StageRun{ID: "s_r1a", RunID: "r1", Stage: "draft", Attempt: 1, Visit: 1, State: store.StateCompleted, Outcome: "drafted",
-				CreatedAt: ms(1_700_000_000_100), Runtime: &store.Runtime{}}, false},
-			{full, false},
-			{store.StageRun{ID: "s_r2g", RunID: "r2", Stage: "review", Attempt: 1, Visit: 1, State: store.StateInputRequired,
-				CreatedAt: ms(1_700_000_000_200)}, false},
-			{store.StageRun{ID: "s_r3c", RunID: "r3", Stage: "undo", Attempt: 1, Visit: 1, State: store.StateSubmitted,
-				CreatedAt: ms(1_700_000_000_400), ReservedUntil: ms(1_700_000_090_400), DispatchSeq: 1}, true},
-			{store.StageRun{ID: "s_r1p", RunID: "r1", Stage: "poll", Attempt: 1, Visit: 1, State: store.StateCompleted, Outcome: "merged",
-				CreatedAt: ms(1_700_000_000_150)}, false},
-		} {
-			if _, err := tx.InsertStageRun(ctx, sr.sr, store.InsertOptions{CancelAction: sr.cancel}); err != nil {
-				return err
-			}
-		}
-		for _, g := range []store.Gate{
-			{StageRunID: "s_r2g", Kind: "operator", WaitingOn: "operator", RemindAt: ms(1_700_000_001_000), Prompt: str("ship it?"),
-				Outcomes: []string{"approve", "reject"}},
-			{StageRunID: "s_r1p", Kind: "poll", WaitingOn: "pr.merged", ResolvedBy: "fact:pr.merged", ResolvedAt: ms(1_700_000_000_800),
-				PollAt: ms(1_700_000_000_790), PollFailures: 2, PollError: "exit status 1", Outcomes: []string{}},
-		} {
-			if err := tx.PutGate(ctx, g); err != nil {
-				return err
-			}
-		}
-		for _, tr := range []store.Transition{
-			{RunID: "r1", To: "working", Event: "run_created", Actor: "api", At: ms(1_700_000_000_100), Detail: json.RawMessage(`{"inputs":{}}`)},
-			{RunID: "r2", To: "working", Event: "run_created", Actor: "api", At: ms(1_700_000_000_200)},
-			{RunID: "r1", StageRunID: "s_r1a", From: "working", To: "completed", Event: "stage_completed", Outcome: "drafted", Actor: "agent:d", At: ms(1_700_000_000_140)},
-			{RunID: "r3", To: "working", Event: "run_created", Actor: "api", At: ms(1_700_000_000_200)},
-			{RunID: "r2", StageRunID: "s_r2a", From: "working", To: "completed", Event: "stage_completed", Outcome: "drafted", Actor: "agent:d", At: ms(1_700_000_000_250)},
-			{RunID: "r3", StageRunID: "s_full", From: "working", To: "canceled", Event: "stage_canceled", Actor: "operator:ann", At: ms(1_700_000_000_400)},
-			{RunID: "r1", From: "working", To: "completed", Event: "run_completed", Actor: "engine", At: ms(1_700_000_000_900), Detail: json.RawMessage(`{"why":"\u0000 ok"}`)},
-			{RunID: "r3", StageRunID: "s_full", From: "canceled", To: "canceled", Event: "abort_requested", Actor: "engine", At: ms(1_700_000_000_400)},
-		} {
-			if _, err := tx.AppendTransition(ctx, tr); err != nil {
-				return err
-			}
-		}
-		for _, l := range []store.Limit{
-			{Scope: "provider", Key: "prov", PausedUntil: ms(1_700_001_000_000), Reason: "429", SetAt: ms(1_700_000_000_300)},
-			{Scope: "provider", Key: "old", PausedUntil: ms(1_700_000_400_000), Reason: "ended", SetAt: ms(1_700_000_000_300)},
-		} {
-			if err := tx.PutLimit(ctx, l); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-// contents is what a test reads of a store, in each listing's order, with
-// what the store assigns blanked and every time in UTC to the millisecond.
-type contents struct {
-	Defs        []store.Definition
-	Runs        []store.Run
-	StageRuns   []store.StageRun
-	Transitions map[string][]store.Transition
-	// Order is the store-wide order of the transitions: each one's run and
-	// place in that run's log, by ID.
-	Order []string
-	// BySeq is the stage runs' ids in InsertSeq order.
-	BySeq  []string
-	Gates  []store.Gate
-	Limits []store.Limit
-}
-
-func blankTimes(v reflect.Value) {
-	switch v.Kind() {
-	case reflect.Pointer:
-		if !v.IsNil() {
-			blankTimes(v.Elem())
-		}
-	case reflect.Struct:
-		if t, ok := v.Interface().(time.Time); ok {
-			v.Set(reflect.ValueOf(t.Truncate(time.Millisecond).UTC()))
-			return
-		}
-		for i := range v.NumField() {
-			blankTimes(v.Field(i))
-		}
-	case reflect.Slice:
-		if v.Len() == 0 && !v.IsNil() {
-			v.Set(reflect.Zero(v.Type()))
-		}
-		if v.Type().Elem().Kind() == reflect.Struct {
-			for i := range v.Len() {
-				blankTimes(v.Index(i))
-			}
-		}
-	case reflect.Map:
-		if v.Len() == 0 && !v.IsNil() {
-			v.Set(reflect.Zero(v.Type()))
-		}
-	}
-}
-
-func read(t *testing.T, st store.Store) contents {
-	t.Helper()
-	var c contents
-	inTx(t, st, func(ctx context.Context, tx store.Tx) error {
-		runs, err := tx.ListRuns(ctx, store.RunFilter{Limit: math.MaxInt})
-		if err != nil {
-			return err
-		}
-		pins := map[[2]string]bool{}
-		c.Transitions = map[string][]store.Transition{}
-		type placed struct {
-			id    int64
-			where string
-		}
-		var all []placed
-		for _, r := range runs {
-			if !pins[[2]string{r.PipelineID, r.DefHash}] {
-				pins[[2]string{r.PipelineID, r.DefHash}] = true
-				d, ok, err := tx.Definition(ctx, r.PipelineID, r.DefHash)
-				if err != nil {
-					return err
-				}
-				if ok {
-					c.Defs = append(c.Defs, d)
-				}
-			}
-			ts, err := tx.Transitions(ctx, r.ID, 0)
-			if err != nil {
-				return err
-			}
-			for i := range ts {
-				all = append(all, placed{ts[i].ID, r.ID + "#" + string(rune('0'+i))})
-				ts[i].ID = 0
-			}
-			c.Transitions[r.ID] = ts
-			r.Version = 0
-			c.Runs = append(c.Runs, r)
-		}
-		sort.Slice(all, func(i, j int) bool { return all[i].id < all[j].id })
-		for _, p := range all {
-			c.Order = append(c.Order, p.where)
-		}
-		srs, err := tx.ListStageRuns(ctx, store.StageRunFilter{Limit: math.MaxInt})
-		if err != nil {
-			return err
-		}
-		bySeq := slices.Clone(srs)
-		sort.Slice(bySeq, func(i, j int) bool { return bySeq[i].InsertSeq < bySeq[j].InsertSeq })
-		for _, sr := range bySeq {
-			c.BySeq = append(c.BySeq, sr.ID)
-		}
-		for _, sr := range srs {
-			g, ok, err := tx.Gate(ctx, sr.ID)
-			if err != nil {
-				return err
-			}
-			if ok {
-				c.Gates = append(c.Gates, g)
-			}
-			sr.Version, sr.InsertSeq = 0, 0
-			c.StageRuns = append(c.StageRuns, sr)
-		}
-		c.Limits, err = tx.Limits(ctx, now)
-		return err
-	})
-	blankTimes(reflect.ValueOf(&c).Elem())
-	return c
-}
-
-// same fails t when b does not hold what a holds.
-func same(t *testing.T, a, b contents) {
-	t.Helper()
-	av, bv := reflect.ValueOf(a), reflect.ValueOf(b)
-	for i := range av.NumField() {
-		if !reflect.DeepEqual(av.Field(i).Interface(), bv.Field(i).Interface()) {
-			t.Errorf("%s differ:\n%+v\nwant\n%+v", av.Type().Field(i).Name, bv.Field(i).Interface(), av.Field(i).Interface())
-		}
-	}
-}
-
 func copyOf(t *testing.T, src, dst store.Store) Counts {
 	t.Helper()
-	snap, err := Read(context.Background(), src, now)
+	snap, err := Read(context.Background(), src, copytest.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,16 +37,16 @@ var wantCounts = Counts{Runs: 3, StageRuns: 6, Transitions: 8, Gates: 2, Limits:
 // same order, the definition no run pins left out.
 func TestCopyMemstore(t *testing.T) {
 	src, dst := memstore.New(), memstore.New()
-	fill(t, src)
+	copytest.Fill(t, src)
 	if got := copyOf(t, src, dst); got != wantCounts {
 		t.Errorf("counts %+v, want %+v", got, wantCounts)
 	}
-	want := read(t, src)
-	same(t, want, read(t, dst))
+	want := copytest.Read(t, src)
+	copytest.Same(t, want, copytest.Read(t, dst))
 	if len(want.StageRuns) != 6 || want.StageRuns[0].ID != "s_r1a" || len(want.Order) != 8 {
 		t.Fatalf("the source reads %+v", want)
 	}
-	inTx(t, dst, func(ctx context.Context, tx store.Tx) error {
+	copytest.InTx(t, dst, func(ctx context.Context, tx store.Tx) error {
 		if _, ok, err := tx.Definition(ctx, "p", "unpinned"); err != nil || ok {
 			t.Errorf("the unpinned definition: %v %v", ok, err)
 		}
@@ -315,49 +72,49 @@ func openSQLite(t *testing.T) store.Store {
 // Into a SQLite file and back out of it: the same contents.
 func TestCopySQLite(t *testing.T) {
 	src, mid, back := memstore.New(), openSQLite(t), memstore.New()
-	fill(t, src)
+	copytest.Fill(t, src)
 	copyOf(t, src, mid)
-	want := read(t, src)
-	same(t, want, read(t, mid))
+	want := copytest.Read(t, src)
+	copytest.Same(t, want, copytest.Read(t, mid))
 	if got := copyOf(t, mid, back); got != wantCounts {
 		t.Errorf("counts %+v", got)
 	}
-	same(t, want, read(t, back))
+	copytest.Same(t, want, copytest.Read(t, back))
 }
 
 // A destination that holds a run is refused and left as it was.
 func TestCopyRefusesADestinationWithRuns(t *testing.T) {
 	src, dst := memstore.New(), memstore.New()
-	fill(t, src)
-	inTx(t, dst, func(ctx context.Context, tx store.Tx) error {
-		_, err := tx.InsertRun(ctx, store.Run{ID: "mine", PipelineID: "p", DefHash: "h1", Status: store.RunWorking, CreatedAt: now})
+	copytest.Fill(t, src)
+	copytest.InTx(t, dst, func(ctx context.Context, tx store.Tx) error {
+		_, err := tx.InsertRun(ctx, store.Run{ID: "mine", PipelineID: "p", DefHash: "h1", Status: store.RunWorking, CreatedAt: copytest.Now})
 		return err
 	})
-	before := read(t, dst)
-	snap, err := Read(context.Background(), src, now)
+	before := copytest.Read(t, dst)
+	snap, err := Read(context.Background(), src, copytest.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := Write(context.Background(), dst, snap); !errors.Is(err, ErrNotEmpty) {
 		t.Fatalf("Write: %v", err)
 	}
-	same(t, before, read(t, dst))
+	copytest.Same(t, before, copytest.Read(t, dst))
 }
 
 // A destination an engine has started on holds definitions and limits:
 // copied into, keeping the later pause.
 func TestCopyIntoAStartedEngine(t *testing.T) {
 	src, dst := memstore.New(), memstore.New()
-	fill(t, src)
-	inTx(t, dst, func(ctx context.Context, tx store.Tx) error {
+	copytest.Fill(t, src)
+	copytest.InTx(t, dst, func(ctx context.Context, tx store.Tx) error {
 		if err := tx.PutDefinition(ctx, store.Definition{PipelineID: "p", Hash: "h1", Version: 1, Source: []byte("format: 1\n"),
-			Briefs: map[string][]byte{"b.md": {0xff, 'x'}}, LoadedAt: ms(1_700_000_000_000)}); err != nil {
+			Briefs: map[string][]byte{"b.md": {0xff, 'x'}}, LoadedAt: copytest.MS(1_700_000_000_000)}); err != nil {
 			return err
 		}
-		return tx.PutLimit(ctx, store.Limit{Scope: "provider", Key: "prov", PausedUntil: ms(1_700_000_900_000), Reason: "sooner", SetAt: now})
+		return tx.PutLimit(ctx, store.Limit{Scope: "provider", Key: "prov", PausedUntil: copytest.MS(1_700_000_900_000), Reason: "sooner", SetAt: copytest.Now})
 	})
 	copyOf(t, src, dst)
-	same(t, read(t, src), read(t, dst))
+	copytest.Same(t, copytest.Read(t, src), copytest.Read(t, dst))
 }
 
 // failing is a store whose transactions fail AppendTransition from the
@@ -402,8 +159,8 @@ func (t failingTx) AppendTransition(ctx context.Context, tr store.Transition) (i
 // was given, leaves the destination empty.
 func TestCopyFailsWhole(t *testing.T) {
 	src := memstore.New()
-	fill(t, src)
-	snap, err := Read(context.Background(), src, now)
+	copytest.Fill(t, src)
+	snap, err := Read(context.Background(), src, copytest.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +180,7 @@ func TestCopyFailsWhole(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("Write: %v, want %q", err, c.want)
 			}
-			if got := read(t, dst); len(got.Runs) != 0 || len(got.StageRuns) != 0 || len(got.Limits) != 0 {
+			if got := copytest.Read(t, dst); len(got.Runs) != 0 || len(got.StageRuns) != 0 || len(got.Limits) != 0 {
 				t.Errorf("the destination holds %+v", got)
 			}
 		})
@@ -483,7 +240,7 @@ func TestEngineCarriesOnFromACopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	var gate string
-	inTx(t, dst, func(ctx context.Context, tx store.Tx) error {
+	copytest.InTx(t, dst, func(ctx context.Context, tx store.Tx) error {
 		live, _, err := tx.LiveStageRun(ctx, id)
 		gate = live.ID
 		return err
@@ -507,7 +264,7 @@ func TestEngineCarriesOnFromACopy(t *testing.T) {
 	if err := second.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	inTx(t, dst, func(ctx context.Context, tx store.Tx) error {
+	copytest.InTx(t, dst, func(ctx context.Context, tx store.Tx) error {
 		r, _, err := tx.Run(ctx, id)
 		if err != nil || r.Status != store.RunCompleted {
 			t.Errorf("the run on the copy: %s %v", r.Status, err)

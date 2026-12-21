@@ -1,6 +1,6 @@
 # Spec: copy-store — V1
 
-Solution status: proposed 2026-12-21 with the defaults the owner asked for
+Solution status: implemented (proposed 2026-12-21 with the defaults the owner asked for)
 
 Adds `sekaisen copy-store`, which copies everything one store holds into another: PostgreSQL to SQLite,
 SQLite to PostgreSQL, or either to its own kind (a new schema, a new file). Follows

@@ -193,7 +193,8 @@ func differenceFor(file string, argv []string) (difference, bool) {
 
 // The main usage's runs and status lines: the reference reads a SQLite file,
 // Go a PostgreSQL schema or a SQLite file (SPEC-cli, SPEC-store-sqlite), and
-// Go's status takes --follow (SPEC-status-follow).
+// Go's status takes --follow (SPEC-status-follow); copy-store is Go's own
+// (SPEC-copy-store).
 const (
 	referenceStoreUsage = `  runs --store <path> [--status <s>[,<s>…]]… [--limit N] [--json]
                              list runs, most recently updated first
@@ -204,6 +205,8 @@ const (
                              list runs, most recently updated first
   status <run_id> --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow]
                              show one run (read in a read-only transaction)
+  copy-store --from <dsn|sqlite:path> --to <dsn|sqlite:path> [--from-schema <name>] [--from-owner <role>] [--to-schema <name>]
+                             copy every run of one store into an empty one
   serve --config <file>      run the engine as a service
   pipelines --control <socket> [--json]
                              list the pipelines of a running serve

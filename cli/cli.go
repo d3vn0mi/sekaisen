@@ -60,6 +60,8 @@ commands:
                              list runs, most recently updated first
   status <run_id> --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow]
                              show one run (read in a read-only transaction)
+  copy-store --from <dsn|sqlite:path> --to <dsn|sqlite:path> [--from-schema <name>] [--from-owner <role>] [--to-schema <name>]
+                             copy every run of one store into an empty one
   serve --config <file>      run the engine as a service
   pipelines --control <socket> [--json]
                              list the pipelines of a running serve
@@ -87,14 +89,15 @@ var commands = map[string]func(ctx context.Context, args []string, std IO, o Opt
 	"simulate": func(ctx context.Context, args []string, std IO, _ Options) int {
 		return Simulate(ctx, args, std)
 	},
-	"runs":      Runs,
-	"status":    Status,
-	"serve":     Serve,
-	"pipelines": Pipelines,
-	"start":     Start,
-	"cancel":    Cancel,
-	"resolve":   Resolve,
-	"reload":    Reload,
+	"runs":       Runs,
+	"status":     Status,
+	"copy-store": CopyStore,
+	"serve":      Serve,
+	"pipelines":  Pipelines,
+	"start":      Start,
+	"cancel":     Cancel,
+	"resolve":    Resolve,
+	"reload":     Reload,
 }
 
 // Main runs the command argv names (argv without the program name) and

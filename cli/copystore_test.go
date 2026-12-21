@@ -1,0 +1,221 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/d3vn0mi/sekaisen/internal/storecopy"
+	"github.com/d3vn0mi/sekaisen/internal/storecopy/copytest"
+	"github.com/d3vn0mi/sekaisen/store"
+	"github.com/d3vn0mi/sekaisen/store/memstore"
+	"github.com/d3vn0mi/sekaisen/store/pgstore"
+	"github.com/d3vn0mi/sekaisen/store/sqlitestore"
+)
+
+// sqliteFixture plays the store scenario into a new SQLite file bound to
+// the harness cli@test and returns its path and the fixture.
+func sqliteFixture(t *testing.T) (string, storeFixture) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "source.db")
+	st, err := sqlitestore.Open(context.Background(), path, sqlitestore.Options{Harness: "cli@test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return path, makeStoreOn(t, st, fixtureOptions{})
+}
+
+// sameStatus fails t when status prints anything different for the runs of
+// fx on the two stores, in text and JSON.
+func sameStatus(t *testing.T, fx storeFixture, a, b []string) {
+	t.Helper()
+	for _, run := range []string{fx.done, fx.gated} {
+		for _, extra := range [][]string{nil, {"--json"}} {
+			ra := cliWith(t, Options{}, append(append([]string{"status", run}, a...), extra...)...)
+			rb := cliWith(t, Options{}, append(append([]string{"status", run}, b...), extra...)...)
+			if ra.code != 0 || rb.code != 0 || ra.out != rb.out {
+				t.Errorf("status %s %v:\n%+v\nthe source:\n%+v", run, extra, rb, ra)
+			}
+		}
+	}
+}
+
+const copiedLine = "copied 2 runs, 11 stage runs, 34 transitions, 1 gates, 0 limits, 1 definitions\n"
+
+// A SQLite file into a new one: the success line, then status reads the
+// same runs from both; a second copy into it is refused.
+func TestCopyStoreSQLite(t *testing.T) {
+	from, fx := sqliteFixture(t)
+	to := filepath.Join(t.TempDir(), "copy.db")
+	r := cliWith(t, Options{}, "copy-store", "--from", "sqlite:"+from, "--to", "sqlite:"+to)
+	if r.code != 0 || r.err != "" || r.out != copiedLine {
+		t.Fatalf("got %+v", r)
+	}
+	sameStatus(t, fx, []string{"--store", "sqlite:" + from}, []string{"--store", "sqlite:" + to})
+
+	copied, err := sqlitestore.Inspect(context.Background(), to, sqlitestore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := copied.Harness(); h != "cli@test" {
+		t.Errorf("the copy is bound to %q", h)
+	}
+	_ = copied.Close()
+
+	again := cliWith(t, Options{}, "copy-store", "--from", "sqlite:"+from, "--to", "sqlite:"+to)
+	if again.code != 1 || again.out != "" ||
+		again.err != to+": error store the destination holds runs; copy-store writes only to an empty store\n" {
+		t.Errorf("a second copy: %+v", again)
+	}
+}
+
+func TestCopyStoreUsage(t *testing.T) {
+	dir := t.TempDir()
+	a, b := "sqlite:"+filepath.Join(dir, "a.db"), "sqlite:"+filepath.Join(dir, "b.db")
+	usage := "usage: " + copyStoreUsage + "\n"
+	for _, c := range []struct {
+		argv []string
+		err  string
+	}{
+		{[]string{"--from", a}, usage},
+		{[]string{"--to", b}, usage},
+		{[]string{"--from", a, "--to", b, "extra"}, usage},
+		{[]string{"--from", a, "--to", b, "--from-schema", "s"},
+			"sekaisen: --from-schema and --from-owner are PostgreSQL-only and cannot be used with a sqlite: store\n" + usage},
+		{[]string{"--from", a, "--to", b, "--from-owner", "o"},
+			"sekaisen: --from-schema and --from-owner are PostgreSQL-only and cannot be used with a sqlite: store\n" + usage},
+		{[]string{"--from", a, "--to", b, "--to-schema", "s"},
+			"sekaisen: --to-schema is PostgreSQL-only and cannot be used with a sqlite: store\n" + usage},
+		{[]string{"--from", a, "--to", "sqlite:" + filepath.Join(dir, ".", "a.db")}, "sekaisen: --from and --to name the same store\n" + usage},
+		{[]string{"--from", "host=h dbname=d", "--to", "host=h dbname=d"}, "sekaisen: --from and --to name the same store\n" + usage},
+		{[]string{"--from", "host=h dbname=d password=pw", "--to", b}, refusedStoreLine + "\n" + usage},
+		{[]string{"--from", a, "--to", "host=h dbname=d password=pw"}, refusedStoreLine + "\n" + usage},
+		{[]string{"--from", "", "--to", b}, usage},
+		{[]string{"--from", a, "--to", ""}, usage},
+	} {
+		r := cli(t, append([]string{"copy-store"}, c.argv...)...)
+		if r.code != 2 || r.out != "" || r.err != c.err {
+			t.Errorf("%q: %+v\nwant %q", c.argv, r, c.err)
+		}
+	}
+	if r := cli(t, "copy-store", "--help"); r.code != 0 || r.out != usage {
+		t.Errorf("--help: %+v", r)
+	}
+}
+
+// harnessed is a memstore that says which harness it is bound to, as the
+// stores' Harness does.
+type harnessed struct{ store.Store }
+
+func (harnessed) Harness() string { return "cli@test" }
+
+// Failures name the side: the source that cannot be opened or does not say
+// its harness, a destination that cannot be opened.
+func TestCopyStoreFailures(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.db")
+	to := "sqlite:" + filepath.Join(dir, "to.db")
+	if r := cliWith(t, Options{}, "copy-store", "--from", "sqlite:"+missing, "--to", to); r.code != 1 || r.out != "" ||
+		!strings.HasPrefix(r.err, missing+": error store ") {
+		t.Errorf("a missing source: %+v", r)
+	}
+	plain := (&opener{st: memstore.New()}).options()
+	if r := cliWith(t, plain, "copy-store", "--from", memDSN, "--to", to); r.code != 1 || r.out != "" ||
+		r.err != "sekaisen: error store the source does not say which harness it is bound to\n" {
+		t.Errorf("a source without a harness: %+v", r)
+	}
+	fx := makeStore(t, fixtureOptions{})
+	o := Options{OpenStore: func(context.Context, StoreFlags) (store.Store, func(), error) {
+		return harnessed{fx.st}, func() {}, nil
+	}}
+	bad := filepath.Join(dir, "no-such-dir", "to.db")
+	if r := cliWith(t, o, "copy-store", "--from", memDSN, "--to", "sqlite:"+bad); r.code != 1 || r.out != "" ||
+		!strings.HasPrefix(r.err, bad+": error store ") {
+		t.Errorf("a destination that cannot be opened: %+v", r)
+	}
+	if r := cliWith(t, o, "copy-store", "--from", memDSN, "--to", to); r.code != 0 || r.out != copiedLine {
+		t.Errorf("from a memstore: %+v", r)
+	}
+	if r := cliWith(t, o, "copy-store", "--from", memDSN, "--to", "host=127.0.0.1 port=1 dbname=d user=u sslmode=disable connect_timeout=1",
+		"--to-schema", "copy"); r.code != 1 || r.out != "" || !strings.HasPrefix(r.err, "copy: error store ") {
+		t.Errorf("a PostgreSQL destination that cannot be reached: %+v", r)
+	}
+}
+
+// PostgreSQL to SQLite and back to a new schema: status reads the same runs
+// from all three.
+func TestCopyStorePostgres(t *testing.T) {
+	r := newPGRig(t)
+	cc := pgAdminCfg.ConnConfig
+	t.Setenv("PGPASSWORD", cc.Password)
+	admin := fmt.Sprintf("host=%s port=%d dbname=%s user=%s sslmode=disable", cc.Host, cc.Port, cc.Database, cc.User)
+	file := filepath.Join(t.TempDir(), "copy.db")
+	back := randomName(t, "t_")
+	t.Cleanup(func() {
+		_, _ = pgAdmin.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+pgx.Identifier{back}.Sanitize()+" CASCADE")
+	})
+
+	if c := cliWith(t, Options{}, "copy-store", "--from", admin, "--from-schema", r.main, "--to", "sqlite:"+file); c.code != 0 ||
+		c.out != copiedLine || c.err != "" {
+		t.Fatalf("PostgreSQL to SQLite: %+v", c)
+	}
+	if c := cliWith(t, Options{}, "copy-store", "--from", "sqlite:"+file, "--to", admin, "--to-schema", back); c.code != 0 ||
+		c.out != copiedLine || c.err != "" {
+		t.Fatalf("SQLite to PostgreSQL: %+v", c)
+	}
+	pgFlags := func(schema string) []string { return []string{"--store", admin, "--schema", schema} }
+	sameStatus(t, r.fx, pgFlags(r.main), []string{"--store", "sqlite:" + file})
+	sameStatus(t, r.fx, pgFlags(r.main), pgFlags(back))
+
+	st, err := pgstore.Inspect(context.Background(), pgAdmin, pgstore.Options{Schema: back})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := st.Harness(); h != "fake@test" {
+		t.Errorf("the copy is bound to %q", h)
+	}
+	if c := cliWith(t, Options{}, "copy-store", "--from", "sqlite:"+file, "--to", admin, "--to-schema", back); c.code != 1 ||
+		c.err != back+": error store the destination holds runs; copy-store writes only to an empty store\n" {
+		t.Errorf("a second copy: %+v", c)
+	}
+}
+
+// Every kind of row, every field set, through a PostgreSQL schema both ways:
+// memstore to PostgreSQL to SQLite reads the same.
+func TestCopyEveryRowThroughPostgres(t *testing.T) {
+	pool := pg(t)
+	ctx := context.Background()
+	schema := randomName(t, "t_")
+	t.Cleanup(func() {
+		_, _ = pgAdmin.Exec(context.Background(), "DROP SCHEMA IF EXISTS "+pgx.Identifier{schema}.Sanitize()+" CASCADE")
+	})
+	src := memstore.New()
+	copytest.Fill(t, src)
+	mid, err := pgstore.Open(ctx, pool, pgstore.Options{Schema: schema, Harness: "copy@test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mid.Close() })
+	back, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "back.db"), sqlitestore.Options{Harness: "copy@test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = back.Close() })
+	for _, step := range []struct{ from, to store.Store }{{src, mid}, {mid, back}} {
+		snap, err := storecopy.Read(ctx, step.from, copytest.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := storecopy.Write(ctx, step.to, snap); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := copytest.Read(t, src)
+	copytest.Same(t, want, copytest.Read(t, mid))
+	copytest.Same(t, want, copytest.Read(t, back))
+}

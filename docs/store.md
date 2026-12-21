@@ -160,3 +160,18 @@ within one call timeout of each other**.
 Give every engine on a schema the same `TokenSecret`. With different secrets, or the random one an
 engine uses when none is given, a turn resent by another engine carries a new token under a new turn
 key, and a second turn starts.
+
+## Moving to another store
+
+`sekaisen copy-store` copies a schema into a SQLite file, a SQLite file into a schema, or either into a
+new one of its own kind ([the CLI](cli.md#copy-store)). To move a program:
+
+1. stop every engine, `sekaisen serve` and `sekaisen-mcp` on the old store;
+2. run `sekaisen copy-store --from <old> --to <new>`; the new store must hold no run, and is bound to
+   the old one's harness;
+3. start them on the new store with the same `TokenSecret`, so an agent's call for a turn that was in
+   flight is still accepted.
+
+The copy is written in one transaction and compared with the source before it commits, so a failed
+copy leaves the new store empty. The old store is not changed; keep it until the new one has run.
+
