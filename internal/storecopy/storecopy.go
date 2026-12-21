@@ -1,0 +1,303 @@
+// Package storecopy copies everything one store holds into another, through
+// the store contract alone: PostgreSQL to SQLite, SQLite to PostgreSQL, or
+// either to its own kind.
+//
+// Read takes the source in one transaction; Write puts it into a destination
+// that holds no run, in one transaction, then reads the destination back in
+// that transaction and compares it with the source, so a copy is either whole
+// and checked or not written at all. A row's Version, a stage run's InsertSeq
+// and a transition's ID are the destination's own, in the source's order;
+// times are compared to the millisecond, what SQLite keeps.
+package storecopy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"reflect"
+	"slices"
+	"time"
+
+	"github.com/d3vn0mi/sekaisen/store"
+)
+
+// ErrNotEmpty is a destination that already holds a run.
+var ErrNotEmpty = errors.New("the destination holds runs; copy-store writes only to an empty store")
+
+// Counts is how many rows of each kind a copy holds.
+type Counts struct {
+	Runs, StageRuns, Transitions, Gates, Limits, Definitions int
+}
+
+// Snapshot is what Read read of a store.
+type Snapshot struct {
+	now  time.Time
+	defs []store.Definition
+	// runs in ListRuns order.
+	runs []store.Run
+	// stageRuns in ListStageRuns order: CreatedAt, then InsertSeq.
+	stageRuns []store.StageRun
+	// transitions by ID, across the store.
+	transitions []store.Transition
+	// gates in the order of their stage runs.
+	gates  []store.Gate
+	limits []store.Limit
+}
+
+// Counts is how many rows of each kind s holds.
+func (s *Snapshot) Counts() Counts {
+	return Counts{
+		Runs: len(s.runs), StageRuns: len(s.stageRuns), Transitions: len(s.transitions),
+		Gates: len(s.gates), Limits: len(s.limits), Definitions: len(s.defs),
+	}
+}
+
+// Read reads every run of src, its stage runs with their gates, its
+// transitions, the definition version it is pinned to, and the limits whose
+// pause has not ended at now, in one transaction.
+func Read(ctx context.Context, src store.Store, now time.Time) (*Snapshot, error) {
+	var s *Snapshot
+	err := src.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		s, err = readTx(ctx, tx, now)
+		return err
+	})
+	return s, err
+}
+
+func readTx(ctx context.Context, tx store.Tx, now time.Time) (*Snapshot, error) {
+	s := &Snapshot{now: now}
+	runs, err := tx.ListRuns(ctx, store.RunFilter{Limit: math.MaxInt})
+	if err != nil {
+		return nil, err
+	}
+	s.runs = runs
+	pinned := map[[2]string]bool{}
+	for _, r := range runs {
+		pin := [2]string{r.PipelineID, r.DefHash}
+		if !pinned[pin] {
+			pinned[pin] = true
+			d, ok, err := tx.Definition(ctx, r.PipelineID, r.DefHash)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				s.defs = append(s.defs, d)
+			}
+		}
+		ts, err := tx.Transitions(ctx, r.ID, 0)
+		if err != nil {
+			return nil, err
+		}
+		s.transitions = append(s.transitions, ts...)
+	}
+	slices.SortStableFunc(s.transitions, func(a, b store.Transition) int { return compareInt(a.ID, b.ID) })
+	if s.stageRuns, err = tx.ListStageRuns(ctx, store.StageRunFilter{Limit: math.MaxInt}); err != nil {
+		return nil, err
+	}
+	for _, sr := range s.stageRuns {
+		g, ok, err := tx.Gate(ctx, sr.ID)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			s.gates = append(s.gates, g)
+		}
+	}
+	if s.limits, err = tx.Limits(ctx, now); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func compareInt(a, b int64) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+// Write puts s into dst in one transaction: ErrNotEmpty when dst holds a
+// run, the store's error when a write fails, and an error naming the row and
+// the field when dst, read back, does not hold what s holds. On any error
+// nothing is written.
+func Write(ctx context.Context, dst store.Store, s *Snapshot) error {
+	return dst.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		any, err := tx.ListRuns(ctx, store.RunFilter{Limit: 1})
+		if err != nil {
+			return err
+		}
+		if len(any) > 0 {
+			return ErrNotEmpty
+		}
+		if err := writeTx(ctx, tx, s); err != nil {
+			return err
+		}
+		back, err := readTx(ctx, tx, s.now)
+		if err != nil {
+			return err
+		}
+		if d := diff(s, back); d != "" {
+			return errors.New("the copy differs from the source: " + d)
+		}
+		return nil
+	})
+}
+
+func writeTx(ctx context.Context, tx store.Tx, s *Snapshot) error {
+	for _, d := range s.defs {
+		if err := tx.PutDefinition(ctx, d); err != nil {
+			return err
+		}
+	}
+	// An insert keeps the whole row in every store; the check that follows
+	// the writes reads it back.
+	for _, r := range s.runs {
+		if _, err := tx.InsertRun(ctx, r); err != nil {
+			return err
+		}
+	}
+	// In the source's insert order, so the destination's InsertSeq breaks
+	// ties as the source's did.
+	bySeq := slices.Clone(s.stageRuns)
+	slices.SortStableFunc(bySeq, func(a, b store.StageRun) int { return compareInt(a.InsertSeq, b.InsertSeq) })
+	for _, sr := range bySeq {
+		got, err := tx.InsertStageRun(ctx, sr, store.InsertOptions{CancelAction: sr.IdempotencyKey == sr.RunID+":cancel"})
+		if err != nil {
+			return err
+		}
+		if got.IdempotencyKey != sr.IdempotencyKey {
+			return fmt.Errorf("stage run %s: the destination keys it %q, the source %q", sr.ID, got.IdempotencyKey, sr.IdempotencyKey)
+		}
+	}
+	for _, t := range s.transitions {
+		if _, err := tx.AppendTransition(ctx, t); err != nil {
+			return err
+		}
+	}
+	for _, g := range s.gates {
+		if err := tx.PutGate(ctx, g); err != nil {
+			return err
+		}
+	}
+	for _, l := range s.limits {
+		if err := tx.PutLimit(ctx, l); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// diff names the first row and field where b does not hold what a holds,
+// or is "" when it holds all of it.
+func diff(a, b *Snapshot) string {
+	if ca, cb := a.Counts(), b.Counts(); ca != cb {
+		return fmt.Sprintf("the destination holds %+v, the source %+v", cb, ca)
+	}
+	for i := range a.defs {
+		if f := field(a.defs[i], b.defs[i]); f != "" {
+			return fmt.Sprintf("definition %s %s: %s", a.defs[i].PipelineID, a.defs[i].Hash, f)
+		}
+	}
+	for i := range a.runs {
+		if f := field(a.runs[i], b.runs[i]); f != "" {
+			return fmt.Sprintf("run %s: %s", a.runs[i].ID, f)
+		}
+	}
+	for i := range a.stageRuns {
+		if f := field(a.stageRuns[i], b.stageRuns[i]); f != "" {
+			return fmt.Sprintf("stage run %s: %s", a.stageRuns[i].ID, f)
+		}
+	}
+	for i := range a.transitions {
+		if f := field(a.transitions[i], b.transitions[i]); f != "" {
+			t := a.transitions[i]
+			return fmt.Sprintf("transition %d (run %s, %s): %s", i+1, t.RunID, t.Event, f)
+		}
+	}
+	for i := range a.gates {
+		if f := field(a.gates[i], b.gates[i]); f != "" {
+			return fmt.Sprintf("gate of stage run %s: %s", a.gates[i].StageRunID, f)
+		}
+	}
+	for i := range a.limits {
+		if f := field(a.limits[i], b.limits[i]); f != "" {
+			return fmt.Sprintf("limit %s %s: %s", a.limits[i].Scope, a.limits[i].Key, f)
+		}
+	}
+	return ""
+}
+
+// field is the name of the first field of two rows of one struct type whose
+// values differ, or "". The store's own numbering (a run's or stage run's
+// Version, InsertSeq, a transition's ID) is not compared; times are compared
+// in UTC to the millisecond, and an empty slice or map equals a nil one.
+func field(a, b any) string {
+	va, vb := normal(a), normal(b)
+	for i := range va.NumField() {
+		name := va.Type().Field(i).Name
+		if skipped(va.Type(), name) {
+			continue
+		}
+		if !reflect.DeepEqual(va.Field(i).Interface(), vb.Field(i).Interface()) {
+			return name
+		}
+	}
+	return ""
+}
+
+var (
+	runType        = reflect.TypeFor[store.Run]()
+	stageRunType   = reflect.TypeFor[store.StageRun]()
+	transitionType = reflect.TypeFor[store.Transition]()
+)
+
+// skipped reports whether field name of type t is the store's numbering.
+func skipped(t reflect.Type, name string) bool {
+	switch t {
+	case runType:
+		return name == "Version"
+	case stageRunType:
+		return name == "Version" || name == "InsertSeq"
+	case transitionType:
+		return name == "ID"
+	}
+	return false
+}
+
+// normal is a copy of the struct v with its times and empty values made
+// comparable.
+func normal(v any) reflect.Value {
+	c := reflect.New(reflect.TypeOf(v)).Elem()
+	c.Set(reflect.ValueOf(v))
+	normalize(c)
+	return c
+}
+
+func normalize(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			e := reflect.New(v.Type().Elem())
+			e.Elem().Set(v.Elem())
+			normalize(e.Elem())
+			v.Set(e)
+		}
+	case reflect.Struct:
+		if t, ok := v.Interface().(time.Time); ok {
+			v.Set(reflect.ValueOf(t.Truncate(time.Millisecond).UTC()))
+			return
+		}
+		for i := range v.NumField() {
+			normalize(v.Field(i))
+		}
+	case reflect.Slice, reflect.Map:
+		if v.Len() == 0 {
+			v.Set(reflect.Zero(v.Type()))
+		}
+	}
+}

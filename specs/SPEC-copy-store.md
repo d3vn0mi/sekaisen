@@ -74,9 +74,8 @@ schema or file is bound to, which `Inspect` now keeps.
   source's `InsertSeq` order and transitions in the source's `ID` order, across the whole store, so every
   listing that breaks ties by them lists the same rows in the same order. A stage run's idempotency key
   is derived by the destination; the copy inserts the cancel action's row as one, and checks the key.
-- **Insert, then the whole row.** The contract's inserts may not keep every column of a row in every
-  state, so after inserting a run or a stage run the copy compares it with the source's and writes the
-  whole row with `UpdateRun` or `UpdateStageRun` when they differ.
+- **Whole rows at insert.** `InsertRun` and `InsertStageRun` keep every column of the row they are
+  given in all three stores, so the copy inserts each row once; the check below reads them back.
 - **The check.** In the write transaction, after the last row, the copy reads the destination as it read
   the source and compares the two field by field, ignoring `Version`, `InsertSeq` and transition ids
   but not their order. Times are compared to the millisecond: SQLite keeps milliseconds, PostgreSQL
@@ -111,8 +110,8 @@ schema or file is bound to, which `Inspect` now keeps.
   `Inspect` and `Open`.
 - A destination holding a run is refused and unchanged; one holding only definitions and limits is
   copied into.
-- A failing write (a store double that fails one insert) and a failing check (a store double that
-  changes a value on its way in) leave the destination empty.
+- A failing write (a store double that fails one insert), a failing check (a store double that changes
+  a value on its way in) and a destination that keys a stage run differently leave it empty.
 - An engine opened on the copy ticks a working run of it to its end.
 - The CLI: usage errors, a password refused on either side, the same store on both sides, the success
   line, and a SQLite to SQLite copy end to end.
