@@ -331,6 +331,7 @@ All SQLite tests run with no Docker and no network under `go test -race ./...`:
 ## Out of Scope (Deferred)
 
 - **Postgres ↔ SQLite data migration tool** — separate operator utility once both stores exist.
+  Since taken up by [copy-store](SPEC-copy-store.md).
 - **Live event streaming on SQLite** — SQLite has no `LISTEN`/`NOTIFY`; a future event-stream
   design will choose between polling and an in-process bus. Since taken up by
   [status --follow](SPEC-status-follow.md), which polls.
