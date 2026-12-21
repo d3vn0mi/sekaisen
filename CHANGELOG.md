@@ -9,6 +9,16 @@ a new `format` number.
 
 ## [Unreleased]
 
+### Added
+
+- Hooks in `sekaisen serve`: `hooks:` in its configuration maps check, action and fact names to
+  commands, so a pipeline with `check` stages, `action` stages or poll gates runs under `serve`
+  without a host program written in Go. A hook reads the run, the stage, the inputs, every
+  completed stage's fields and, for an action, the idempotency key as JSON on stdin, and answers
+  with JSON on stdout and its exit status. `serve` reads the hooks once, at start.
+- `host.StageCtx.Stages`: every completed stage's latest fields, keyed by stage id, a fresh copy on
+  each call.
+
 ## [0.1.0-rc.3] - 2026-12-21
 
 The third release candidate: a SQLite store beside PostgreSQL, and release binaries built with a Go

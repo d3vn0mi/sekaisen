@@ -6,20 +6,22 @@ store, loads every pipeline in a folder, drives the gateway through the OpenClaw
 local control socket. Operators start, inspect, cancel and answer runs through that socket, with the
 `sekaisen` operator commands or with the operator tools of `sekaisen-mcp`. A command of the host's
 choosing hears when a gate waits, when a run is handed to its supervisor and when a run ends.
+Commands of the host's choosing can also be its [checks, actions and facts](#hooks).
 
-A host that registers its own checks, actions or facts in Go still embeds the engine (see
+A host that registers its own checks, actions or facts in Go embeds the engine instead (see
 [embedding the engine](embedding.md)); `serve` runs the same engine with the wiring of
 [the host example](openclaw.md#the-host-wiring), and nothing more.
 
 ## What it runs
 
-`serve` checks each pipeline against an empty host registry and the adapter's capabilities, so it
-runs pipelines whose stages are `agent` stages, operator gates, `wait` stages and `end` stages, with a
-[supervisor](format.md#the-supervisor) if they name one. A pipeline is refused, with its findings,
-when:
+`serve` checks each pipeline against a host registry that holds its [hooks](#hooks) and against the
+adapter's capabilities. It runs pipelines whose stages are `agent` stages, operator gates, `wait`
+stages and `end` stages, with a [supervisor](format.md#the-supervisor) if they name one, and `check`
+stages, `action` stages and poll gates whose names are hooks. A pipeline is refused, with its
+findings, when:
 
-- it has a `check` or `action` stage, or a poll gate: their check, action or fact names a host
-  function `serve` does not have;
+- it has a `check` or `action` stage, or a poll gate, whose check, action or fact is not a hook of
+  that kind;
 - it sets `providers: subscription` or `providers: allow`, which the OpenClaw adapter cannot hold
   (see [provider policy](openclaw.md#provider-policy));
 - any other check reports an error, as `sekaisen check` would, with the turn cap compared against
@@ -54,6 +56,13 @@ control:
 notify:
   command: [/usr/local/bin/pipeline-notify]
   timeout: 30s
+hooks:
+  checks:
+    ci.green: { command: [/srv/demo/hooks/ci-green] }
+  actions:
+    demo.publish: { command: [/srv/demo/hooks/publish], timeout: 10s }
+  facts:
+    pr.merged: { command: [/srv/demo/hooks/pr-merged] }
 ```
 
 | Key | Default | Meaning |
@@ -77,6 +86,10 @@ notify:
 | `notify` | none | The [notify command](#the-notify-command); left out, nothing is run |
 | `notify.command` | required with `notify` | The program and its arguments, as a list; the program is an absolute path |
 | `notify.timeout` | `30s` | How long one run of the command may take; `0s` is the default too |
+| `hooks` | none | The [hooks](#hooks); left out, `serve` has no check, action or fact |
+| `hooks.checks`, `hooks.actions`, `hooks.facts` | none | Each a mapping from a name, as a pipeline names it, to a hook; a name is not empty and holds no control character |
+| `hooks.<kind>.<name>.command` | required | The program and its arguments, as a list; the program is an absolute path |
+| `hooks.<kind>.<name>.timeout` | none | How long one call may take, when that is less than the engine's call timeout (30s); it must be positive and under 30s |
 
 The three gateway files are the [credential files](openclaw.md#pairing-and-the-credential-files) of
 the adapter. Their keys are required, but a file need not exist yet: the adapter writes the identity
@@ -407,6 +420,64 @@ a queue of at most 1000, and when the queue is full the oldest is dropped. Each 
 out after <timeout>; its process group was killed` past the timeout) and the first 2 KiB of its
 stderr. A failed command is not retried. Dropped events are logged at most once a minute, with the
 count and the oldest dropped event and run.
+
+## Hooks
+
+A hook is a command `serve` runs as one of the host's checks, actions or facts, under the name the
+configuration gives it: a `check` stage's `check`, an `action` stage's `action`, a poll gate's
+`fact`. `serve` runs the command once per call, with one JSON object and a newline on its stdin, and
+nothing added to its command line:
+
+```json
+{"kind":"action","name":"demo.publish","run":"r_4QJ7WZ2K9M1X","stage":"publish","now":"2026-12-21T09:00:00.000Z","inputs":{"topic":"release 1.0"},"stages":{"build":{"summary":"ready","pr_url":"https://example.test/pr/7"}},"idempotency_key":"…"}
+```
+
+| Key | Value |
+|---|---|
+| `kind` | `check`, `action` or `fact` |
+| `name` | The hook's name |
+| `run`, `stage` | The run, and the stage the call is for |
+| `now` | The engine's clock for the call, an RFC 3339 time in UTC |
+| `inputs` | The run's inputs, `null` when it has none |
+| `stages` | For each stage that has completed in the run, the fields of its latest completion, by stage id |
+| `idempotency_key` | Actions only: `<run>:<stage>:<attempt>`, the same when an attempt's call is made again (after a restart, say), so the hook can recognise a repeat; each new attempt has its own |
+
+`inputs` and the fields keep the key order they were stored with. The hook answers with its exit
+status and, for a check or a fact, one JSON object on stdout:
+
+| Kind | Answer |
+|---|---|
+| check | `{"outcome": "<one of the stage's outcomes>"}`, exit 0 |
+| action | exit 0; stdout is ignored |
+| fact | `{"holds": true}` or `{"holds": false}`, exit 0 |
+
+Anything else fails the call: a non-zero exit (even after a valid answer), stdout of more than
+64 KiB, stdout that is not exactly one JSON object of that shape, an unknown key, or a missing
+value. The call's error names the hook and carries the exit status and the first line of the hook's
+stderr (at most 200 bytes, control characters removed); `serve` logs it as `hook failed`, with the
+kind, the name, the run and the stage. The engine then treats it as it treats a failing host
+function ([checks, actions and waits](format.md#checks-actions-and-waits)):
+
+- a check or an action ends its attempt as `turn_error`, and the stage's `retry` decides what
+  follows. A check that names an outcome its stage does not declare ends it as
+  `check_invalid_outcome`;
+- a fact is polled again after the poll gate's backoff, and writes `poll_error`.
+
+Every call is bounded by the engine's call timeout, 30s: past it the hook is killed and the attempt
+ends as `timeout`. A hook's own `timeout` kills it sooner, and then the call fails with `timed out
+after <timeout>` as its error, so the attempt ends as `turn_error`. A hook runs as the notify command
+does: `serve`'s environment without any variable whose name holds `TOKEN`, `SECRET`, `PASSWORD` or
+`KEY`, `/` as its working folder, and its own process group, killed with anything left in it when
+the call ends. Calls run at the same time: two runs, or two polls, may run one hook at once. A fact
+starts one process per poll, every `every` of its gate.
+
+`serve` reads the hooks once, at start. `SIGHUP` and `sekaisen reload` read the pipelines folder
+again, not the configuration: adding or changing a hook takes a restart.
+
+What a hook reads is run data: the inputs whoever started the run gave, and the fields agents
+reported, which an agent can shape. Treat it as untrusted. Never hand it to a shell (`eval`, `sh -c`)
+or use it as a path, a command or an option without checking it. A hook runs as the user `serve`
+runs as, with that user's files and the control socket within reach.
 
 ## The rollout check
 

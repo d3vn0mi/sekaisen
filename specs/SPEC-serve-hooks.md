@@ -1,6 +1,6 @@
 # Spec: serve hooks — V1
 
-Solution status: proposed (2026-12-21; the owner asked for the defaults below)
+Solution status: implemented (proposed 2026-12-21 with the defaults the owner asked for)
 
 Adds host commands to `sekaisen serve`: a `hooks:` section in its configuration names commands that
 `serve` registers as the host's checks, actions and facts, so a pipeline with a `check` stage, an
@@ -77,7 +77,8 @@ One JSON object on stdin, then end of file:
 
 - `inputs` are the run's inputs; `stages` holds, for each stage that has completed in the run, the
   fields of its latest completion, keyed by stage id. Both keep the key order they were stored with.
-- `idempotency_key` is present for an action only, and is the same on every retry of the call.
+- `idempotency_key` is present for an action only: the stage run's `<run>:<stage>:<attempt>`, the
+  same when an attempt's call is made again, as after a restart, and new for each attempt.
 - Nothing is passed on the command line beyond the configured arguments.
 
 ### What a hook answers
