@@ -818,16 +818,23 @@ stages:
     outcomes:
       done: { fields: { summary: string }, next: check }
   check: { type: check, check: summary.ok, outcomes: { "yes": publish, "no": failed } }
-  publish: { type: action, action: demo.publish, next: done, retry: { max: 2 }, on_exhausted: failed }
+  publish: { type: action, action: demo.publish, next: merged, retry: { max: 2 }, on_exhausted: failed }
+  merged:
+    type: gate
+    poll: { fact: pr.merged, every: 1s }
+    timeout: 1h
+    outcomes: { merged: { next: done } }
   done: { type: end, status: completed }
   failed: { type: end, status: failed }
 `
 
 // TestServeEndToEndHooks: on PostgreSQL, a check hook reads what the agent
-// reported, an action hook publishes, and an action that keeps failing
-// retries and ends the run in its on_exhausted target.
+// reported, an action hook publishes, a poll gate waits on a fact hook that
+// fails once, and an action that keeps failing retries and ends the run in
+// its on_exhausted target.
 func TestServeEndToEndHooks(t *testing.T) {
 	x := newE2E(t)
+	polled := filepath.Join(t.TempDir(), "polled")
 	write(t, filepath.Join(x.cfg.PipelinesDir, "shipping", "pipeline.yaml"), shippingPipeline)
 	write(t, filepath.Join(x.cfg.PipelinesDir, "shipping", "briefs", "work.md"), workBrief)
 	x.cfg.Hooks = &HooksConfig{
@@ -838,6 +845,10 @@ esac`)}},
 		Actions: map[string]HookConfig{"demo.publish": {Command: script(t, t.TempDir(), `case "$(cat)" in
 *'"topic":"doomed"'*) echo 'the registry refused it' >&2; exit 1 ;;
 esac`)}},
+		// The first poll fails; the next one holds.
+		Facts: map[string]HookConfig{"pr.merged": {Command: script(t, t.TempDir(), `cat > /dev/null
+if [ ! -e `+polled+` ]; then : > `+polled+`; echo 'the forge is down' >&2; exit 1; fi
+echo '{"holds":true}'`)}},
 	}
 	x.start()
 	start := func(topic string) string {
@@ -852,6 +863,9 @@ esac`)}},
 	x.complete(x.turn("builder"), "done", map[string]any{"summary": "ship it"})
 	if v := x.waitStatus(fine, "completed"); v.Run.Stage != "done" {
 		t.Fatalf("fine: %+v", v.Run)
+	}
+	if ev := strings.Join(x.events(fine), " "); !strings.Contains(ev, "poll_error") || !strings.Contains(ev, "gate_passed") {
+		t.Fatalf("fine's events: %s", ev)
 	}
 
 	doomed := start("doomed")
