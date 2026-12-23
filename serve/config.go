@@ -6,6 +6,7 @@ package serve
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -46,6 +47,8 @@ type Config struct {
 	Control         ControlConfig   `yaml:"control"`
 	Notify          *NotifyConfig   `yaml:"notify"`
 	Hooks           *HooksConfig    `yaml:"hooks"`
+	// Schedules start pipelines at times, by schedule name.
+	Schedules map[string]ScheduleConfig `yaml:"schedules"`
 }
 
 // StoreConfig is where runs are kept: a connection string without a
@@ -103,6 +106,27 @@ type HookConfig struct {
 	Command []string      `yaml:"command"`
 	Timeout time.Duration `yaml:"timeout"`
 }
+
+// ScheduleConfig is one schedule: the pipeline it starts, the cron
+// expression of the times it starts it, read as wall time in the time zone
+// (UTC when empty), and the run's inputs and priority.
+type ScheduleConfig struct {
+	Pipeline string         `yaml:"pipeline"`
+	Cron     string         `yaml:"cron"`
+	Timezone string         `yaml:"timezone"`
+	Inputs   map[string]any `yaml:"inputs"`
+	// Priority is the run's priority; nil keeps the definition's default.
+	Priority *int `yaml:"priority"`
+
+	// Filled by LoadConfig.
+	expr   cronExpr
+	loc    *time.Location
+	inputs []byte // Inputs as JSON, keys sorted; nil when there are none
+}
+
+// scheduleName is what a schedule's name may be: it is part of the actor
+// its runs are recorded with.
+var scheduleName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
 // LoadConfig reads and validates the configuration file at path. env reads
 // an environment variable; nil reads none. A secret value never appears in
@@ -306,6 +330,40 @@ func (c *Config) validate(env func(string) string) error {
 				}
 			}
 		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(c.Schedules)) {
+		sc := c.Schedules[name]
+		if !scheduleName.MatchString(name) {
+			bad("schedules: the name %q must match %s", name, scheduleName)
+			continue
+		}
+		key := "schedules." + name
+		required(key+".pipeline", sc.Pipeline)
+		if required(key+".cron", sc.Cron) {
+			expr, err := parseCron(sc.Cron)
+			if err != nil {
+				bad("%s.cron: %s", key, err)
+			}
+			sc.expr = expr
+		}
+		sc.loc = time.UTC
+		if sc.Timezone != "" {
+			loc, err := time.LoadLocation(sc.Timezone)
+			if err != nil || sc.Timezone == "Local" {
+				bad("%s.timezone: unknown time zone %q", key, sc.Timezone)
+			} else {
+				sc.loc = loc
+			}
+		}
+		if sc.Inputs != nil {
+			raw, err := json.Marshal(sc.Inputs)
+			if err != nil {
+				bad("%s.inputs cannot be written as JSON: %s", key, err)
+			}
+			sc.inputs = raw
+		}
+		c.Schedules[name] = sc
 	}
 
 	if len(problems) > 0 {

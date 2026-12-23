@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -388,15 +389,6 @@ func (c *control) start(w http.ResponseWriter, r *http.Request) {
 		fail(w, &ControlError{KindInvalid, "start needs a pipeline"})
 		return
 	}
-	st, ok := c.f.State(b.Pipeline)
-	if !ok {
-		fail(w, &ControlError{KindInvalid, fmt.Sprintf("no pipeline %s in the pipelines folder", b.Pipeline)})
-		return
-	}
-	if !st.Ready {
-		fail(w, &ControlError{KindRefused, fmt.Sprintf("pipeline %s is refused: %s", b.Pipeline, errorsOf(st.Findings))})
-		return
-	}
 	var inputs any
 	if len(b.Inputs) > 0 && !bytes.Equal(b.Inputs, []byte("null")) {
 		v, err := format.DecodeJSON(b.Inputs)
@@ -406,13 +398,33 @@ func (c *control) start(w http.ResponseWriter, r *http.Request) {
 		}
 		inputs = v
 	}
-	id, err := c.e.StartRun(r.Context(), b.Pipeline, inputs, engine.StartOptions{Priority: b.Priority, Actor: b.Actor})
+	id, err := startRun(r.Context(), c.e, c.f, b.Pipeline, inputs, b.Priority, b.Actor)
 	if err != nil {
 		c.fail(w, "start", err)
 		return
 	}
-	c.e.Wake() // the first stage goes out now, not at the next interval
 	reply(w, http.StatusOK, startReply{id})
+}
+
+// startRun starts a run of pipeline, as the control socket's start and the
+// schedules do: a pipeline not in f, or refused, is a *ControlError; then
+// the engine's StartRun with inputs, priority and actor, whose error is
+// returned as it is. The engine is woken so the first stage goes out now,
+// not at the next interval.
+func startRun(ctx context.Context, e *engine.Engine, f *Folder, pipeline string, inputs any, priority *int, actor string) (string, error) {
+	st, ok := f.State(pipeline)
+	if !ok {
+		return "", &ControlError{KindInvalid, fmt.Sprintf("no pipeline %s in the pipelines folder", pipeline)}
+	}
+	if !st.Ready {
+		return "", &ControlError{KindRefused, fmt.Sprintf("pipeline %s is refused: %s", pipeline, errorsOf(st.Findings))}
+	}
+	id, err := e.StartRun(ctx, pipeline, inputs, engine.StartOptions{Priority: priority, Actor: actor})
+	if err != nil {
+		return "", err
+	}
+	e.Wake()
+	return id, nil
 }
 
 // errorsOf joins the messages of the error findings.

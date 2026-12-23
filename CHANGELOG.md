@@ -27,6 +27,11 @@ a new `format` number.
 - `Harness()` on `*pgstore.Store` and `*sqlitestore.Store`: the harness a schema or file is bound to.
 - `pgstore.ErrNotCreated` and `sqlitestore.ErrNotCreated`: `Attach` and `Inspect` on a schema or file
   that does not exist or holds no sekaisen tables return an error that matches it.
+- Schedules in `sekaisen serve`: `schedules:` in its configuration starts a pipeline at the times a
+  five-field cron expression names, in UTC or a named time zone, with the inputs and priority it
+  gives. A scheduled run is started as `sekaisen start` starts one, recorded with the actor
+  `schedule:<name>`; a start that fails is logged and the schedule goes on. Times missed while
+  `serve` is stopped are not made up.
 
 ## [0.1.0-rc.3] - 2026-12-21
 

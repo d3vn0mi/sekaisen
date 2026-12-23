@@ -6,7 +6,8 @@ store, loads every pipeline in a folder, drives the gateway through the OpenClaw
 local control socket. Operators start, inspect, cancel and answer runs through that socket, with the
 `sekaisen` operator commands or with the operator tools of `sekaisen-mcp`. A command of the host's
 choosing hears when a gate waits, when a run is handed to its supervisor and when a run ends.
-Commands of the host's choosing can also be its [checks, actions and facts](#hooks).
+Commands of the host's choosing can also be its [checks, actions and facts](#hooks), and
+[schedules](#schedules) start pipelines at set times.
 
 A host that registers its own checks, actions or facts in Go embeds the engine instead (see
 [embedding the engine](embedding.md)); `serve` runs the same engine with the wiring of
@@ -63,6 +64,12 @@ hooks:
     demo.publish: { command: [/srv/demo/hooks/publish], timeout: 10s }
   facts:
     pr.merged: { command: [/srv/demo/hooks/pr-merged] }
+schedules:
+  nightly-release:
+    pipeline: release
+    cron: "0 3 * * 1-5"
+    timezone: Europe/Athens
+    inputs: { topic: nightly }
 ```
 
 | Key | Default | Meaning |
@@ -90,6 +97,12 @@ hooks:
 | `hooks.checks`, `hooks.actions`, `hooks.facts` | none | Each a mapping from a name, as a pipeline names it, to a hook; a name is not empty and holds no control character |
 | `hooks.<kind>.<name>.command` | required | The program and its arguments, as a list; the program is an absolute path |
 | `hooks.<kind>.<name>.timeout` | none | How long one call may take, when that is less than the engine's call timeout (30s); it must be positive and under 30s |
+| `schedules` | none | The [schedules](#schedules), by name; a name matches `^[A-Za-z0-9_.-]{1,64}$` |
+| `schedules.<name>.pipeline` | required | The id of the pipeline the schedule starts |
+| `schedules.<name>.cron` | required | When: a [cron expression](#schedules) of five fields |
+| `schedules.<name>.timezone` | `UTC` | The IANA time zone the expression is read in, such as `Europe/Athens` |
+| `schedules.<name>.inputs` | none | The run's inputs, a mapping; left out, the run has none |
+| `schedules.<name>.priority` | the pipeline's | The run's priority, an integer |
 
 The three gateway files are the [credential files](openclaw.md#pairing-and-the-credential-files) of
 the adapter. Their keys are required, but a file need not exist yet: the adapter writes the identity
@@ -479,6 +492,51 @@ What a hook reads is run data: the inputs whoever started the run gave, and the 
 reported, which an agent can shape. Treat it as untrusted. Never hand it to a shell (`eval`, `sh -c`)
 or use it as a path, a command or an option without checking it. A hook runs as the user `serve`
 runs as, with that user's files and the control socket within reach.
+
+## Schedules
+
+A schedule starts a pipeline at the times its cron expression names, as if an operator ran
+`sekaisen start` then:
+
+```yaml
+schedules:
+  nightly-release:
+    pipeline: release
+    cron: "0 3 * * 1-5"          # 03:00, Monday to Friday
+    timezone: Europe/Athens      # optional, UTC when left out
+    inputs: { topic: nightly }   # optional
+    priority: 5                  # optional
+```
+
+The expression has five fields separated by spaces: the minute (0-59), the hour (0-23), the day of
+the month (1-31), the month (1-12) and the day of the week (0-7, where 0 and 7 are Sunday). A field is
+`*`, or a comma-separated list of numbers, ranges (`1-5`) and steps (`*/15`, `0-30/10`). When both
+day fields are restricted, neither starting with `*`, a day matches when either does: `0 0 1 * 1`
+is midnight on the first of the month and on every Monday. Month and day names, macros such as
+`@daily`, and a sixth field are refused, and so is an expression no date can match (`0 0 30 2 *`).
+
+The fields are wall time in `timezone`, UTC when it is left out. A time a daylight-saving change
+skips does not fire that day; a time the change repeats fires once.
+
+- **Starting.** At each matching minute `serve` starts the pipeline with the schedule's inputs and
+  priority, through the same checks as `sekaisen start`: the pipeline must be in the folder and not
+  refused, and the inputs must match its definition. The run's first transitions name
+  `schedule:<name>` as their actor. `serve` logs `schedule started a run` with the run's id.
+- **Failing.** A start that is refused or fails logs one `WARN` line, `schedule failed`, with the
+  schedule, the pipeline and the reason. It is not tried again; the schedule fires at its next time.
+- **Overlap.** A schedule starts a run at every time it matches, whether or not its last run has
+  ended.
+- **Missed times.** A time that passes while `serve` is stopped is not made up when it starts again,
+  and a restart in the minute after a fire does not fire again. When `serve` wakes late (the machine
+  slept, the clock was set forward), a schedule whose time has passed fires once and goes on from the
+  current minute. `serve` reads the clock at least once a minute, so it follows a clock that is set
+  forward or back.
+
+At start, `serve` logs each schedule with its next time, and warns about a schedule whose pipeline
+is missing from the folder or refused; the schedule still runs, so a pipeline added later by a
+reload is started at the next time. `SIGHUP` and `sekaisen reload` read the pipelines folder again,
+not the configuration: a reload changes the definition a schedule starts, and adding or changing a
+schedule takes a restart.
 
 ## The rollout check
 

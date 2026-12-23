@@ -64,6 +64,10 @@ type deps struct {
 	engine func(o *engine.Options)
 	// step is told each step of the start-up as it begins.
 	step func(name string)
+	// scheduleNow and scheduleSleep are the schedules' clock: time.Now and
+	// sleepCtx when nil.
+	scheduleNow   func() time.Time
+	scheduleSleep func(ctx context.Context, d time.Duration) bool
 }
 
 func defaultDeps() deps {
@@ -294,6 +298,7 @@ func (s *Server) run(ctx context.Context) error {
 	s.log.Info("serving", "control", cfg.Control.Socket)
 	engErr := make(chan error, 1)
 	go func() { engErr <- eng.Run(ctx) }()
+	s.runSchedules(ctx, &wg)
 	var socketErr error
 	select {
 	case err = <-engErr:

@@ -227,6 +227,8 @@ type e2e struct {
 	turns    chan e2eTurn
 	logs     *syncBuffer
 	c        *Client
+	// deps changes serve's deps before start runs it.
+	deps func(d *deps)
 
 	srv    *Server
 	cancel context.CancelFunc
@@ -350,6 +352,9 @@ func (x *e2e) start() {
 	d.engine = func(o *engine.Options) {
 		o.TickInterval = 50 * time.Millisecond
 		o.CallTimeout = e2eCall
+	}
+	if x.deps != nil {
+		x.deps(&d)
 	}
 	x.srv = newServer(x.cfg, x.logs, d)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -876,5 +881,51 @@ echo '{"holds":true}'`)}},
 	// retry.max counts retries: three attempts.
 	if l := x.logs.lines("run=" + doomed); len(l) != 3 || !strings.Contains(l[0], "exit status 1: the registry refused it") {
 		t.Fatalf("doomed's hook log %q", l)
+	}
+}
+
+// TestServeEndToEndSchedule: a schedule starts a run under serve, recorded
+// with the schedule as its actor, and its first stage goes out.
+func TestServeEndToEndSchedule(t *testing.T) {
+	x := newE2E(t)
+	expr, err := parseCron("0 11 * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.cfg.Schedules = map[string]ScheduleConfig{"nightly": {
+		Pipeline: "release", Cron: "0 11 * * *", expr: expr, loc: time.UTC, inputs: []byte(`{"topic":"scheduled"}`),
+	}}
+	// The schedules' clock starts half a minute before 11:00, sleeps to it
+	// once, then stops the loop.
+	var mu sync.Mutex
+	now, slept := utc("2026-12-23 10:59:30"), 0
+	x.deps = func(d *deps) {
+		d.scheduleNow = func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		}
+		d.scheduleSleep = func(_ context.Context, d time.Duration) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			if slept++; slept > 1 {
+				return false
+			}
+			now = now.Add(d)
+			return true
+		}
+	}
+	x.start()
+	x.turn("builder") // the first stage went out
+	l := x.logs.lines(`msg="schedule started a run" schedule=nightly pipeline=release run=`)
+	if len(l) != 1 {
+		t.Fatalf("log: %s", x.logs)
+	}
+	id := l[0][strings.LastIndex(l[0], "run=")+len("run="):]
+	if ev := strings.Join(x.events(id), " "); !strings.Contains(ev, "run run_created schedule:nightly") {
+		t.Fatalf("events of %s: %s", id, ev)
+	}
+	if v := x.run(id); v.Run.Status != "working" {
+		t.Fatalf("run: %+v", v.Run)
 	}
 }

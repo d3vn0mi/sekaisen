@@ -268,10 +268,11 @@ kill -HUP %1                                               # read the pipelines 
 
 The agents finish their stages through `sekaisen-mcp` in the gateway's MCP servers, and an agent
 acting for an operator can hold the same commands as MCP tools with `sekaisen-mcp --operator`. A
-notify command hears when a gate waits, when a run is handed to its supervisor and when a run ends.
+notify command hears when a gate waits, when a run is handed to its supervisor and when a run ends,
+and a schedule starts a pipeline at the times a cron expression names.
 [Running pipelines with `serve`](docs/serve.md) has every key, the socket's security, the MCP
-entries, the notify events, the rollout check, a systemd unit and the separate-user set-up for
-production.
+entries, the notify events, the schedules, the rollout check, a systemd unit and the separate-user
+set-up for production.
 
 ## Embedding
 

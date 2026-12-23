@@ -445,3 +445,74 @@ func TestSocketDirOfAnotherUserIsRefused(t *testing.T) {
 		t.Errorf("another user's folder: %q", msg)
 	}
 }
+
+func TestConfigSchedules(t *testing.T) {
+	e := newCfgEnv(t)
+	text := e.minimal() + `schedules:
+  nightly-audit:
+    pipeline: audit
+    cron: "0 3 * * *"
+    timezone: Europe/Athens
+    inputs: { repo: main, depth: 2, tags: [a, b], opts: { dry: true } }
+    priority: 5
+  hourly:
+    pipeline: sweep
+    cron: "0 * * * 1-5"
+`
+	c, err := load(t, text, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Schedules) != 2 {
+		t.Fatalf("schedules = %+v", c.Schedules)
+	}
+	n := c.Schedules["nightly-audit"]
+	if n.Pipeline != "audit" || n.Cron != "0 3 * * *" || n.Timezone != "Europe/Athens" || n.Priority == nil || *n.Priority != 5 {
+		t.Errorf("nightly = %+v", n)
+	}
+	if n.loc == nil || n.loc.String() != "Europe/Athens" {
+		t.Errorf("nightly zone = %v", n.loc)
+	}
+	if got, _ := n.expr.next(utc("2026-12-23 00:00:00"), n.loc); !got.Equal(utc("2026-12-23 01:00:00")) {
+		t.Errorf("nightly next = %s", got.UTC())
+	}
+	if string(n.inputs) != `{"depth":2,"opts":{"dry":true},"repo":"main","tags":["a","b"]}` {
+		t.Errorf("nightly inputs = %s", n.inputs)
+	}
+	h := c.Schedules["hourly"]
+	if h.loc != time.UTC || h.Priority != nil || string(h.inputs) != "" {
+		t.Errorf("hourly = %+v", h)
+	}
+}
+
+func TestConfigSchedulesRefused(t *testing.T) {
+	e := newCfgEnv(t)
+	base := e.minimal()
+	cases := []struct{ name, text, want string }{
+		{"unknown key", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", every: 1h }\n", "field every not found"},
+		{"no pipeline", base + "schedules:\n  a: { cron: \"* * * * *\" }\n", "schedules.a.pipeline is required"},
+		{"no cron", base + "schedules:\n  a: { pipeline: p }\n", "schedules.a.cron is required"},
+		{"bad cron", base + "schedules:\n  a: { pipeline: p, cron: \"@daily\" }\n", "schedules.a.cron: a cron expression has 5 fields"},
+		{"never", base + "schedules:\n  a: { pipeline: p, cron: \"0 0 30 2 *\" }\n", "schedules.a.cron: the cron expression matches no day"},
+		{"unknown zone", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", timezone: Mars/Olympus }\n", "schedules.a.timezone: unknown time zone \"Mars/Olympus\""},
+		{"bad name", base + "schedules:\n  \"a b\": { pipeline: p, cron: \"* * * * *\" }\n", "schedules: the name \"a b\" must match ^[A-Za-z0-9_.-]{1,64}$"},
+		{"empty name", base + "schedules:\n  \"\": { pipeline: p, cron: \"* * * * *\" }\n", "schedules: the name \"\" must match"},
+		{"inputs not a mapping", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", inputs: [1, 2] }\n", "cannot unmarshal"},
+		{"inputs not JSON", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", inputs: { k: .inf } }\n", "schedules.a.inputs cannot be written as JSON: json: unsupported value: +Inf"},
+		{"inputs with a mapping key", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", inputs: { k: { ? [x] : y } } }\n", "invalid map key"},
+		{"priority not a number", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", priority: high }\n", "cannot unmarshal"},
+	}
+	for _, c := range cases {
+		if _, err := load(t, c.text, nil); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+	}
+	// The problems come in a fixed order, the names sorted.
+	text := base + "schedules:\n  b: { pipeline: p }\n  a: { pipeline: p }\n"
+	for range 20 {
+		_, err := load(t, text, nil)
+		if err == nil || !strings.Contains(err.Error(), "schedules.a.cron is required; schedules.b.cron is required") {
+			t.Fatalf("err = %v", err)
+		}
+	}
+}

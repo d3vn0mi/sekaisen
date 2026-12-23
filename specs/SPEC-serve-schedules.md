@@ -54,7 +54,8 @@ schedules:
 - `timezone` is an IANA time zone name, read with `time.LoadLocation`; the fields are read as wall
   time there. Unknown names are refused. Without it the fields are UTC.
 - `inputs` is a mapping, the run's inputs; left out, the run has none (an empty object). It must
-  convert to JSON: a mapping whose keys are not all strings is refused. Its keys are stored sorted.
+  convert to JSON: an infinite number, or a mapping used as a key, is refused. Its keys are stored
+  sorted.
 - `priority` is an integer; left out, the definition's default priority applies, as for
   `sekaisen start`.
 - Unknown keys are refused, as everywhere in the file.
