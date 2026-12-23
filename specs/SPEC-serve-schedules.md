@@ -50,12 +50,16 @@ schedules:
   separated by commas, of numbers, ranges `a-b`, and steps `*/n` or `a-b/n`. When both day fields
   are restricted (neither starts with `*`), a day matches when either matches, as in classic cron.
   Names (`mon`, `jan`), macros (`@daily`) and a sixth field are refused. An expression that matches
-  no time (`0 0 31 2 *`) is refused.
-- `timezone` is an IANA time zone name, read with `time.LoadLocation`; the fields are read as wall
-  time there. Unknown names are refused. Without it the fields are UTC.
-- `inputs` is a mapping, the run's inputs; left out, the run has none (an empty object). It must
-  convert to JSON: an infinite number, or a mapping used as a key, is refused. Its keys are stored
-  sorted.
+  no day in the calendar's 400-year cycle (`0 0 31 2 *`) is refused; any other fires, however many
+  years apart its days are (`0 0 29 2 */7`, a 29 February that is a Sunday).
+- `timezone` is an IANA time zone name, read with `time.LoadLocation` from the zone database built
+  into the program, so a host without zone files reads it too; the fields are read as wall time there.
+  Unknown names, and `Local`, are refused. Without it the fields are UTC.
+- `inputs` is a mapping, the run's inputs; left out, the run has none (an empty object). It is read
+  from the YAML tree: a key is its text (`404:` is the key `"404"`), a date or a time is the text the
+  file gives, any other scalar what YAML reads (quote a number with a leading zero to keep it as
+  text). A value that cannot be JSON (an infinite number) or a key that is not a plain value is
+  refused, without quoting the inputs. Its keys are stored sorted.
 - `priority` is an integer; left out, the definition's default priority applies, as for
   `sekaisen start`.
 - Unknown keys are refused, as everywhere in the file.
@@ -65,7 +69,7 @@ schedules:
 - **When a schedule fires.** At start, each schedule's next time is the first minute after the
   current one that its expression matches. When that time comes the schedule starts a run, then
   takes the first matching minute after the current one. A wall time that a daylight-saving change
-  skips is skipped that day; one that a change repeats fires once.
+  skips is skipped that day; one that a change repeats fires once, at either occurrence.
 - **Missed times are not made up.** A time that passes while `serve` is stopped is not started when
   it comes back; a restart a few seconds after a fire does not fire again. When `serve` wakes late
   (the machine slept, the clock was set forward), a schedule whose time has passed fires once, then
@@ -80,7 +84,8 @@ schedules:
 - **Failure.** A start that is refused or fails (a missing or refused pipeline, inputs that do not
   validate, a store error) logs one line at `WARN`, `schedule failed`, with the schedule, the
   pipeline and the reason, and is not tried again; the schedule fires at its next time. A started run
-  logs one line at `INFO`, `schedule started a run`, with the schedule, the pipeline and the run.
+  logs one line at `INFO`, `schedule started a run`, with the schedule, the pipeline and the run, even
+  when `serve` is stopping; a start that failed because `serve` was stopping logs nothing.
 - **Start-up.** Schedules are read and validated with the configuration, before the store opens. They
   begin once the control socket is open, and stop when `serve` stops; a start in flight ends with the
   store call it is in. `serve` logs each schedule at start with its next time, and a `WARN` for a
@@ -99,10 +104,11 @@ schedules:
 
 - The expression: each field's bounds, lists, ranges, steps, `7` as Sunday, the classic day rule,
   refusals (names, macros, six fields, out of range, a reversed range, a zero step, an expression
-  that never matches), the next time across month ends, a leap day and a year end, and in a time zone
-  across a spring and an autumn daylight-saving change.
+  that never matches), the next time across month ends, a leap day and a year end, a match decades
+  away, and in time zones east and west of UTC across a spring and an autumn daylight-saving change.
 - Configuration: every key, the defaults, refusals (unknown key, a bad name, no pipeline, no cron, an
-  unknown time zone, inputs that are not a mapping or do not convert).
+  unknown time zone, `Local`, inputs that are not a mapping or do not convert, with no input quoted);
+  dates, number keys and aliases in the inputs.
 - The loop, with a manual clock: it fires at each matching minute, once after a late wake, never on
   a restart in the same minute, and stops when its context ends; a start that fails is logged and the
   next time still fires.

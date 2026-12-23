@@ -18,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // a schedule's time zone, also on a host without zone files
 	"unicode"
 
 	"go.yaml.in/yaml/v3"
@@ -111,10 +112,11 @@ type HookConfig struct {
 // expression of the times it starts it, read as wall time in the time zone
 // (UTC when empty), and the run's inputs and priority.
 type ScheduleConfig struct {
-	Pipeline string         `yaml:"pipeline"`
-	Cron     string         `yaml:"cron"`
-	Timezone string         `yaml:"timezone"`
-	Inputs   map[string]any `yaml:"inputs"`
+	Pipeline string `yaml:"pipeline"`
+	Cron     string `yaml:"cron"`
+	Timezone string `yaml:"timezone"`
+	// Inputs is the run's inputs, a mapping, as the file has it.
+	Inputs yaml.Node `yaml:"inputs"`
 	// Priority is the run's priority; nil keeps the definition's default.
 	Priority *int `yaml:"priority"`
 
@@ -122,6 +124,70 @@ type ScheduleConfig struct {
 	expr   cronExpr
 	loc    *time.Location
 	inputs []byte // Inputs as JSON, keys sorted; nil when there are none
+}
+
+// scheduleInputs is a schedule's inputs as JSON, keys sorted: nil when the
+// file gives none, or why they cannot be. The reason never quotes the
+// inputs, which may hold a secret.
+func scheduleInputs(n *yaml.Node) ([]byte, string) {
+	if n.Kind == 0 || n.Kind == yaml.ScalarNode && n.ShortTag() == "!!null" {
+		return nil, ""
+	}
+	if n.Kind != yaml.MappingNode {
+		return nil, "must be a mapping"
+	}
+	v, msg := yamlValue(n)
+	if msg != "" {
+		return nil, msg
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, "cannot be written as JSON"
+	}
+	return raw, ""
+}
+
+// yamlValue is the YAML value at n as json.Marshal writes it: a mapping is
+// an object with its keys as their text, a sequence an array, a date or a
+// time the text the file gives, any other scalar what the decoder reads.
+func yamlValue(n *yaml.Node) (any, string) {
+	switch n.Kind {
+	case yaml.AliasNode:
+		return yamlValue(n.Alias)
+	case yaml.MappingNode:
+		m := make(map[string]any, len(n.Content)/2)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i].Kind != yaml.ScalarNode {
+				return nil, "has a key that is not a plain value"
+			}
+			v, msg := yamlValue(n.Content[i+1])
+			if msg != "" {
+				return nil, msg
+			}
+			m[n.Content[i].Value] = v
+		}
+		return m, ""
+	case yaml.SequenceNode:
+		a := make([]any, 0, len(n.Content))
+		for _, c := range n.Content {
+			v, msg := yamlValue(c)
+			if msg != "" {
+				return nil, msg
+			}
+			a = append(a, v)
+		}
+		return a, ""
+	case yaml.ScalarNode:
+		if n.ShortTag() == "!!timestamp" {
+			return n.Value, ""
+		}
+		var v any
+		if err := n.Decode(&v); err != nil {
+			return nil, "has a value that cannot be read"
+		}
+		return v, ""
+	}
+	return nil, "has a value that cannot be read"
 }
 
 // scheduleName is what a schedule's name may be: it is part of the actor
@@ -356,11 +422,9 @@ func (c *Config) validate(env func(string) string) error {
 				sc.loc = loc
 			}
 		}
-		if sc.Inputs != nil {
-			raw, err := json.Marshal(sc.Inputs)
-			if err != nil {
-				bad("%s.inputs cannot be written as JSON: %s", key, err)
-			}
+		if raw, msg := scheduleInputs(&sc.Inputs); msg != "" {
+			bad("%s.inputs %s", key, msg)
+		} else {
 			sc.inputs = raw
 		}
 		c.Schedules[name] = sc

@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"sync"
@@ -57,7 +58,7 @@ func (s *Server) scheduleLoop(ctx context.Context, name string, sc ScheduleConfi
 	prev := now().Round(0)
 	next, ok := sc.expr.next(prev, sc.loc)
 	if !ok {
-		s.log.Warn("schedule has no next time", "schedule", name, "pipeline", sc.Pipeline)
+		s.noNextTime(name, sc)
 		return
 	}
 	s.log.Info("schedule", "schedule", name, "pipeline", sc.Pipeline, "next", next.Format(time.RFC3339))
@@ -65,6 +66,7 @@ func (s *Server) scheduleLoop(ctx context.Context, name string, sc ScheduleConfi
 		n := now().Round(0)
 		if n.Before(prev) {
 			if next, ok = sc.expr.next(n, sc.loc); !ok {
+				s.noNextTime(name, sc)
 				return
 			}
 		}
@@ -80,9 +82,17 @@ func (s *Server) scheduleLoop(ctx context.Context, name string, sc ScheduleConfi
 			return
 		}
 		if next, ok = sc.expr.next(n, sc.loc); !ok {
+			s.noNextTime(name, sc)
 			return
 		}
 	}
+}
+
+// noNextTime logs a schedule that stops because its expression matches no
+// time ahead. parseCron refuses such an expression; this keeps the stop
+// from going unseen should one get through.
+func (s *Server) noNextTime(name string, sc ScheduleConfig) {
+	s.log.Warn("schedule has no next time and stops", "schedule", name, "pipeline", sc.Pipeline)
 }
 
 // sleepCtx waits d; false when ctx ended first.
@@ -99,7 +109,8 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 
 // scheduledStart starts the schedule's run as the control socket's start
 // does, with the actor schedule:<name>, and logs it: the run started, or
-// why it was not. A start cut short by serve stopping logs nothing.
+// why it was not. A start that failed because serve was stopping logs
+// nothing; one that committed is logged whenever serve stops.
 func (s *Server) scheduledStart(ctx context.Context, name string, sc ScheduleConfig) {
 	var inputs any
 	if sc.inputs != nil {
@@ -111,11 +122,15 @@ func (s *Server) scheduledStart(ctx context.Context, name string, sc ScheduleCon
 		inputs = v
 	}
 	id, err := startRun(ctx, s.eng, s.folder.Load(), sc.Pipeline, inputs, sc.Priority, scheduleActor(name))
-	if ctx.Err() != nil {
-		return
-	}
 	if err != nil {
-		s.log.Warn("schedule failed", "schedule", name, "pipeline", sc.Pipeline, "err", s.clean(err))
+		if ctx.Err() != nil {
+			return
+		}
+		reason := s.clean(err)
+		if ce, ok := errors.AsType[*ControlError](err); ok {
+			reason = ce.Message // the kind is for the socket's clients
+		}
+		s.log.Warn("schedule failed", "schedule", name, "pipeline", sc.Pipeline, "err", reason)
 		return
 	}
 	s.log.Info("schedule started a run", "schedule", name, "pipeline", sc.Pipeline, "run", id)

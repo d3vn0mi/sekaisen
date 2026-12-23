@@ -192,8 +192,8 @@ func TestScheduledStartFails(t *testing.T) {
 		sc   ScheduleConfig
 		want string
 	}{
-		{"missing", ScheduleConfig{Pipeline: "gone"}, `pipeline=gone err="invalid: no pipeline gone in the pipelines folder"`},
-		{"refused", ScheduleConfig{Pipeline: "broken"}, `pipeline=broken err="refused: pipeline broken is refused:`},
+		{"missing", ScheduleConfig{Pipeline: "gone"}, `pipeline=gone err="no pipeline gone in the pipelines folder"`},
+		{"refused", ScheduleConfig{Pipeline: "broken"}, `pipeline=broken err="pipeline broken is refused:`},
 		{"invalid inputs", ScheduleConfig{Pipeline: "topic", inputs: []byte(`{"topic":7}`)}, `pipeline=topic err="invalid inputs: /topic: must be string"`},
 		{"no inputs", ScheduleConfig{Pipeline: "topic"}, `pipeline=topic err="invalid inputs: /topic: is required"`},
 	} {
@@ -206,13 +206,74 @@ func TestScheduledStartFails(t *testing.T) {
 			t.Errorf("%s: started %d runs", c.name, len(runs))
 		}
 	}
-	// A start cut short by serve stopping logs nothing.
-	_, s, logs, _ := scheduleRig(t)
+}
+
+// cancelStore cancels a context once a transaction has ended, as SIGTERM
+// arriving while a scheduled start commits would, and fails that
+// transaction when told to.
+type cancelStore struct {
+	store.Store
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	fail   error
+}
+
+func (c *cancelStore) InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error) error {
+	err := c.Store.InTx(ctx, fn)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cancel != nil {
+		c.cancel()
+		c.cancel = nil
+		if c.fail != nil {
+			return c.fail
+		}
+	}
+	return err
+}
+
+func TestScheduledStartAsServeStops(t *testing.T) {
+	cs := &cancelStore{Store: memstore.New()}
+	r := newRig(t, func(o *rigOptions) { o.store = cs })
+	var logs bytes.Buffer
+	s := newServer(&Config{}, &logs, deps{})
+	s.eng = r.e
+	s.folder.Store(r.f)
+
+	// The run commits, then serve stops: the run is logged.
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	s.scheduledStart(ctx, "n", ScheduleConfig{Pipeline: "gone"})
+	cs.mu.Lock()
+	cs.cancel = cancel
+	cs.mu.Unlock()
+	s.scheduledStart(ctx, "n", ScheduleConfig{Pipeline: "demo"})
+	if runs := listRuns(t, cs.Store); len(runs) != 1 || !strings.Contains(logs.String(), `msg="schedule started a run" schedule=n pipeline=demo run=`+runs[0].ID) {
+		t.Errorf("runs %+v, logs: %s", runs, logs.String())
+	}
+
+	// A start that fails because serve stopped logs nothing.
+	logs.Reset()
+	ctx, cancel = context.WithCancel(context.Background())
+	cs.mu.Lock()
+	cs.cancel, cs.fail = cancel, context.Canceled
+	cs.mu.Unlock()
+	s.scheduledStart(ctx, "n", ScheduleConfig{Pipeline: "demo"})
 	if logs.Len() != 0 {
-		t.Errorf("logs after stop: %s", logs)
+		t.Errorf("logs after stop: %s", logs.String())
+	}
+}
+
+// A start that fails is logged, and the schedule fires again at its next
+// time.
+func TestScheduleGoesOnAfterAFailedStart(t *testing.T) {
+	_, s, logs, _ := scheduleRig(t)
+	c := &loopClock{now: utc("2026-12-23 10:00:30"), want: 2}
+	sc := ScheduleConfig{Pipeline: "gone", expr: mustCron(t, "* * * * *"), loc: time.UTC}
+	s.scheduleLoop(context.Background(), "n", sc, c.Now, c.sleep, func(ctx context.Context) {
+		s.scheduledStart(ctx, "n", sc)
+		c.fire(ctx)
+	})
+	if got := strings.Count(logs.String(), `msg="schedule failed" schedule=n pipeline=gone`); got != 2 || times(c.fires) != "12-23 10:01:00 12-23 10:02:00" {
+		t.Errorf("failed %d times at %s: %s", got, times(c.fires), logs)
 	}
 }
 

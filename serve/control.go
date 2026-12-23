@@ -389,6 +389,10 @@ func (c *control) start(w http.ResponseWriter, r *http.Request) {
 		fail(w, &ControlError{KindInvalid, "start needs a pipeline"})
 		return
 	}
+	if err := readyPipeline(c.f, b.Pipeline); err != nil {
+		fail(w, err)
+		return
+	}
 	var inputs any
 	if len(b.Inputs) > 0 && !bytes.Equal(b.Inputs, []byte("null")) {
 		v, err := format.DecodeJSON(b.Inputs)
@@ -412,12 +416,8 @@ func (c *control) start(w http.ResponseWriter, r *http.Request) {
 // returned as it is. The engine is woken so the first stage goes out now,
 // not at the next interval.
 func startRun(ctx context.Context, e *engine.Engine, f *Folder, pipeline string, inputs any, priority *int, actor string) (string, error) {
-	st, ok := f.State(pipeline)
-	if !ok {
-		return "", &ControlError{KindInvalid, fmt.Sprintf("no pipeline %s in the pipelines folder", pipeline)}
-	}
-	if !st.Ready {
-		return "", &ControlError{KindRefused, fmt.Sprintf("pipeline %s is refused: %s", pipeline, errorsOf(st.Findings))}
+	if err := readyPipeline(f, pipeline); err != nil {
+		return "", err
 	}
 	id, err := e.StartRun(ctx, pipeline, inputs, engine.StartOptions{Priority: priority, Actor: actor})
 	if err != nil {
@@ -425,6 +425,19 @@ func startRun(ctx context.Context, e *engine.Engine, f *Folder, pipeline string,
 	}
 	e.Wake()
 	return id, nil
+}
+
+// readyPipeline is why pipeline cannot start, nil when it can: not in f,
+// or refused.
+func readyPipeline(f *Folder, pipeline string) *ControlError {
+	st, ok := f.State(pipeline)
+	if !ok {
+		return &ControlError{KindInvalid, fmt.Sprintf("no pipeline %s in the pipelines folder", pipeline)}
+	}
+	if !st.Ready {
+		return &ControlError{KindRefused, fmt.Sprintf("pipeline %s is refused: %s", pipeline, errorsOf(st.Findings))}
+	}
+	return nil
 }
 
 // errorsOf joins the messages of the error findings.

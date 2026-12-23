@@ -8,10 +8,11 @@ import (
 	"time"
 )
 
-// cronSearchDays bounds the search for a schedule's next time. parseCron
-// refuses an expression no date can match, so every one matches within a
-// leap cycle; nine years covers the eight between 2096 and 2104.
-const cronSearchDays = 9 * 366
+// cronSearchDays bounds the search for a schedule's next time: the
+// calendar repeats every 400 years, a whole number of weeks, so a day that
+// matches once matches again within them. parseCron refuses an expression
+// that matches no day in them, so next always finds one.
+const cronSearchDays = 146097
 
 // cronExpr is a five-field cron expression: one bit per value that matches,
 // for the minute, the hour, the day of the month, the month and the day of
@@ -36,9 +37,6 @@ var cronFields = [5]cronField{
 	{"month", 1, 12},
 	{"day of the week", 0, 7},
 }
-
-// daysIn is the most days each month can have, February's in a leap year.
-var daysIn = [13]int{0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
 
 // parseCron reads minute, hour, day of the month, month and day of the
 // week, separated by spaces. A field is '*' or a comma-separated list of
@@ -65,26 +63,10 @@ func parseCron(expr string) (cronExpr, error) {
 	if c.dow&(1<<7) != 0 {
 		c.dow = c.dow&^(1<<7) | 1
 	}
-	if !c.domStar && c.dowStar && !c.someMonthHasADay() {
-		return cronExpr{}, errors.New("the cron expression matches no day: no month it names has that day of the month")
+	if _, ok := c.next(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), time.UTC); !ok {
+		return cronExpr{}, errors.New("the cron expression matches no day")
 	}
 	return c, nil
-}
-
-// someMonthHasADay reports whether a day of the month the expression names
-// falls in a month it names.
-func (c cronExpr) someMonthHasADay() bool {
-	for m := 1; m <= 12; m++ {
-		if c.month&(1<<m) == 0 {
-			continue
-		}
-		for d := 1; d <= daysIn[m]; d++ {
-			if c.dom&(1<<d) != 0 {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func parseCronField(s string, f cronField) (uint64, error) {

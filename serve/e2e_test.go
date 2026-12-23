@@ -917,7 +917,11 @@ func TestServeEndToEndSchedule(t *testing.T) {
 	}
 	x.start()
 	x.turn("builder") // the first stage went out
-	l := x.logs.lines(`msg="schedule started a run" schedule=nightly pipeline=release run=`)
+	var l []string
+	x.waitFor("the scheduled start's log line", func() bool {
+		l = x.logs.lines(`msg="schedule started a run" schedule=nightly pipeline=release run=`)
+		return len(l) > 0
+	})
 	if len(l) != 1 {
 		t.Fatalf("log: %s", x.logs)
 	}

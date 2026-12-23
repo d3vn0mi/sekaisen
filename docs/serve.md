@@ -514,9 +514,16 @@ the month (1-31), the month (1-12) and the day of the week (0-7, where 0 and 7 a
 day fields are restricted, neither starting with `*`, a day matches when either does: `0 0 1 * 1`
 is midnight on the first of the month and on every Monday. Month and day names, macros such as
 `@daily`, and a sixth field are refused, and so is an expression no date can match (`0 0 30 2 *`).
+One whose days are years apart still fires when they come.
 
-The fields are wall time in `timezone`, UTC when it is left out. A time a daylight-saving change
-skips does not fire that day; a time the change repeats fires once.
+The fields are wall time in `timezone`, UTC when it is left out; `serve` carries its own copy of the
+time zone database, so a host without zone files reads the name too. `Local` is refused: the same
+file would fire at other times on another host. A time a daylight-saving change skips does not fire
+that day; a time the change repeats fires once, at one of its two occurrences.
+
+The inputs are read as the YAML gives them: a key is its text, a date such as `2026-12-01` stays that
+text, and other values are what YAML reads, so quote a number with a leading zero to keep it as text.
+An input that JSON cannot hold, or a key that is not a plain value, is refused at start.
 
 - **Starting.** At each matching minute `serve` starts the pipeline with the schedule's inputs and
   priority, through the same checks as `sekaisen start`: the pipeline must be in the folder and not

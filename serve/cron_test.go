@@ -47,8 +47,8 @@ func TestCronNext(t *testing.T) {
 		// Both day fields restricted: either matches.
 		{"0 0 1 * 5", "2026-12-23 00:00:00", "2026-12-25 00:00:00"},
 		{"0 0 26 * 5", "2026-12-25 00:00:00", "2026-12-26 00:00:00"},
-		// A restricted day with a stepped star is still "every day": only
-		// one field is restricted.
+		// A day field that starts with '*', stepped or not, leaves the other
+		// field alone to choose: here Fridays only.
 		{"0 0 */1 * 5", "2026-12-23 00:00:00", "2026-12-25 00:00:00"},
 		{"0 0 * 1 *", "2026-12-23 00:00:00", "2027-01-01 00:00:00"},
 	} {
@@ -97,6 +97,38 @@ func TestCronNextInATimeZone(t *testing.T) {
 	}
 	if n != 3 { // 03:00, 04:00, 05:00 wall time; 03:00 not twice
 		t.Errorf("fired %d times across the repeated hour", n)
+	}
+}
+
+// Expressions whose matches are years apart keep firing: the search covers
+// the whole 400-year cycle of the calendar.
+func TestCronNextYearsAway(t *testing.T) {
+	got, ok := mustCron(t, "0 0 29 2 */7").next(utc("2032-03-01 00:00:00"), time.UTC)
+	if !ok || got.Weekday() != time.Sunday || got.Month() != time.February || got.Day() != 29 || got.Year() <= 2032 {
+		t.Errorf("29 February on a Sunday after 2032: %s, %v", got, ok)
+	}
+	if got.Year()-2032 < 9 {
+		t.Errorf("the test wants a match more than nine years away, got %s", got)
+	}
+}
+
+// West of UTC, a repeated wall time's first occurrence comes first: a
+// restart in the repeated hour after the fire does not fire again.
+func TestCronNextAfterARepeatedTimeWestOfUTC(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2027-11-07 01:00-02:00 happens twice; 01:10 EST is 06:10 UTC, after
+	// 01:45 EDT (05:45 UTC) has fired.
+	after := utc("2027-11-07 06:10:00")
+	got, ok := mustCron(t, "45 1 * * *").next(after, ny)
+	if !ok || !got.Equal(utc("2027-11-08 06:45:00")) {
+		t.Errorf("next = %s, %v; want 2027-11-08 01:45 EST", got.UTC(), ok)
+	}
+	// Before the change, the first 01:45 fires.
+	if got, _ := mustCron(t, "45 1 * * *").next(utc("2027-11-07 05:00:00"), ny); !got.Equal(utc("2027-11-07 05:45:00")) {
+		t.Errorf("first = %s", got.UTC())
 	}
 }
 

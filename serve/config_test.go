@@ -453,7 +453,7 @@ func TestConfigSchedules(t *testing.T) {
     pipeline: audit
     cron: "0 3 * * *"
     timezone: Europe/Athens
-    inputs: { repo: main, depth: 2, tags: [a, b], opts: { dry: true } }
+    inputs: { repo: main, depth: 2, tags: [a, b], opts: { dry: true }, since: 2026-12-01, codes: { 404: retry }, ref: &r x, again: *r }
     priority: 5
   hourly:
     pipeline: sweep
@@ -476,7 +476,7 @@ func TestConfigSchedules(t *testing.T) {
 	if got, _ := n.expr.next(utc("2026-12-23 00:00:00"), n.loc); !got.Equal(utc("2026-12-23 01:00:00")) {
 		t.Errorf("nightly next = %s", got.UTC())
 	}
-	if string(n.inputs) != `{"depth":2,"opts":{"dry":true},"repo":"main","tags":["a","b"]}` {
+	if string(n.inputs) != `{"again":"x","codes":{"404":"retry"},"depth":2,"opts":{"dry":true},"ref":"x","repo":"main","since":"2026-12-01","tags":["a","b"]}` {
 		t.Errorf("nightly inputs = %s", n.inputs)
 	}
 	h := c.Schedules["hourly"]
@@ -497,14 +497,19 @@ func TestConfigSchedulesRefused(t *testing.T) {
 		{"unknown zone", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", timezone: Mars/Olympus }\n", "schedules.a.timezone: unknown time zone \"Mars/Olympus\""},
 		{"bad name", base + "schedules:\n  \"a b\": { pipeline: p, cron: \"* * * * *\" }\n", "schedules: the name \"a b\" must match ^[A-Za-z0-9_.-]{1,64}$"},
 		{"empty name", base + "schedules:\n  \"\": { pipeline: p, cron: \"* * * * *\" }\n", "schedules: the name \"\" must match"},
-		{"inputs not a mapping", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", inputs: [1, 2] }\n", "cannot unmarshal"},
-		{"inputs not JSON", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", inputs: { k: .inf } }\n", "schedules.a.inputs cannot be written as JSON: json: unsupported value: +Inf"},
-		{"inputs with a mapping key", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", inputs: { k: { ? [x] : y } } }\n", "invalid map key"},
+		{"inputs not a mapping", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", inputs: [1, 2] }\n", "schedules.a.inputs must be a mapping"},
+		{"local zone", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", timezone: Local }\n", "schedules.a.timezone: unknown time zone \"Local\""},
+		{"inputs not JSON", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", inputs: { k: .inf } }\n", "schedules.a.inputs cannot be written as JSON"},
+		{"inputs with a mapping key", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", inputs: { k: { ? [hunter2] : y } } }\n", "schedules.a.inputs has a key that is not a plain value"},
 		{"priority not a number", base + "schedules:\n  a: { pipeline: p, cron: \"* * * * *\", priority: high }\n", "cannot unmarshal"},
 	}
 	for _, c := range cases {
-		if _, err := load(t, c.text, nil); err == nil || !strings.Contains(err.Error(), c.want) {
+		_, err := load(t, c.text, nil)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+		if err != nil && strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: the error quotes the inputs: %v", c.name, err)
 		}
 	}
 	// The problems come in a fixed order, the names sorted.
