@@ -50,7 +50,29 @@ type Config struct {
 	Hooks           *HooksConfig    `yaml:"hooks"`
 	// Schedules start pipelines at times, by schedule name.
 	Schedules map[string]ScheduleConfig `yaml:"schedules"`
+	// Harnesses run some agents' turns as commands, by harness name.
+	Harnesses map[string]HarnessConfig `yaml:"harnesses"`
 }
+
+// HarnessConfig is a command harness: the command run once per turn, the
+// agents whose turns it runs, and how.
+type HarnessConfig struct {
+	Command []string `yaml:"command"`
+	Agents  []string `yaml:"agents"`
+	// Stdout is "ignore" (when empty) or "result".
+	Stdout string `yaml:"stdout"`
+	// TurnCap is the longest turn; zero keeps the harness's default.
+	TurnCap time.Duration `yaml:"turn_cap"`
+	// MaxConcurrent is the lanes it adds; zero is 1.
+	MaxConcurrent int `yaml:"max_concurrent"`
+	// Dir is the turns' working folder; "/" when empty.
+	Dir string `yaml:"dir"`
+	// PassEnv names variables kept although their name looks secret.
+	PassEnv []string `yaml:"pass_env"`
+}
+
+// harnessName is what a harness name must match.
+var harnessName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // StoreConfig is where runs are kept: a connection string without a
 // password, the schema, and the harness instance the schema is bound to.
@@ -394,6 +416,59 @@ func (c *Config) validate(env func(string) string) error {
 				if hk.Timeout < 0 || hk.Timeout >= engine.DefaultCallTimeout {
 					bad("%s.timeout must be positive and under %s", key, engine.DefaultCallTimeout)
 				}
+			}
+		}
+	}
+
+	owner := map[string]string{}
+	for _, a := range c.Gateway.Agents {
+		owner[a] = "gateway.agents"
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Harnesses)) {
+		hc := c.Harnesses[name]
+		if !harnessName.MatchString(name) {
+			bad("harnesses: the name %q must match %s", name, harnessName)
+			continue
+		}
+		key := "harnesses." + name
+		switch {
+		case len(hc.Command) == 0 || hc.Command[0] == "":
+			bad("%s.command must name a program", key)
+		case !filepath.IsAbs(hc.Command[0]):
+			bad("%s.command[0] must be an absolute path", key)
+		}
+		if len(hc.Agents) == 0 {
+			bad("%s.agents must name at least one agent", key)
+		}
+		for _, a := range hc.Agents {
+			if strings.TrimSpace(a) == "" {
+				bad("%s.agents holds an empty name", key)
+				continue
+			}
+			if other, taken := owner[a]; taken {
+				bad("%s.agents: agent %q is already run by %s", key, a, other)
+				continue
+			}
+			owner[a] = key
+		}
+		if hc.Stdout != "" && hc.Stdout != "ignore" && hc.Stdout != "result" {
+			bad(`%s.stdout must be "ignore" or "result"`, key)
+		}
+		if hc.TurnCap < 0 {
+			bad("%s.turn_cap must not be negative", key)
+		}
+		if hc.MaxConcurrent < 0 {
+			bad("%s.max_concurrent must not be negative", key)
+		}
+		if hc.Dir != "" && absolute(key+".dir", hc.Dir) {
+			if info, err := os.Stat(hc.Dir); err != nil || !info.IsDir() {
+				bad("%s.dir is not a folder that exists", key)
+			}
+		}
+		for _, v := range hc.PassEnv {
+			if v == "" || strings.ContainsAny(v, "=\x00") {
+				bad("%s.pass_env holds a name that is not a variable name", key)
+				break
 			}
 		}
 	}

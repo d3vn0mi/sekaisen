@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,7 +21,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
+	"github.com/d3vn0mi/sekaisen/adapter/command"
 	"github.com/d3vn0mi/sekaisen/adapter/openclaw"
+	"github.com/d3vn0mi/sekaisen/adapter/route"
 	"github.com/d3vn0mi/sekaisen/diag"
 	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/host"
@@ -213,7 +217,18 @@ func (s *Server) run(ctx context.Context) error {
 		return fmt.Errorf("serve: the gateway: %w", err)
 	}
 	s.gw = gw
-	caps, err := gw.Capabilities(ctx)
+	harness, cmds, err := s.harness(gw)
+	if err != nil {
+		return err
+	}
+	// Every turn is killed and recorded before the store closes: deferred
+	// after it, this runs before it.
+	defer func() {
+		for _, h := range cmds {
+			h.Close()
+		}
+	}()
+	caps, err := harness.Capabilities(ctx)
 	if err != nil {
 		return fmt.Errorf("serve: the gateway's capabilities: %w", err)
 	}
@@ -244,7 +259,7 @@ func (s *Server) run(ctx context.Context) error {
 	})
 
 	s.step("engine")
-	o, err := s.engineOptions(st, gw, f, secret)
+	o, err := s.engineOptions(st, harness, f, secret)
 	if err != nil {
 		return err
 	}
@@ -253,6 +268,9 @@ func (s *Server) run(ctx context.Context) error {
 		return fmt.Errorf("serve: the engine: %w", err)
 	}
 	s.eng = eng
+	for _, h := range cmds {
+		h.SetCompleter(completer(eng))
+	}
 	var notifier *Notifier
 	if n := cfg.Notify; n != nil {
 		notifier = NewNotifier(n.Command, n.Timeout, s.logw)
@@ -382,15 +400,82 @@ func (s *Server) gatewayOptions() openclaw.Options {
 	}
 }
 
+// harness is what the engine drives: the gateway alone, or, with
+// harnesses configured, a router that runs their agents' turns as their
+// commands and every other agent's through the gateway. It returns the
+// command harnesses too, which serve closes when it stops.
+func (s *Server) harness(gw gateway) (adapter.Harness, []*command.Harness, error) {
+	if len(s.cfg.Harnesses) == 0 {
+		return gw, nil, nil
+	}
+	o := route.Options{Default: gw, Backends: map[string]adapter.Harness{}, Agents: map[string]string{}}
+	var cmds []*command.Harness
+	for _, name := range slices.Sorted(maps.Keys(s.cfg.Harnesses)) {
+		hc := s.cfg.Harnesses[name]
+		h, err := command.New(command.Options{
+			Command: hc.Command, Dir: hc.Dir, PassEnv: hc.PassEnv, TurnCap: hc.TurnCap,
+			MaxConcurrent: hc.MaxConcurrent, Stdout: hc.Stdout, OnTurnEnd: s.turnEnded(name),
+		})
+		if err != nil {
+			for _, c := range cmds {
+				c.Close()
+			}
+			return nil, nil, fmt.Errorf("serve: harnesses.%s: %w", name, err)
+		}
+		cmds = append(cmds, h)
+		o.Backends[name] = h
+		for _, a := range hc.Agents {
+			o.Agents[a] = name
+		}
+	}
+	r, err := route.New(o)
+	if err != nil {
+		for _, c := range cmds {
+			c.Close()
+		}
+		return nil, nil, fmt.Errorf("serve: harnesses: %w", err)
+	}
+	return r, cmds, nil
+}
+
+// turnEnded logs how a turn of the command harness name ended. Nothing the
+// command printed is logged.
+func (s *Server) turnEnded(name string) func(command.TurnEnd) {
+	return func(e command.TurnEnd) {
+		if e.Ending == adapter.EndingOK {
+			s.log.Info("command turn ended", "harness", name, "turn", e.Key, "ending", string(e.Ending))
+			return
+		}
+		s.log.Warn("command turn ended", "harness", name, "turn", e.Key, "ending", string(e.Ending), "err", e.Error)
+	}
+}
+
+// completer records a result a command printed, as stage_complete does,
+// the turn's agent as the caller.
+func completer(eng *engine.Engine) command.Completer {
+	return func(ctx context.Context, r command.Result) (string, error) {
+		res, err := eng.Complete(ctx, engine.CompleteParams{
+			Token: r.Token, Outcome: r.Outcome, CallerAgent: r.Agent, Fields: r.Fields, Artifacts: r.Artifacts,
+		})
+		if err != nil {
+			return "", err
+		}
+		if !res.OK {
+			return res.Error, nil
+		}
+		return "", nil
+	}
+}
+
 // engineOptions are the engine's options from the configuration.
-func (s *Server) engineOptions(st store.Store, gw gateway, f *Folder, secret []byte) (engine.Options, error) {
+func (s *Server) engineOptions(st store.Store, harness adapter.Harness, f *Folder, secret []byte) (engine.Options, error) {
 	sched, err := scheduler.New(scheduler.Options{WIP: s.cfg.Scheduler.WIP})
 	if err != nil {
 		return engine.Options{}, fmt.Errorf("serve: scheduler.wip: %w", err)
 	}
 	o := engine.Options{
 		Store:           st,
-		Harness:         gw,
+		Harness:         harness,
 		Definitions:     f,
 		TokenSecret:     secret,
 		Scheduler:       sched,

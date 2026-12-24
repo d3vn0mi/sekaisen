@@ -697,6 +697,89 @@ func TestServeEndToEndTurnAsks(t *testing.T) {
 	x.noTurn()
 }
 
+const splitPipeline = `format: 1
+id: split
+version: 1
+start: work
+stages:
+  work:
+    type: agent
+    agent: builder
+    brief: briefs/work.md
+    deadline: 30m
+    outcomes:
+      done: { fields: { summary: string }, next: test }
+  test:
+    type: agent
+    agent: checker
+    brief: briefs/test.md
+    deadline: 30m
+    outcomes:
+      passed: { fields: { verdict: string }, next: done }
+      failed: { next: failed }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+
+// TestServeEndToEndCommandHarness: one run whose first agent stage goes
+// through the gateway and whose second goes through a command harness, a
+// script that prints its result; serve completes it, and the run ends.
+func TestServeEndToEndCommandHarness(t *testing.T) {
+	x := newE2E(t)
+	dir := x.cfg.PipelinesDir
+	write(t, filepath.Join(dir, "split", "pipeline.yaml"), splitPipeline)
+	write(t, filepath.Join(dir, "split", "briefs", "work.md"), workBrief)
+	write(t, filepath.Join(dir, "split", "briefs", "test.md"), "Test {{work.summary}}.\n")
+	out := t.TempDir()
+	sh := filepath.Join(out, "checker.sh")
+	//nolint:gosec // the turn's command must be executable
+	if err := os.WriteFile(sh, []byte("#!/bin/sh\ncat > "+out+"/in.json\nprintf '{\"outcome\":\"passed\",\"fields\":{\"verdict\":\"green\"}}'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(x.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, x.cfgPath, string(raw)+"harnesses:\n  local:\n    command: ["+sh+"]\n    agents: [checker]\n    stdout: result\n")
+	if x.cfg, err = LoadConfig(x.cfgPath, os.Getenv); err != nil {
+		t.Fatal(err)
+	}
+	x.start()
+
+	id, err := x.c.Start(context.Background(), StartRequest{Pipeline: "split", Inputs: map[string]any{"topic": "alpha"}, Actor: "operator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.complete(x.turn("builder"), "done", map[string]any{"summary": "alpha 1.0"})
+	x.waitStatus(id, "completed")
+	got := x.events(id)
+	want := []string{
+		"run run_created operator",
+		"work stage_submitted operator",
+		"work turn_started engine",
+		"work stage_completed agent:builder done",
+		"test stage_submitted engine",
+	}
+	if len(got) < len(want) || !slices.Equal(got[:len(want)], want) || !slices.Contains(got, "test stage_completed agent:checker passed") {
+		t.Fatalf("run %s's log %q", id, got)
+	}
+	in, err := os.ReadFile(filepath.Join(out, "in.json")) //nolint:gosec // the test's own temporary file
+	if err != nil {
+		t.Fatal(err)
+	}
+	var turn struct {
+		Agent, Message string
+	}
+	if err := json.Unmarshal(in, &turn); err != nil || turn.Agent != "checker" ||
+		!strings.HasPrefix(turn.Message, "Test alpha 1.0.\n") || !strings.Contains(turn.Message, "Your completion token is: ") {
+		t.Fatalf("the command read %s (%v)", in, err)
+	}
+	x.waitFor("the turn's end in the log", func() bool {
+		return len(x.logs.lines(`msg="command turn ended" harness=local turn=`+id+`:test:1 ending=ok`)) == 1
+	})
+	x.noTurn()
+}
+
 // TestServeEndToEndSupervisor: the agent stage reports blocked, the run
 // goes to the supervisor with the hand-off, the supervisor resumes the
 // stage with a note, and the run completes through the gate.

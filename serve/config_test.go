@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -518,6 +519,65 @@ func TestConfigSchedulesRefused(t *testing.T) {
 		_, err := load(t, text, nil)
 		if err == nil || !strings.Contains(err.Error(), "schedules.a.cron is required; schedules.b.cron is required") {
 			t.Fatalf("err = %v", err)
+		}
+	}
+}
+
+func TestConfigHarnesses(t *testing.T) {
+	e := newCfgEnv(t)
+	dir := t.TempDir()
+	text := e.minimal() + fmt.Sprintf(`harnesses:
+  local:
+    command: [/usr/local/bin/agent-turn, --fast]
+    agents: [checker, reviewer]
+    stdout: result
+    turn_cap: 30m
+    max_concurrent: 2
+    dir: %s
+    pass_env: [AGENT_API_KEY]
+  other:
+    command: [/bin/true]
+    agents: [scribe]
+`, dir)
+	c, err := load(t, text, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]HarnessConfig{
+		"local": {
+			Command: []string{"/usr/local/bin/agent-turn", "--fast"}, Agents: []string{"checker", "reviewer"}, Stdout: "result",
+			TurnCap: 30 * time.Minute, MaxConcurrent: 2, Dir: dir, PassEnv: []string{"AGENT_API_KEY"},
+		},
+		"other": {Command: []string{"/bin/true"}, Agents: []string{"scribe"}},
+	}
+	if !reflect.DeepEqual(c.Harnesses, want) {
+		t.Errorf("harnesses %+v", c.Harnesses)
+	}
+}
+
+func TestConfigHarnessesRefused(t *testing.T) {
+	e := newCfgEnv(t)
+	base := e.minimal() + "harnesses:\n"
+	missing := filepath.Join(t.TempDir(), "missing")
+	cases := []struct{ name, text, want string }{
+		{"bad name", base + "  Local: { command: [/bin/true], agents: [a] }\n", `harnesses: the name "Local" must match`},
+		{"no program", base + "  l: { agents: [a] }\n", "harnesses.l.command must name a program"},
+		{"relative program", base + "  l: { command: [agent], agents: [a] }\n", "harnesses.l.command[0] must be an absolute path"},
+		{"no agents", base + "  l: { command: [/bin/true] }\n", "harnesses.l.agents must name at least one agent"},
+		{"empty agent", base + "  l: { command: [/bin/true], agents: [\" \"] }\n", "harnesses.l.agents holds an empty name"},
+		{"a gateway agent", base + "  l: { command: [/bin/true], agents: [planner] }\n", `harnesses.l.agents: agent "planner" is already run by gateway.agents`},
+		{"an agent twice", base + "  a: { command: [/bin/true], agents: [x] }\n  b: { command: [/bin/true], agents: [x] }\n", `harnesses.b.agents: agent "x" is already run by harnesses.a`},
+		{"bad stdout", base + "  l: { command: [/bin/true], agents: [a], stdout: json }\n", `harnesses.l.stdout must be "ignore" or "result"`},
+		{"negative cap", base + "  l: { command: [/bin/true], agents: [a], turn_cap: -1m }\n", "harnesses.l.turn_cap must not be negative"},
+		{"negative lanes", base + "  l: { command: [/bin/true], agents: [a], max_concurrent: -1 }\n", "harnesses.l.max_concurrent must not be negative"},
+		{"relative dir", base + "  l: { command: [/bin/true], agents: [a], dir: work }\n", "harnesses.l.dir must be an absolute path"},
+		{"missing dir", base + "  l: { command: [/bin/true], agents: [a], dir: " + missing + " }\n", "harnesses.l.dir is not a folder that exists"},
+		{"bad env name", base + "  l: { command: [/bin/true], agents: [a], pass_env: [\"A=B\"] }\n", "harnesses.l.pass_env holds a name that is not a variable name"},
+		{"unknown key", base + "  l: { command: [/bin/true], agents: [a], shell: true }\n", "field shell not found"},
+	}
+	for _, c := range cases {
+		if _, err := load(t, c.text, nil); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
 		}
 	}
 }
