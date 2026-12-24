@@ -26,7 +26,8 @@ findings, when:
 - it sets `providers: subscription` or `providers: allow`, which the OpenClaw adapter cannot hold
   (see [provider policy](openclaw.md#provider-policy));
 - any other check reports an error, as `sekaisen check` would, with the turn cap compared against
-  `gateway.turn_cap`.
+  `gateway.turn_cap`, or the longest of it and the [command harnesses'](#command-harnesses)
+  `turn_cap`.
 
 ## The configuration
 
@@ -70,6 +71,12 @@ schedules:
     cron: "0 3 * * 1-5"
     timezone: Europe/Athens
     inputs: { topic: nightly }
+harnesses:
+  local:
+    command: [/srv/demo/agents/checker-turn]
+    agents: [checker]
+    stdout: result
+    turn_cap: 30m
 ```
 
 | Key | Default | Meaning |
@@ -83,7 +90,7 @@ schedules:
 | `gateway.identity` | required | The device identity file, created on the first run |
 | `gateway.device_token` | required | The device token file, written once the gateway issues one after pairing |
 | `gateway.bootstrap_token` | required | The gateway token file, used only while there is no device token |
-| `gateway.agents` | required | The agents pipelines may use; at least one, none empty |
+| `gateway.agents` | required | The agents the gateway runs; at least one, none empty |
 | `gateway.turn_cap` | `90m` | The longest turn (`openclaw.Options.TurnCap`); a duration such as `90m` |
 | `gateway.completion_tool` | `stage_complete` | The name the brief's footer gives the completion tool, as the agent sees it (see [the completion tools' names](#the-completion-tools-names)) |
 | `gateway.completion_progress_tool` | `stage_progress` | The same for the progress tool |
@@ -103,6 +110,14 @@ schedules:
 | `schedules.<name>.timezone` | `UTC` | The IANA time zone the expression is read in, such as `Europe/Athens` |
 | `schedules.<name>.inputs` | none | The run's inputs, a mapping; left out, the run has none |
 | `schedules.<name>.priority` | the pipeline's | The run's priority, an integer |
+| `harnesses` | none | The [command harnesses](#command-harnesses), by name; a name matches `^[a-z][a-z0-9_-]{0,31}$`. Left out, every turn goes through the gateway |
+| `harnesses.<name>.command` | required | The program run once per turn and its arguments, as a list; the program is an absolute path |
+| `harnesses.<name>.agents` | required | The agents whose turns it runs; at least one, none empty, none in `gateway.agents` or in another harness |
+| `harnesses.<name>.stdout` | `ignore` | `ignore`, or `result` to complete the stage with the result the command prints |
+| `harnesses.<name>.turn_cap` | `90m` | The longest turn; a turn's own deadline, when shorter, applies |
+| `harnesses.<name>.max_concurrent` | `1` | The turns it adds to the lanes the engine shares out |
+| `harnesses.<name>.dir` | `/` | The turns' working folder, an absolute path that exists |
+| `harnesses.<name>.pass_env` | none | Variables kept in the command's environment although their name holds `TOKEN`, `SECRET`, `PASSWORD` or `KEY` |
 
 The three gateway files are the [credential files](openclaw.md#pairing-and-the-credential-files) of
 the adapter. Their keys are required, but a file need not exist yet: the adapter writes the identity
@@ -502,6 +517,72 @@ starts one process per poll, every `every` of its gate.
 
 `serve` reads the hooks once, at start. `SIGHUP` and `sekaisen reload` read the pipelines folder
 again, not the configuration: adding or changing a hook takes a restart.
+
+## Command harnesses
+
+A command harness runs some agents' turns as a command on the host instead of through the gateway:
+a script, a CLI agent, anything that can read a brief. `harnesses` names each one and the agents it
+runs; every other agent still goes through the gateway, which stays required. One run can mix the
+two: a stage of `builder` through the gateway, the next stage of `checker` through a command.
+
+`serve` starts the command once per turn, with one JSON object and a newline on its stdin and
+nothing added to its command line:
+
+```json
+{"agent":"checker","session_key":"run:r_4QJ7WZ2K9M1X:checker","idempotency_key":"r_4QJ7WZ2K9M1X:test:1","message":"Test alpha 1.0.\n…\nYour completion token is: …\n","cap_ms":1800000,"tools":["stage_complete","stage_progress"]}
+```
+
+| Key | Value |
+|---|---|
+| `agent` | The stage's agent |
+| `session_key` | The session the turn belongs to, as the engine names it |
+| `idempotency_key` | The turn's key, `<run>:<stage>:<attempt>`; a turn started again after a failed call has the same key |
+| `message` | The brief or the continuation, with the footer and its completion token |
+| `cap_ms` | How long the turn may run, in milliseconds |
+| `tools` | The tools the turn may use, `[]` when the stage names none |
+
+Its environment also holds `SEKAISEN_AGENT` and `SEKAISEN_TURN`, the agent and the key. The
+completion token is only in `message`. The command finishes its stage in one of two ways:
+
+- it calls `stage_complete` with the token, through [`sekaisen-mcp`](#mcp-entries-for-an-openclaw-gateway)
+  or the control socket, as a gateway agent does, and exits 0;
+- with `stdout: result`, it prints one JSON object, `{"outcome": "…", "fields": {…}, "artifacts":
+  […]}`, and exits 0. `serve` completes the stage with it, with the brief's token and the turn's
+  agent as the caller, and only then reads the turn as ended. `fields` and `artifacts` may be left
+  out. Empty stdout is no result: the turn ends, and the engine handles a turn that ended without
+  completing as it does for a gateway agent.
+
+How the process ends is how the turn ends:
+
+| The process | The turn |
+|---|---|
+| exits 0 | ends `ok` |
+| exits 0 with a result the engine refuses | ends `error`, `the result was refused: <reason>` |
+| exits 0 with stdout that is not one result object, or over 64 KiB (with `stdout: result`) | ends `error`, saying what is wrong |
+| exits non-zero or is killed by a signal | ends `error`, with the exit status and the first line of its stderr that is not blank (at most 200 bytes, control characters removed) |
+| runs past its cap | its process group is killed, and the turn ends `timeout` |
+| is aborted, as when its run is cancelled | its process group is killed, and the turn ends `killed` |
+
+The command runs as a hook does: `serve`'s environment without any variable whose name holds
+`TOKEN`, `SECRET`, `PASSWORD` or `KEY` unless `pass_env` names it, in its own process group, killed
+with anything left in it when the process exits. Its working folder is `dir`. `serve` logs each
+turn's end as `command turn ended`, with the harness, the turn's key, the ending and the error; it
+never logs what the command printed. It keeps the first 2 KiB of its stderr.
+
+A command harness's turns count against the lanes as a gateway's do: `max_concurrent` adds to the
+gateway's 8, and `scheduler.wip` still bounds each agent. A command turn takes no answer
+(`sekaisen answer`), reports no runtime, and has no session to tell anything: a supervisor's message
+to it fails.
+
+When `serve` stops it kills every command turn after the engine has stopped, and the turn ends
+`killed`. A turn's run id holds a value `serve` draws at start, so after a restart the engine reads
+a turn it started before as lost and handles it as a lost gateway turn. If `serve` itself is killed
+(`SIGKILL`, a crash), its commands' processes are not: they run on, and a result or a completion
+they give later is refused, since the stage has moved on. Run `serve` under systemd with
+`KillMode=control-group` (the default) so a stop takes them too.
+
+What a command reads is run data, as a hook's is: treat the message and the inputs it carries as
+untrusted.
 
 What a hook reads is run data: the inputs whoever started the run gave, and the fields agents
 reported, which an agent can shape. Treat it as untrusted. Never hand it to a shell (`eval`, `sh -c`)

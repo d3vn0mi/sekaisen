@@ -270,10 +270,12 @@ The agents finish their stages through `sekaisen-mcp` in the gateway's MCP serve
 acting for an operator can hold the same commands as MCP tools with `sekaisen-mcp --operator`. A
 notify command hears when a gate waits, when an agent's turn asks a question (answered with
 `sekaisen answer`), when a run is handed to its supervisor and when a run ends, and a schedule starts
-a pipeline at the times a cron expression names.
+a pipeline at the times a cron expression names. Agents that do not live on the gateway, a script or
+a CLI agent on the host, run as [command harnesses](docs/serve.md#command-harnesses): `serve` runs
+their turns as a command and every other agent's through the gateway, in the same run.
 [Running pipelines with `serve`](docs/serve.md) has every key, the socket's security, the MCP
-entries, the notify events, the hooks, the schedules, the rollout check, a systemd unit and the
-separate-user set-up for production.
+entries, the notify events, the hooks, the schedules, the command harnesses, the rollout check, a
+systemd unit and the separate-user set-up for production.
 
 ## Embedding
 

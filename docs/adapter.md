@@ -499,6 +499,40 @@ an adapter for the required calls. An operator reads the same schema with
 `sekaisen runs --store <dsn>` and `sekaisen status <run_id> --store <dsn>` (with `--schema` and
 `--owner` as above), which open it read-only.
 
+## Several harnesses: `route` and `command`
+
+The engine takes one harness. Two packages let that one harness be several.
+
+`adapter/route` is a harness over others. `route.New(route.Options{Default, Backends, Agents})`
+takes a default harness, named harnesses (a name matches `^[a-z][a-z0-9_-]{0,31}$`) and a map from
+an agent to the name of the harness that runs it. The router sends:
+
+- `OpenSession` and `StartTurn` to the agent's harness, and every agent `Agents` does not list to
+  the default;
+- `ReadRunOutcome`, `AbortTurn` and `Respond` to the harness that gave the run id. A named harness's
+  run ids carry the prefix `<name>/`; the default's carry none, so ids it gave before the router
+  existed still reach it;
+- `Deliver` to the harness of the agent the session key ends with.
+
+It implements `Aborter` and `Responder`: a harness that does not answers `AbortTurn` with false and
+refuses `Respond`. Its capabilities merge the harnesses': the longest `TurnCap`, the sum of
+`MaxConcurrent` (one pool of lanes; `scheduler` bounds each agent), `CanAbort` when any can,
+`ReportsRuntime` only when all do, the default's `SubscriptionProvider`, and an `AgentTools` that
+asks the agent's harness.
+
+`adapter/command` is a harness that runs each turn as one run of a command.
+`command.New(command.Options{Command, Dir, PassEnv, TurnCap, MaxConcurrent, Stdout, OnTurnEnd})`
+starts the program (an absolute path, no shell) for each turn, with the turn as one JSON object on
+stdin, in its own process group. `StartTurn` returns at once; the process is not bound to the call's
+context. The turn ends `ok` on exit 0, `error` on another exit, `timeout` past its cap and `killed`
+on `AbortTurn` or `Close`; the group is killed in each case, and when the process exits. A repeated
+idempotency key returns the run id it got before. Run ids hold a nonce drawn by `New`, so another
+`Harness` value, as after a restart, reads them unknown. With `Stdout: "result"` the process may
+print `{"outcome", "fields", "artifacts"}`; the harness passes it, with the token read from the
+brief and the turn's agent, to the `Completer` set with `SetCompleter`, and reads the turn as ended
+only after that. `Deliver` is refused and there is no `Respond`. `serve` builds both from its
+[`harnesses`](serve.md#command-harnesses) section.
+
 ## A minimal adapter
 
 This in-memory harness is the whole interface with `AbortTurn` included. It starts no real agent: a

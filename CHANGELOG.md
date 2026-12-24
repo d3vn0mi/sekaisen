@@ -11,6 +11,16 @@ a new `format` number.
 
 ### Added
 
+- Command harnesses in `sekaisen serve`: `harnesses:` in its configuration names commands and the
+  agents whose turns each runs, so one run can mix agents on the gateway with a script or a CLI
+  agent on the host. `serve` starts the command once per turn with the turn as JSON on stdin, in
+  its own process group, caps and kills it, and with `stdout: result` completes the stage with the
+  result the command prints.
+- `adapter/route`: a harness over several harnesses, sending each turn to its agent's harness and
+  each read, abort and answer to the harness whose run id it is. Run ids a default harness gave
+  before keep reaching it.
+- `adapter/command`: a harness that runs each turn as one run of a command.
+
 - Hooks in `sekaisen serve`: `hooks:` in its configuration maps check, action and fact names to
   commands, so a pipeline with `check` stages, `action` stages or poll gates runs under `serve`
   without a host program written in Go. A hook reads the run, the stage, the inputs, every

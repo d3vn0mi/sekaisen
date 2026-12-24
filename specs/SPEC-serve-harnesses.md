@@ -1,6 +1,6 @@
 # Spec: serve harnesses — V1
 
-Solution status: proposed 2026-12-24; the owner chose a router that picks a harness per agent, with
+Solution status: implemented 2026-12-24; the owner chose a router that picks a harness per agent, with
 a command harness as its second backend, and asked for defaults
 
 Lets `sekaisen serve` run some agents' turns through a command instead of the OpenClaw gateway. A
@@ -76,7 +76,7 @@ harnesses:
 - `pass_env` lists environment variable names. Each is kept in the command's environment even when
   its name holds `TOKEN`, `SECRET`, `PASSWORD` or `KEY`. Every other such name is removed, as for a
   hook.
-- `turn_cap` is positive; `max_concurrent` is at least 1.
+- `turn_cap` and `max_concurrent` are not negative; zero, or left out, keeps the default (90m, 1).
 - The `gateway` section stays required: the router's default backend is the OpenClaw adapter.
 
 ### What a turn's command reads
