@@ -253,9 +253,12 @@ type RunOutcome struct {
   the engine records it per attempt and uses it for the provider policy.
 - `StateInputRequired`: the turn is waiting on a person, and `Question` says what it asks. The
   stage run and its run move to `input_required` and the engine sends `engine.TurnInputRequired`
-  from `Engine.Subscribe`; a later read of the same state changes nothing. The host asks a person
-  and calls `Engine.AnswerTurn`, which gives the answer to `Responder.Respond` and, once that
-  returned without an error, moves the stage run back to `working`. A turn read as running again
+  from `Engine.Subscribe`; a later read of the same question changes nothing, and one of another
+  question is recorded as the turn going on and waiting again, announced again. The host asks a
+  person and calls `Engine.AnswerTurn`, which reads the turn, refuses the answer unless the turn
+  still asks the question the log holds, gives it to `Responder.Respond` and, once that returned
+  without an error, moves the stage run back to `working`. Keep `Question` stable while the turn
+  waits on the same question. A turn read as running again
   moves back too, as answered outside sekaisen. The attempt's deadline keeps running while the turn
   waits; a turn that ends while it waits is never continued or paused (see "Turns that wait for a
   person" in [`format.md`](format.md#turns-that-wait-for-a-person)). The question is kept in the

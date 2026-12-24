@@ -57,25 +57,47 @@ func TestTurnWaitsAndIsAnswered(t *testing.T) {
 	if got := r.find(t, id, "turn_input_required"); got != `working>input_required engine  {"adapterRunId":"fr_1","question":"Which branch?"}` {
 		t.Errorf("waiting: %s", got)
 	}
-	want := []Event{TurnInputRequired{RunID: id, StageRunID: live.ID, Stage: "draft", Question: "Which branch?"}}
-	if got := rec.got(); !reflect.DeepEqual(got, want) {
+	announced := []Event{TurnInputRequired{RunID: id, StageRunID: live.ID, Stage: "draft", Question: "Which branch?"}}
+	if got := rec.got(); !reflect.DeepEqual(got, announced) {
 		t.Errorf("events %+v", got)
 	}
+	if v := mustStatus(t, r.e, id); v.Question != "Which branch?" {
+		t.Errorf("status question %q", v.Question)
+	}
 
-	// Read again while it waits: nothing more, even with another question.
-	r.h.SetOutcome("fr_1", asking("Which branch, again?"))
+	// Read again while it waits on the same question: nothing more.
 	r.tick(t)
 	if n := count(r.events(t, id), "turn_input_required"); n != 1 || len(rec.got()) != 1 {
 		t.Errorf("%d waits, %d events", n, len(rec.got()))
 	}
+	// Another question: the turn went on and asked again.
+	r.h.SetOutcome("fr_1", asking("Which branch, again?"))
+	r.tick(t)
+	want := []string{"run_created", "stage_submitted", "turn_started", "turn_input_required", "turn_input_given", "turn_input_required"}
+	if got := r.events(t, id); !reflect.DeepEqual(got, want) || len(rec.got()) != 2 {
+		t.Errorf("events %q, %d announced", got, len(rec.got()))
+	}
+	if v := mustStatus(t, r.e, id); v.Question != "Which branch, again?" {
+		t.Errorf("status question %q", v.Question)
+	}
+	// An answer meant for the first question is refused.
+	err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, Text: "main", By: "operator:ann", Question: "Which branch?"})
+	if !errors.Is(err, ErrTurn) || err.Error() != "the turn now asks something else; read its question again" {
+		t.Errorf("a stale answer: %v", err)
+	}
 
-	if err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, Text: "main", By: "operator:ann"}); err != nil {
+	if err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, Text: "main", By: "operator:ann", Question: "Which branch, again?"}); err != nil {
 		t.Fatal(err)
+	}
+	if v := mustStatus(t, r.e, id); v.Question != "" {
+		t.Errorf("status question %q after the answer", v.Question)
 	}
 	if got := r.h.Answers(); !reflect.DeepEqual(got, []fakeharness.Answer{{RunID: "fr_1", Text: "main"}}) {
 		t.Errorf("answers %+v", got)
 	}
-	if got := r.find(t, id, "turn_input_given"); got != `input_required>working operator:ann  {"adapterRunId":"fr_1","answer":"main"}` {
+	_, _, ts := snapshot(t, r.st, id)
+	last := ts[len(ts)-1]
+	if got := last.From + ">" + last.To + " " + last.Event + " " + last.Actor + " " + string(last.Detail); got != `input_required>working turn_input_given operator:ann {"adapterRunId":"fr_1","answer":"main"}` {
 		t.Errorf("answered: %s", got)
 	}
 	if live, run := r.live(t, id), r.run(t, id); live.State != store.StateWorking || run.Status != store.RunWorking {
@@ -298,6 +320,40 @@ func TestAnswerTurnRefused(t *testing.T) {
 		err := b.e.AnswerTurn(ctx, TurnAnswer{StageRunID: w.ID, By: "ann", Text: "main"})
 		if !errors.Is(err, ErrTurn) || err.Error() != "the harness cannot take an answer" {
 			t.Errorf("bare harness: %v", err)
+		}
+	})
+}
+
+func TestAnswerTurnReadsTheTurnFirst(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name string
+		now  adapter.RunOutcome
+		text string
+	}{
+		{"it asks something else", asking("Ship to production?"), "the turn now asks something else; read its question again"},
+		{"it was answered elsewhere", adapter.RunOutcome{State: adapter.StateRunning}, "the turn is no longer waiting on an answer"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, loopSrc("loop", "", ""), nil)
+			_, live := askedRun(t, r, "Ship to staging?")
+			r.h.SetOutcome("fr_1", c.now)
+			err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, Text: "yes", By: "ann"})
+			if !errors.Is(err, ErrTurn) || err.Error() != c.text {
+				t.Errorf("answer: %v", err)
+			}
+			if n := len(r.h.Answers()); n != 0 {
+				t.Errorf("%d answers reached the harness", n)
+			}
+		})
+	}
+	t.Run("the read fails", func(t *testing.T) {
+		r := newRig(t, loopSrc("loop", "", ""), nil)
+		_, live := askedRun(t, r, "Ship to staging?")
+		r.h.BeforeRead(func(context.Context, string) error { return errors.New("the gateway is down") })
+		err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, Text: "yes", By: "ann"})
+		if !errors.Is(err, ErrTurn) || err.Error() != "the turn could not be read: the gateway is down" {
+			t.Errorf("answer: %v", err)
 		}
 	})
 }

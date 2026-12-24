@@ -195,9 +195,21 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 			c.actor = actor
 			return c.awaitInput(sr, o.Question, tok)
 		})
+	case o.State == adapter.StateInputRequired && sr.State == store.StateInputRequired:
+		tok := e.tokenOf(sr.IdempotencyKey)
+		changed, err := e.questionChanged(ctx, sr, askedText(o.Question, tok))
+		if err != nil || !changed {
+			if err == nil {
+				done()
+			}
+			return err
+		}
+		return settle(func(c *txc) error {
+			c.actor = actor
+			return c.reask(sr, o.Question, tok)
+		})
 	case o.State != adapter.StateEnded:
-		// Still running, or still waiting (a changed question is not
-		// recorded again), or waiting on an attempt that already ended.
+		// Still running, or waiting on an attempt that already ended.
 		done()
 		return nil
 	}
@@ -207,6 +219,20 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 		c.actor = actor
 		return c.recordTurnEnd(sr, o, *caps, tok)
 	})
+}
+
+// questionChanged reports whether the waiting stage run sr's turn asks
+// asked, as the log keeps a question, rather than the question the log
+// holds; read without writing, so a turn that keeps waiting on the same
+// question costs no write.
+func (e *Engine) questionChanged(ctx context.Context, sr store.StageRun, asked string) (bool, error) {
+	var recorded string
+	err := e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		recorded, err = recordedQuestion(ctx, tx, sr.ID)
+		return err
+	})
+	return err == nil && recorded != asked, err
 }
 
 // freshTurn reports whether the turn of sr was dispatched less than one

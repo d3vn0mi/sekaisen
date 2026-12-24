@@ -175,12 +175,16 @@ type StatusView struct {
 	Live *store.StageRun
 	// Gate is the live stage run's gate; nil when it has none.
 	Gate *store.Gate
+	// Question is what the live stage run's turn asks while it waits on a
+	// person; empty otherwise.
+	Question string
 	// Transitions are the run's last 20, oldest first.
 	Transitions []store.Transition
 }
 
 // Status reads a run: the run, its live stage run and that stage run's
-// gate, and its last 20 transitions. A run the store does not hold wraps
+// gate or the question its waiting turn asks, and its last 20
+// transitions. A run the store does not hold wraps
 // ErrUnknownRun.
 func (e *Engine) Status(ctx context.Context, runID string) (StatusView, error) {
 	var view StatusView
@@ -201,6 +205,11 @@ func (e *Engine) Status(ctx context.Context, runID string) (StatusView, error) {
 			return err
 		}
 		view.Live = &live
+		if waitingTurn(live, run) {
+			if view.Question, err = recordedQuestion(ctx, tx, live.ID); err != nil {
+				return err
+			}
+		}
 		gate, ok, err := tx.Gate(ctx, live.ID)
 		if err != nil || !ok {
 			return err

@@ -20,6 +20,9 @@ type TurnAnswer struct {
 	Text string
 	// By is who answered: the transition's actor.
 	By string
+	// Question, when set, is the question the person answers, as the log
+	// keeps it; the answer is refused when the turn now asks another.
+	Question string
 }
 
 // AnswerTurn gives a turn waiting on a person its answer through the
@@ -28,8 +31,12 @@ type TurnAnswer struct {
 // run the store does not hold wraps ErrUnknownRun; a stage run that is not
 // an agent's turn waiting on a person, a harness that cannot take an
 // answer, and a turn that moved on while the answer was sent wrap ErrTurn.
-// The harness's own refusal is returned with the attempt's token kept out
-// of its text, and nothing is written. Any other error is the store's.
+// The answer goes only to the question the log holds: one given for
+// another question (a.Question), or a turn the harness reports asking
+// something else or no longer waiting, is refused with ErrTurn before the
+// harness is given it. The harness's own refusal is returned with the
+// attempt's token kept out of its text, and nothing is written. Any other
+// error is the store's.
 func (e *Engine) AnswerTurn(ctx context.Context, a TurnAnswer) error {
 	switch {
 	case a.By == "":
@@ -40,16 +47,26 @@ func (e *Engine) AnswerTurn(ctx context.Context, a TurnAnswer) error {
 		return refuse(ErrInvalid, "the answer is larger than 64 KiB; shorten it")
 	}
 	var sr store.StageRun
+	var asked string
 	if err := e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		var err error
-		sr, err = waitingRow(ctx, tx, a.StageRunID)
+		if sr, err = waitingRow(ctx, tx, a.StageRunID); err != nil {
+			return err
+		}
+		asked, err = recordedQuestion(ctx, tx, sr.ID)
 		return err
 	}); err != nil {
 		return err
 	}
+	if a.Question != "" && a.Question != asked {
+		return refuse(ErrTurn, "the turn now asks something else; read its question again")
+	}
 	responder, ok := e.harness.(adapter.Responder)
 	if !ok {
 		return refuse(ErrTurn, "the harness cannot take an answer")
+	}
+	if err := e.stillAsks(ctx, sr, asked); err != nil {
+		return err
 	}
 	if _, err := call(ctx, e.callTimeout, "respond", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, responder.Respond(ctx, sr.AdapterRunID, a.Text)
@@ -73,6 +90,47 @@ func (e *Engine) AnswerTurn(ctx context.Context, a TurnAnswer) error {
 		return refuse(ErrTurn, "the turn moved on while the answer was sent; the harness may have it")
 	}
 	return nil
+}
+
+// stillAsks reads the turn of the waiting attempt sr from the harness, and
+// refuses an answer unless the turn still waits on the question asked, the
+// one the log holds: between two reads of the engine the turn may have
+// been answered elsewhere, or have asked something else.
+func (e *Engine) stillAsks(ctx context.Context, sr store.StageRun, asked string) error {
+	o, err := call(ctx, e.callTimeout, "readRunOutcome", func(ctx context.Context) (adapter.RunOutcome, error) {
+		return e.harness.ReadRunOutcome(ctx, sr.AdapterRunID)
+	}, e.abandoned)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		return refuse(ErrTurn, "the turn could not be read: %s", e.harnessError(err, sr.IdempotencyKey))
+	case o.State != adapter.StateInputRequired:
+		return refuse(ErrTurn, "the turn is no longer waiting on an answer")
+	case askedText(o.Question, e.tokenOf(sr.IdempotencyKey)) != asked:
+		return refuse(ErrTurn, "the turn now asks something else; read its question again")
+	}
+	return nil
+}
+
+// askedText is a harness's question as the log keeps it: the attempt's
+// token tok replaced, and cut past 64 KiB.
+func askedText(question, tok string) string {
+	if tok != "" {
+		question = strings.ReplaceAll(question, tok, tokenMark)
+	}
+	return cutBytes(question, maxNoteBytes)
+}
+
+// recordedQuestion is the question the stage run id's turn asked last, as
+// the log keeps it; empty when it never asked.
+func recordedQuestion(ctx context.Context, tx store.Tx, id string) (string, error) {
+	asked, ok, err := tx.LastTransition(ctx, id, "turn_input_required")
+	if err != nil || !ok {
+		return "", err
+	}
+	q, _ := detailValue(asked.Detail, "question").(string)
+	return q, nil
 }
 
 // waitingRow is the stage run id when it is an agent's turn waiting on a
@@ -124,10 +182,7 @@ func (c *txc) awaitInput(seen store.StageRun, question, tok string) error {
 	if err != nil || rc == nil || sr.State != store.StateWorking || rc.run.Status != store.RunWorking {
 		return err
 	}
-	if tok != "" {
-		question = strings.ReplaceAll(question, tok, tokenMark)
-	}
-	question = cutBytes(question, maxNoteBytes)
+	question = askedText(question, tok)
 	if err := rc.move(&sr, store.StateInputRequired); err != nil {
 		return err
 	}
@@ -141,6 +196,25 @@ func (c *txc) awaitInput(seen store.StageRun, question, tok string) error {
 	}
 	rc.emit(TurnInputRequired{RunID: sr.RunID, StageRunID: sr.ID, Stage: sr.Stage, Question: question})
 	return nil
+}
+
+// reask records the question the waiting attempt seen asks now, when it
+// is not the one the log holds: the turn went on and asked again, so it is
+// recorded as resumed without an answer and waiting again, announced as a
+// new wait. An answer meant for the earlier question is then refused.
+func (c *txc) reask(seen store.StageRun, question, tok string) error {
+	rc, sr, _, err := c.onTurn(seen)
+	if err != nil || rc == nil || !waitingTurn(sr, rc.run) {
+		return err
+	}
+	asked, err := recordedQuestion(c.ctx, c.tx, sr.ID)
+	if err != nil || asked == askedText(question, tok) {
+		return err
+	}
+	if _, err := c.resumeTurn(sr, nil); err != nil {
+		return err
+	}
+	return c.awaitInput(sr, question, tok)
 }
 
 // resumeTurn moves the attempt seen, whose turn waited on a person, and

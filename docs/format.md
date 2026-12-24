@@ -734,6 +734,13 @@ agent's turn waiting on a person, or a harness that cannot take an answer, refus
 harness reports running again without an answer (answered outside sekaisen) moves back to `working`
 too, with the actor `engine`.
 
+An answer goes only to the question the log holds. A turn the harness reports asking another
+question while it waits is recorded as gone on without an answer (`turn_input_given`, actor
+`engine`) and waiting again with the new question (`turn_input_required`), which the host is told
+of as a new wait. Before the harness is given an answer, the engine reads the turn: one that no
+longer waits, or asks something other than the question the log holds, refuses the answer, and so
+does an answer the host gives for another question.
+
 The attempt's deadline keeps running while the turn waits, so a question nobody answers ends the
 attempt `timeout`. The agent may still call `stage_complete` or `stage_progress` while its turn
 waits. A turn that ends while it waits ends its attempt with the ending it is classified as, except

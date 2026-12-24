@@ -64,6 +64,10 @@ The changes, as they will read:
     refuses it.
   - A turn the harness reports running again without an answer (answered outside sekaisen) moves
     back to `working` too, with the actor `engine`.
+  - An answer goes only to the question the log holds. A turn that asks another question while it
+    waits is recorded as gone on without an answer and waiting again, announced again; before the
+    harness is given an answer the engine reads the turn, and refuses the answer when the turn no
+    longer waits, asks something else, or the host answered another question.
   - The deadline keeps running while the turn waits. The agent may still call `stage_complete` or
     `stage_progress` while its turn waits.
   - A turn that ends while it waits ends its attempt with the ending it is classified as, except
@@ -139,6 +143,9 @@ type TurnAnswer struct {
 	Text string
 	// By is who answered: the transition's actor.
 	By string
+	// Question, when set, is the question the person answers; the answer
+	// is refused when the turn now asks another.
+	Question string
 }
 
 // AnswerTurn gives a waiting turn its answer and moves its stage run and
@@ -198,16 +205,18 @@ gate events (a `turn_input_given` is not an outcome, so coverage of edges does n
   - `input_required` on a working attempt: in one transaction, the stage run moves to
     `input_required`, the run to `input_required`, and `turn_input_required` is written; after it
     commits the engine emits `TurnInputRequired`. A deadline already past times out first, as now.
-  - `input_required` on a stage run already waiting: nothing is written; a changed question is not
-    recorded again.
+  - `input_required` on a stage run already waiting, with the question the log holds: nothing is
+    written. With another question: `turn_input_given` (actor `engine`, no answer) then
+    `turn_input_required` with the new question, and `TurnInputRequired` again.
   - `running` on a waiting stage run: it moves back to `working` with `turn_input_given`, actor
     `engine`, and no answer.
   - `ended` on a waiting stage run: the attempt ends as for a working one, with the exceptions the
     reference states (no continuation, no pause).
   - `input_required` on an attempt that already ended (completed, timed out): read again later, as a
     `running` turn is.
-- **Answering.** `AnswerTurn` reads the stage run, checks it, calls `Respond` within the call
-  timeout, then commits the move if the stage run is still waiting on the same turn. A turn that
+- **Answering.** `AnswerTurn` reads the stage run and the question the log holds, checks them
+  (and `Question` when given), reads the turn from the harness and refuses unless it still waits on
+  that question, calls `Respond` within the call timeout, then commits the move if the stage run is still waiting on the same turn. A turn that
   moved on while the answer was sent (it ended, timed out, or another answer won) is refused with
   `ErrTurn` ("the turn moved on while the answer was sent"); the harness may have the answer, which
   is said in the error.
@@ -230,6 +239,8 @@ gate events (a `turn_input_given` is not an outcome, so coverage of edges does n
 - `turn_answer` is an operator tool: an agent stage must never hold it, or its agent could answer
   its own question. `--read-only` does not offer it.
 - The question is a harness's text: the attempt's token is kept out of it, as out of an error.
+- An answer is bound to the question it was given for, so an approval meant for one question cannot
+  reach another the turn asked meanwhile.
 
 ## Tests
 
