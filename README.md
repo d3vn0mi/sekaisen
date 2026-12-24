@@ -252,10 +252,10 @@ control:
 ```
 
 Then run it, and operate runs through the socket. `serve` runs pipelines of agent stages, operator
-gates, waits and ends; a check, an action or a poll gate needs a host function, so a pipeline that
-names one, such as the release notes pipeline [above](#how-it-works), needs [a host of its
-own](#embedding). Here the folder holds `release/pipeline.yaml`, a pipeline of agent stages and an
-operator gate with the outcome `approved`.
+gates, waits and ends, and runs a check, an action or a poll gate's fact through a command named
+in its [hooks](docs/serve.md#hooks), so the release notes pipeline [above](#how-it-works) runs under
+it once its hooks are configured. Here the folder holds `release/pipeline.yaml`, a pipeline of
+agent stages and an operator gate with the outcome `approved`.
 
 ```sh
 sekaisen serve --config ~/.config/sekaisen/serve.yaml &
@@ -271,8 +271,8 @@ acting for an operator can hold the same commands as MCP tools with `sekaisen-mc
 notify command hears when a gate waits, when a run is handed to its supervisor and when a run ends,
 and a schedule starts a pipeline at the times a cron expression names.
 [Running pipelines with `serve`](docs/serve.md) has every key, the socket's security, the MCP
-entries, the notify events, the schedules, the rollout check, a systemd unit and the separate-user
-set-up for production.
+entries, the notify events, the hooks, the schedules, the rollout check, a systemd unit and the
+separate-user set-up for production.
 
 ## Embedding
 
