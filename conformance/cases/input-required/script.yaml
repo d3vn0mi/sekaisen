@@ -1,0 +1,9 @@
+stages:
+  draft:
+    # The first turn asks 2 minutes in and is answered 3 minutes later; it goes on.
+    - { asks: "Which branch should the draft target?", after: 2m, answer: { text: main, after: 3m } }
+    # The same turn asks again 4 minutes after the answer. Nobody answers: the deadline, 30 minutes
+    # after the first dispatch, ends the attempt while the turn waits.
+    - { asks: "Is the changelog in scope?", after: 4m }
+    # The retry completes.
+    - { outcome: drafted, after: 5m }

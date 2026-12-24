@@ -344,6 +344,24 @@ func TestTurnEndings(t *testing.T) {
 		r = runFixLoop(t, "inputs: { topic: rust }\nstages:\n  draft: [ { ending: turn_error, after: 1h } ]")
 		equal(t, "notes", r.Notes, []string{"overtaken: draft: ending turn_error was due after the stage run had moved on"})
 	})
+	t.Run("a question asked and an answer given after the deadline are overtaken", func(t *testing.T) {
+		r := runFixLoop(t, "inputs: { topic: rust }\nstages:\n  check: [ { asks: Which, after: 1h } ]")
+		equal(t, "notes", r.Notes, []string{"overtaken: check: asks was due after the stage run had moved on"})
+		r = runFixLoop(t, "inputs: { topic: rust }\nstages:\n  check: [ { asks: Which, after: 1m, answer: { text: main, after: 1h } } ]")
+		ev := events(r)
+		if !slices.Contains(ev, "check:turn_input_required") || !slices.Contains(ev, "check:timeout") {
+			t.Errorf("events: %q", ev)
+		}
+		equal(t, "notes", r.Notes, []string{"overtaken: check: answer main was due after the stage run had moved on"})
+	})
+	t.Run("an answered question goes on to the next entry", func(t *testing.T) {
+		r := runFixLoop(t, "inputs: { topic: rust }\nstages:\n  check: [ { asks: Which, after: 1m, answer: { text: main, after: 2m } }, { outcome: pass, after: 3m } ]")
+		equal(t, "status", r.Status, store.RunCompleted)
+		ev := events(r)
+		if !slices.Contains(ev, "check:turn_input_given") || !slices.Contains(ev, "check:stage_completed") {
+			t.Errorf("events: %q", ev)
+		}
+	})
 	t.Run("no_result and turn_error end the attempt as the engine classifies them", func(t *testing.T) {
 		r := runFixLoop(t, "inputs: { topic: rust }\nstages:\n  draft: [ { ending: no_result, after: 5m }, { ending: turn_error } ]")
 		equal(t, "status", r.Status, store.RunFailed)

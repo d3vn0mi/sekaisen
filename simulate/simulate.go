@@ -257,7 +257,8 @@ func (s *simulation) step(ctx context.Context) (bool, error) {
 }
 
 // pending is a scripted answer waiting for its time: a turn's entry
-// (adapterRunID set) or a gate's.
+// (adapterRunID set) or a gate's. answering marks the answer to an asks
+// entry's question, which the turn waits on.
 type pending struct {
 	dueAt        time.Time
 	stageRunID   string
@@ -265,6 +266,7 @@ type pending struct {
 	adapterRunID string
 	token        string
 	visit        visit
+	answering    bool
 }
 
 func (p pending) gate() bool { return p.adapterRunID == "" }
@@ -287,27 +289,18 @@ func (s *simulation) take(ctx context.Context) error {
 		if i < 0 {
 			continue
 		}
-		row := rows[i]
-		v, err := s.visitOf(ctx, row)
-		if err != nil {
-			return err
-		}
-		// A turn scripted to time out is left running until its deadline.
-		if v.Kind == KindEnding && v.Ending == "timeout" {
-			continue
-		}
 		token, ok := brief.TokenFromMessage(turn.message)
 		if !ok {
 			return errors.New("a turn's message carries no token")
 		}
-		s.pending = append(s.pending, pending{
-			dueAt: now.Add(v.After), stageRunID: row.ID, stage: row.Stage,
-			adapterRunID: turn.runID, token: token, visit: v,
-		})
+		if err := s.nextEntry(ctx, rows[i], turn.runID, token, now); err != nil {
+			return err
+		}
 	}
 	s.turnsTaken = len(turns)
 	for _, row := range rows {
-		if row.State != store.StateInputRequired || s.gatesTaken[row.ID] {
+		// A turn waiting on a person is input_required too, and is no gate.
+		if row.State != store.StateInputRequired || row.AdapterRunID != "" || s.gatesTaken[row.ID] {
 			continue
 		}
 		s.gatesTaken[row.ID] = true
@@ -321,6 +314,24 @@ func (s *simulation) take(ctx context.Context) error {
 		}
 		s.pending = append(s.pending, pending{dueAt: now.Add(v.After), stageRunID: row.ID, stage: row.Stage, visit: v})
 	}
+	return nil
+}
+
+// nextEntry gives the turn adapterRunID of the stage run row its next
+// entry, due at now plus the entry's after. A turn scripted to time out
+// is left running until its deadline.
+func (s *simulation) nextEntry(ctx context.Context, row store.StageRun, adapterRunID, token string, now time.Time) error {
+	v, err := s.visitOf(ctx, row)
+	if err != nil {
+		return err
+	}
+	if v.Kind == KindEnding && v.Ending == "timeout" {
+		return nil
+	}
+	s.pending = append(s.pending, pending{
+		dueAt: now.Add(v.After), stageRunID: row.ID, stage: row.Stage,
+		adapterRunID: adapterRunID, token: token, visit: v,
+	})
 	return nil
 }
 
@@ -350,9 +361,12 @@ func (s *simulation) playDue(ctx context.Context) (bool, error) {
 			continue
 		}
 		played = true
-		if p.gate() {
+		switch {
+		case p.gate():
 			err = s.engine.ResolveGate(ctx, engine.GateAnswer{StageRunID: p.stageRunID, Outcome: p.visit.Outcome, By: Actor})
-		} else {
+		case p.answering:
+			err = s.answerQuestion(ctx, p)
+		default:
 			err = s.answer(ctx, p)
 		}
 		if err != nil {
@@ -365,12 +379,16 @@ func (s *simulation) playDue(ctx context.Context) (bool, error) {
 // drop notes a scripted answer the run moved past before it was due.
 func (s *simulation) drop(p pending) {
 	var what string
-	switch v := p.visit; v.Kind {
-	case KindResolve:
+	switch v := p.visit; {
+	case p.answering:
+		what = "answer " + v.Answer.Text
+	case v.Kind == KindAsks:
+		what = "asks"
+	case v.Kind == KindResolve:
 		what = "resolve " + v.Outcome
-	case KindOutcome:
+	case v.Kind == KindOutcome:
 		what = "outcome " + v.Outcome
-	case KindProgress:
+	case v.Kind == KindProgress:
 		what = "progress"
 	default:
 		what = "ending " + v.Ending
@@ -393,6 +411,8 @@ func (s *simulation) stillWaiting(ctx context.Context, p pending) (bool, error) 
 		return false, err
 	case p.gate():
 		return sr.State == store.StateInputRequired, nil
+	case p.answering:
+		return sr.State == store.StateInputRequired && sr.AdapterRunID == p.adapterRunID, nil
 	}
 	return sr.State == store.StateWorking && sr.AdapterRunID == p.adapterRunID, nil
 }

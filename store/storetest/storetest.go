@@ -785,7 +785,11 @@ func testInFlightTurnIDs(t *testing.T, s store.Store) {
 		add("w", func(sr *store.StageRun) { sr.AdapterRunID = "h3"; sr.WakeAt = ms(9) })
 		add("u", func(sr *store.StageRun) { sr.AdapterRunID = "h4"; sr.DispatchedAt = time.Time{} })
 		// A turn waiting on a person is in flight; an operator gate is not.
-		add("v", func(sr *store.StageRun) { sr.State = store.StateInputRequired; sr.AdapterRunID = "h5"; sr.CreatedAt = ms(2) })
+		add("v", func(sr *store.StageRun) {
+			sr.State = store.StateInputRequired
+			sr.AdapterRunID = "h5"
+			sr.CreatedAt = ms(2)
+		})
 		add("g", func(sr *store.StageRun) { sr.State = store.StateInputRequired; sr.DispatchedAt = time.Time{} })
 		want := []string{"x", "v"}
 		for i := range 150 {

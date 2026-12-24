@@ -216,7 +216,7 @@ moves through one fixed lifecycle, using the [A2A](https://a2a-protocol.org/) ta
 |---|---|---|
 | `submitted` | `submitted` | Created, waiting to be dispatched or run; also between continuation turns |
 | `working` | `working` | A turn is in flight, a wait is running, or a poll gate is polling |
-| `input_required` | `input-required` | An operator gate is waiting on a person |
+| `input_required` | `input-required` | An operator gate, or an agent's turn, is waiting on a person |
 | `completed` | `completed` | Ended with one of its declared outcomes |
 | `failed` | `failed` | Ended with an engine-classified ending, or a gate timed out. A retry is a new stage run |
 | `canceled` | `canceled` | Canceled with its run |

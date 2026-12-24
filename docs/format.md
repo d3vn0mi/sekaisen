@@ -456,7 +456,7 @@ Stage runs use the A2A task states:
 |---|---|---|
 | `submitted` | `submitted` | Created, waiting to be dispatched or run |
 | `working` | `working` | A turn is in flight, a wait is running, or a poll gate is polling |
-| `input_required` | `input-required` | An operator gate is waiting on a person |
+| `input_required` | `input-required` | An operator gate, or an agent's turn, is waiting on a person |
 | `completed` | `completed` | Ended with one of its outcomes (an action or a wait: with its `next`) |
 | `failed` | `failed` | Ended with an engine-classified ending, or a gate timed out |
 | `canceled` | `canceled` | Canceled with its run |
@@ -475,13 +475,16 @@ The moves a stage run can make:
 | `working` | `submitted` | A continuation turn, or a usage limit, sends the attempt back to be dispatched again |
 | `working` | `completed` | The agent completes; a wait is over; a poll gate's fact holds |
 | `working` | `failed` | The turn ended without completing and no continuation is due; the deadline passed; a poll gate timed out |
+| `working` | `input_required` | The harness reports the agent's turn is waiting on a person |
 | `working` | `canceled` | The run is canceled |
-| `input_required` | `completed`, `failed`, `canceled` | The gate is resolved, times out, or the run is canceled |
+| `input_required` | `working` | The person's answer reached the agent's turn, or the harness reports it running again |
+| `input_required` | `completed`, `failed`, `canceled` | The gate is resolved, or the agent completes; the gate times out, or the waiting turn ends without completing or passes its deadline; the run is canceled |
 
 `completed`, `failed`, `canceled` and `rejected` are final.
 
 A run's status is `working`, `input_required`, `completed`, `failed` or `canceled`. A run is
-`input_required` while an operator gate of it is open, and `working` otherwise until it ends. The
+`input_required` while an operator gate of it is open or its agent's turn waits on a person, and
+`working` otherwise until it ends. The
 switch between the two writes no transition: it happens in the same transaction as the gate's own
 transition, and can be read from it.
 
@@ -719,6 +722,24 @@ after a `stage_progress` in that same turn, and the attempt has used fewer than 
 and its deadline has not passed, the engine sends a continuation turn into the same session, with
 the same token and the last checkpoint. When the turns are used up, the ending is `no_result`.
 
+## Turns that wait for a person
+
+A harness may report that an agent's turn is waiting on a person, with a question. The stage run
+moves to `input_required`, and its run with it, and the engine tells the host, which asks a person.
+
+The host answers with text of at most 64 KiB and who answered. The engine gives the answer to the
+turn through the harness first, and records it only once the harness took it: the stage run and the
+run move back to `working`, with who answered as the transition's actor. A stage run that is not an
+agent's turn waiting on a person, or a harness that cannot take an answer, refuses it. A turn the
+harness reports running again without an answer (answered outside sekaisen) moves back to `working`
+too, with the actor `engine`.
+
+The attempt's deadline keeps running while the turn waits, so a question nobody answers ends the
+attempt `timeout`. The agent may still call `stage_complete` or `stage_progress` while its turn
+waits. A turn that ends while it waits ends its attempt with the ending it is classified as, except
+that it is never continued and never paused: an ending that would be `continue` is `no_result`, and
+one that would be `usage_limited` is `turn_error`.
+
 ## Gates
 
 ### Operator gates
@@ -935,12 +956,14 @@ Stage events:
 |---|---|---|---|
 | `stage_submitted` | `null` → `submitted` | see [actors](#actors) | A stage is entered, or retried; the `on_cancel` action is submitted |
 | `turn_started` | `submitted` → `working` | `engine` | A turn is dispatched (the first, or a continuation) |
-| `stage_completed` | `working` → `completed` (agent), `submitted` → `completed` (check, action) | `agent:<a>`, `check:<n>`, `action:<n>` | The stage completed; an agent or check names its `outcome`, an action has none |
+| `stage_completed` | `working` or `input_required` → `completed` (agent), `submitted` → `completed` (check, action) | `agent:<a>`, `check:<n>`, `action:<n>` | The stage completed; an agent or check names its `outcome`, an action has none |
 | `turn_ended` | state → state | `engine` (`engine:reconcile` at start-up) | The harness reported the end of a turn whose attempt had already ended, usually completed |
-| `progress` | state → state (`working`) | `agent:<a>` | The agent saved a checkpoint |
+| `progress` | state → state (`working` or `input_required`) | `agent:<a>` | The agent saved a checkpoint |
 | `continue` | `working` → `submitted` | `engine` (`engine:reconcile` at start-up) | The turn ended after a checkpoint; a continuation turn is due |
-| `no_result`, `turn_error`, `timeout`, `lost` | `working` or `submitted` → `failed` | `engine` (`engine:reconcile` at start-up, always for `lost`) | The attempt ended with that ending |
+| `no_result`, `turn_error`, `timeout`, `lost` | `working`, `input_required` or `submitted` → `failed` | `engine` (`engine:reconcile` at start-up, always for `lost`) | The attempt ended with that ending |
 | `usage_limited` | `working` → `submitted` | `engine` (`engine:reconcile` at start-up) | The turn was refused or degraded; the attempt waits for the pause |
+| `turn_input_required` | `working` → `input_required` | `engine` (`engine:reconcile` at start-up) | The harness reported the agent's turn waiting on a person |
+| `turn_input_given` | `input_required` → `working` | who answered, or `engine` | The answer reached the turn, or the harness reported it running again |
 | `check_invalid_outcome` | `submitted` → `failed` | `engine` | A check returned an outcome it does not declare |
 | `wait_started` | `submitted` → `working` | `engine` | A wait begins |
 | `wait_elapsed` | `working` → `completed` | `engine` | A wait is over |
@@ -976,6 +999,11 @@ belong to the [supervisor](#the-supervisor); none of them adds an event:
 | `handoff_limit` | The transition of a hand-off past the run's budget | `true`; the run went where the stage would have gone without a supervisor. See [the hand-off budget](#the-hand-off-budget) |
 | `resume` | The outcome transition that takes `$resume` | `true`, with `next` set to the stage id `$resume` resolved to |
 
+A [waiting turn](#turns-that-wait-for-a-person)'s transitions keep its text: `turn_input_required`
+keeps `question`, the harness's question (cut at a character boundary past 64 KiB), and
+`turn_input_given` keeps `answer`, the person's answer, absent when the harness reported the turn
+running again on its own.
+
 ### Order
 
 Within one transaction, transitions are written in this order:
@@ -990,12 +1018,15 @@ Within one transaction, transitions are written in this order:
   then the `on_cancel` action's `stage_submitted`.
 - An abort's answer (`abort_settled`) is a transaction of its own, right after the one that
   requested it.
+- A turn's move to waiting (`turn_input_required`) is a transaction of its own, and so is an
+  answer's move back (`turn_input_given`), written once the harness took the answer.
 
 The engine works in ticks. One tick, in order:
 
 1. **Turns in flight.** Each stage run with a dispatched turn, oldest first: past its deadline it
    times out; otherwise the harness is read, and a turn that ended is classified (or, when its attempt
-   already ended, recorded as `turn_ended`).
+   already ended, recorded as `turn_ended`), and a turn that began or stopped waiting on a person
+   moves to `input_required` or back to `working`.
 2. **Stages the engine runs.** Each check, action, wait and gate whose wake time has come, earliest
    first: a gate opens, reminds, times out or polls; a wait starts or ends; a check or action is
    called. A stage run submitted during this step waits for the next tick.

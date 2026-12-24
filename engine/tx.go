@@ -24,10 +24,10 @@ var moves = map[store.StageRunState][]store.StageRunState{
 		store.StateFailed, store.StateCanceled, store.StateRejected,
 	},
 	store.StateWorking: {
-		store.StateSubmitted, store.StateCompleted, store.StateFailed, store.StateCanceled,
+		store.StateSubmitted, store.StateInputRequired, store.StateCompleted, store.StateFailed, store.StateCanceled,
 	},
 	store.StateInputRequired: {
-		store.StateCompleted, store.StateFailed, store.StateCanceled,
+		store.StateWorking, store.StateCompleted, store.StateFailed, store.StateCanceled,
 	},
 }
 

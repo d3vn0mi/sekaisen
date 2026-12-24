@@ -37,12 +37,14 @@ const (
 	KindProgress = "progress"
 	KindEnding   = "ending"
 	KindResolve  = "resolve"
+	KindAsks     = "asks"
 )
 
 // Visit is one entry of a stage. It takes effect After the turn starts or
 // the gate opens.
 type Visit struct {
-	// Kind is KindOutcome, KindProgress, KindEnding or KindResolve.
+	// Kind is KindOutcome, KindProgress, KindEnding, KindResolve or
+	// KindAsks.
 	Kind string
 	// Outcome is the outcome to complete with (KindOutcome) or to resolve
 	// the gate with (KindResolve).
@@ -58,6 +60,18 @@ type Visit struct {
 	// Resets is how long after the turn's end a usage limit lifts; only
 	// with usage_limited, nil when not given.
 	Resets *time.Duration
+	// Question is what the turn asks a person (KindAsks).
+	Question string
+	// Answer is how the simulator answers the question (KindAsks); nil
+	// when it never does.
+	Answer *ScriptAnswer
+}
+
+// ScriptAnswer is the simulator's answer to a turn's question: Text, After
+// the question was asked.
+type ScriptAnswer struct {
+	Text  string
+	After time.Duration
 }
 
 // ScriptError is a script that cannot be used; Problems lists every
@@ -71,8 +85,8 @@ var simEndings = []string{"no_result", "lost", "timeout", "usage_limited", "turn
 
 var (
 	topKeys   = []string{"stages", "facts", "checks", "actions", "inputs", "cancel"}
-	visitKeys = []string{"outcome", "ending", "progress", "resolve", "fields", "after", "resets"}
-	kindKeys  = []string{KindOutcome, KindEnding, KindProgress, KindResolve}
+	visitKeys = []string{"outcome", "ending", "progress", "resolve", "asks", "fields", "after", "resets", "answer"}
+	kindKeys  = []string{KindOutcome, KindEnding, KindProgress, KindResolve, KindAsks}
 )
 
 // ParseScript reads a YAML script and checks it against def: every stage,

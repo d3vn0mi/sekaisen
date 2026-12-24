@@ -203,7 +203,7 @@ func (e *Engine) settleTurns(ctx context.Context, ids []string, stock int) error
 }
 
 // settleTurn reads the start-up turn of the stage run id, of the stock
-// stock, unless the stage run is no longer working.
+// stock, unless the stage run is no longer working or waiting on a person.
 func (e *Engine) settleTurn(ctx context.Context, id string, stock int, caps *adapter.Capabilities) error {
 	var sr store.StageRun
 	var found bool
@@ -214,7 +214,7 @@ func (e *Engine) settleTurn(ctx context.Context, id string, stock int, caps *ada
 	}); err != nil {
 		return err
 	}
-	if !found || sr.State != store.StateWorking {
+	if !found || !turnState(sr.State) {
 		e.settled(id, stock)
 		return nil
 	}
@@ -239,7 +239,8 @@ func (e *Engine) awaitReconcile(ctx context.Context) error {
 }
 
 // pruneSettled forgets the start-up turns whose stage runs are no longer
-// working: a completion or a cancel settled them meanwhile.
+// working or waiting on a person: a completion or a cancel settled them
+// meanwhile.
 func (e *Engine) pruneSettled(ctx context.Context) error {
 	e.recon.mu.Lock()
 	ids, stock := e.recon.pendingIDs(), e.recon.stock
@@ -254,7 +255,7 @@ func (e *Engine) pruneSettled(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if !ok || sr.State != store.StateWorking {
+			if !ok || !turnState(sr.State) {
 				done = append(done, id)
 			}
 		}

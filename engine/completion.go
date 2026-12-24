@@ -183,6 +183,9 @@ func (c *txc) complete(in completion) (Result, error) {
 	}
 
 	from := sr.State
+	if err := rc.leaveWaiting(from); err != nil {
+		return Result{}, err
+	}
 	sr.Outcome, sr.Fields, sr.EndedAt = in.p.Outcome, text, c.now
 	if err := rc.move(&sr, store.StateCompleted); err != nil {
 		return Result{}, err
@@ -307,7 +310,8 @@ func (c *txc) byToken(tok, caller, refusedEvent string) (tokenRow, error) {
 
 	// An attempt past its deadline is over even before the tick records it.
 	overdue := sr.State != store.StateCompleted && deadlinePassed(sr, c.now)
-	live := sr.State == store.StateSubmitted || sr.State == store.StateWorking || sr.State == store.StateCompleted
+	live := sr.State == store.StateSubmitted || sr.State == store.StateWorking ||
+		sr.State == store.StateInputRequired || sr.State == store.StateCompleted
 	if overdue || !live {
 		timedOut := overdue || sr.Ending == store.EndingTimeout
 		reason := "attempt ended"
@@ -328,7 +332,7 @@ func (c *txc) byToken(tok, caller, refusedEvent string) (tokenRow, error) {
 	if sr.State == store.StateCompleted {
 		return tokenRow{sr: sr, stage: stage}, nil
 	}
-	if run.Status != store.RunWorking {
+	if run.Status != store.RunWorking && !waitingTurn(sr, run) {
 		return refusal("the run is " + string(run.Status))
 	}
 	return tokenRow{rc: rc, sr: sr, stage: stage}, nil

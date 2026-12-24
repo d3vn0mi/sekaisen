@@ -129,6 +129,41 @@ extra: 1
 		t.Errorf("Error() = %q", err)
 	}
 
+	// A turn that asks a person.
+	equal(t, "asks", problems(t, def, `
+inputs: { topic: rust }
+stages:
+  draft:
+    - { asks: "" }
+    - { asks: 3 }
+    - { outcome: drafted, answer: { text: main } }
+    - { asks: "Which?", answer: main }
+    - { asks: "Which?", answer: { text: main, colour: red } }
+    - { asks: "Which?", answer: { after: 1m } }
+    - { asks: "Which?", answer: { text: main, after: soon } }
+    - { asks: "Which?", outcome: drafted }
+  review: [ { asks: "Which?" } ]
+`), []string{
+		"stages.draft[0]: asks takes a question, a non-empty string",
+		"stages.draft[1]: asks takes a question, a non-empty string",
+		"stages.draft[2]: answer goes only with asks",
+		"stages.draft[3]: answer must be a mapping with text and after",
+		"stages.draft[4]: answer: unknown key colour",
+		"stages.draft[5]: answer: text is required, a non-empty string",
+		`stages.draft[6]: answer: after: invalid duration: "soon"`,
+		"stages.draft[7]: a visit has exactly one of outcome, ending, progress or resolve",
+		"stages.review[0]: review is a gate; use resolve, or ending: timeout",
+	})
+	asked, err := ParseScript([]byte("inputs: { topic: rust }\nstages: { draft: [ { asks: Which, after: 2m, answer: { text: main, after: 3m } }, { asks: Again } ] }"), def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _ := asked.Stages.Get("draft")
+	if len(v) != 2 || v[0].Kind != KindAsks || v[0].Question != "Which" || v[0].After != 2*time.Minute ||
+		v[0].Answer == nil || *v[0].Answer != (ScriptAnswer{Text: "main", After: 3 * time.Minute}) || v[1].Answer != nil {
+		t.Errorf("asks: %+v", v)
+	}
+
 	// What the CLI prints, one line per problem.
 	equal(t, "two problems", problems(t, def, "inputs: { topic: rust }\nstages:\n  nope: [ { outcome: x } ]\n  draft: [ { outcome: maybe } ]\n"),
 		[]string{"stages.nope: no stage named nope", `stages.draft[0]: unknown outcome "maybe"; declared: drafted, blocked`})

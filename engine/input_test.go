@@ -1,0 +1,335 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/d3vn0mi/sekaisen/adapter"
+	"github.com/d3vn0mi/sekaisen/internal/fakeharness"
+	"github.com/d3vn0mi/sekaisen/internal/token"
+	"github.com/d3vn0mi/sekaisen/store"
+)
+
+// asking is a turn waiting on a person with question.
+func asking(question string) adapter.RunOutcome {
+	return adapter.RunOutcome{State: adapter.StateInputRequired, Question: question}
+}
+
+// askedRun starts a run of the loop pipeline (lines added to draft), and
+// has its first turn ask question; it returns the run and the waiting
+// stage run.
+func askedRun(t *testing.T, r *rig, question string) (string, store.StageRun) {
+	t.Helper()
+	id := r.start(t, "loop", nil)
+	r.tick(t)
+	r.h.SetOutcome("fr_1", asking(question))
+	r.tick(t)
+	live := r.live(t, id)
+	if live.State != store.StateInputRequired {
+		t.Fatalf("live = %+v; want input_required", live)
+	}
+	return id, live
+}
+
+// inputEvents are the TurnInputRequired events r delivers.
+func inputEvents(r *rig) *recorder {
+	rec := &recorder{}
+	r.e.Subscribe(func(ev Event) {
+		if _, ok := ev.(TurnInputRequired); ok {
+			rec.add(ev)
+		}
+	})
+	return rec
+}
+
+func TestTurnWaitsAndIsAnswered(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	rec := inputEvents(r)
+	id, live := askedRun(t, r, "Which branch?")
+	if run := r.run(t, id); run.Status != store.RunInputRequired {
+		t.Errorf("run status %s", run.Status)
+	}
+	if got := r.find(t, id, "turn_input_required"); got != `working>input_required engine  {"adapterRunId":"fr_1","question":"Which branch?"}` {
+		t.Errorf("waiting: %s", got)
+	}
+	want := []Event{TurnInputRequired{RunID: id, StageRunID: live.ID, Stage: "draft", Question: "Which branch?"}}
+	if got := rec.got(); !reflect.DeepEqual(got, want) {
+		t.Errorf("events %+v", got)
+	}
+
+	// Read again while it waits: nothing more, even with another question.
+	r.h.SetOutcome("fr_1", asking("Which branch, again?"))
+	r.tick(t)
+	if n := count(r.events(t, id), "turn_input_required"); n != 1 || len(rec.got()) != 1 {
+		t.Errorf("%d waits, %d events", n, len(rec.got()))
+	}
+
+	if err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, Text: "main", By: "operator:ann"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.h.Answers(); !reflect.DeepEqual(got, []fakeharness.Answer{{RunID: "fr_1", Text: "main"}}) {
+		t.Errorf("answers %+v", got)
+	}
+	if got := r.find(t, id, "turn_input_given"); got != `input_required>working operator:ann  {"adapterRunId":"fr_1","answer":"main"}` {
+		t.Errorf("answered: %s", got)
+	}
+	if live, run := r.live(t, id), r.run(t, id); live.State != store.StateWorking || run.Status != store.RunWorking {
+		t.Errorf("after the answer: %s, run %s", live.State, run.Status)
+	}
+	r.tick(t)
+	completed(t, r, id, "drafted")
+	if live := r.live(t, id); live.Stage != "check" {
+		t.Errorf("live %+v", live)
+	}
+}
+
+func TestTurnResumesWithoutAnAnswer(t *testing.T) {
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	id, _ := askedRun(t, r, "Which branch?")
+	r.h.SetOutcome("fr_1", adapter.RunOutcome{State: adapter.StateRunning})
+	r.tick(t)
+	if got := r.find(t, id, "turn_input_given"); got != `input_required>working engine  {"adapterRunId":"fr_1"}` {
+		t.Errorf("resumed: %s", got)
+	}
+	if run := r.run(t, id); run.Status != store.RunWorking {
+		t.Errorf("run status %s", run.Status)
+	}
+}
+
+func TestTurnEndsWhileWaiting(t *testing.T) {
+	t.Run("ended well, it is no_result and retries", func(t *testing.T) {
+		r := newRig(t, loopSrc("loop", "", ""), nil)
+		id, _ := askedRun(t, r, "Which branch?")
+		r.h.SetOutcome("fr_1", ok)
+		r.tick(t)
+		if got := r.find(t, id, "no_result"); got != `input_required>failed engine  {"adapterRunId":"fr_1","ending":"ok","retry":{"attempt":2}}` {
+			t.Errorf("ending: %s", got)
+		}
+		if run, live := r.run(t, id), r.live(t, id); run.Status != store.RunWorking || live.Attempt != 2 {
+			t.Errorf("run %s, live %+v", run.Status, live)
+		}
+	})
+
+	t.Run("a fresh note earns no continuation", func(t *testing.T) {
+		r := newRig(t, loopSrc("loop", "", "    turns: { max: 3 }\n"), nil)
+		id, _ := askedRun(t, r, "Which branch?")
+		noted(t, r, id, "outline done")
+		if got := r.find(t, id, "progress"); !strings.HasPrefix(got, "input_required>input_required agent:drafter") {
+			t.Errorf("progress: %s", got)
+		}
+		r.h.SetOutcome("fr_1", ok)
+		r.tick(t)
+		if got := r.find(t, id, "no_result"); got != `input_required>failed engine  {"adapterRunId":"fr_1","ending":"ok","turns":{"used":1,"max":3},"retry":{"attempt":2}}` {
+			t.Errorf("ending: %s", got)
+		}
+		if n := count(r.events(t, id), "continue"); n != 0 {
+			t.Errorf("%d continuations", n)
+		}
+	})
+
+	t.Run("a usage limit is turn_error, and its pause is written", func(t *testing.T) {
+		r := newRig(t, loopSrc("loop", "", ""), nil)
+		id, _ := askedRun(t, r, "Which branch?")
+		r.h.SetOutcome("fr_1", refused("You've hit your usage limit · resets 6pm", nil))
+		r.tick(t)
+		got := r.find(t, id, "turn_error")
+		if !strings.HasPrefix(got, "input_required>failed engine ") || !strings.Contains(got, `"paused":"provider:`) {
+			t.Errorf("ending: %s", got)
+		}
+		if n := count(r.events(t, id), "usage_limited"); n != 0 {
+			t.Errorf("%d pauses of the attempt", n)
+		}
+		if lims := limitsNow(t, r); len(lims) != 1 {
+			t.Errorf("limits %+v", lims)
+		}
+		if run := r.run(t, id); run.Status != store.RunFailed {
+			t.Errorf("run %s", run.Status)
+		}
+	})
+}
+
+func TestTurnTimesOutWhileWaiting(t *testing.T) {
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	id, _ := askedRun(t, r, "Which branch?")
+	r.advance(t, 31*time.Minute)
+	r.tick(t)
+	if got := r.find(t, id, "timeout"); !strings.HasPrefix(got, "input_required>failed engine ") {
+		t.Errorf("timeout: %s", got)
+	}
+	if got := r.h.Aborted(); !reflect.DeepEqual(got, []string{"fr_1"}) {
+		t.Errorf("aborted %q", got)
+	}
+	if got := r.find(t, id, "run_ended"); !strings.HasPrefix(got, "working>failed ") {
+		t.Errorf("run ended: %s", got)
+	}
+}
+
+func TestTurnCompletesWhileWaiting(t *testing.T) {
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	id, _ := askedRun(t, r, "Which branch?")
+	completed(t, r, id, "drafted")
+	if got := r.find(t, id, "stage_completed"); !strings.HasPrefix(got, "input_required>completed agent:drafter drafted") {
+		t.Errorf("completed: %s", got)
+	}
+	if run, live := r.run(t, id), r.live(t, id); run.Status != store.RunWorking || live.Stage != "check" {
+		t.Errorf("run %s, live %+v", run.Status, live)
+	}
+}
+
+func TestTurnCanceledWhileWaiting(t *testing.T) {
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	id, _ := askedRun(t, r, "Which branch?")
+	if err := r.e.Cancel(context.Background(), id, "operator:ann"); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.find(t, id, "stage_canceled"); !strings.HasPrefix(got, "input_required>canceled operator:ann") {
+		t.Errorf("stage: %s", got)
+	}
+	if got := r.find(t, id, "run_canceled"); !strings.HasPrefix(got, "input_required>canceled operator:ann") {
+		t.Errorf("run: %s", got)
+	}
+	if got := r.find(t, id, "abort_requested"); !strings.Contains(got, `"adapterRunId":"fr_1"`) {
+		t.Errorf("abort: %s", got)
+	}
+}
+
+func TestWaitingTurnReconciled(t *testing.T) {
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	id, _ := askedRun(t, r, "Which branch?")
+	// Past the grace a turn dispatched a moment ago gets from a harness
+	// out of process.
+	r.advance(t, time.Minute)
+	r.e = r.engine(t, fakeharness.New())
+	if err := r.e.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.find(t, id, "lost"); !strings.HasPrefix(got, "input_required>failed engine:reconcile") {
+		t.Errorf("lost: %s", got)
+	}
+	if run := r.run(t, id); run.Status != store.RunWorking {
+		t.Errorf("run %s", run.Status)
+	}
+}
+
+func TestWaitingTurnHoldsItsLane(t *testing.T) {
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	caps := fakeharness.DefaultCapabilities()
+	caps.MaxConcurrent = 1
+	r.h.SetCapabilities(caps)
+	askedRun(t, r, "Which branch?")
+	r.start(t, "loop", nil)
+	r.tick(t)
+	if n := len(r.h.Calls()); n != 1 {
+		t.Errorf("%d turns started past a lane of one", n)
+	}
+}
+
+func TestWaitingTurnQuestionIsBounded(t *testing.T) {
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	id := r.start(t, "loop", nil)
+	r.tick(t)
+	tok := token.Derive(r.e.secret, r.live(t, id).IdempotencyKey)
+	r.h.SetOutcome("fr_1", asking("token "+tok+" "+strings.Repeat("é", 40*1024)))
+	r.tick(t)
+	d := detailOf(t, r, id, "turn_input_required")
+	if strings.Contains(d, tok) || !strings.Contains(d, "token [token] ") {
+		t.Errorf("the token reached the detail")
+	}
+	if len(d) > maxNoteBytes+200 {
+		t.Errorf("detail of %d bytes", len(d))
+	}
+}
+
+// bareHarness is a harness that cannot take an answer.
+type bareHarness struct{ adapter.Harness }
+
+func TestAnswerTurnRefused(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	_, live := askedRun(t, r, "Which branch?")
+	cases := []struct {
+		name string
+		a    TurnAnswer
+		kind error
+		text string
+	}{
+		{"no answerer", TurnAnswer{StageRunID: live.ID, Text: "main"}, ErrInvalid, "answerTurn needs who answered"},
+		{"no text", TurnAnswer{StageRunID: live.ID, By: "ann"}, ErrInvalid, "the answer is empty"},
+		{"too long", TurnAnswer{StageRunID: live.ID, By: "ann", Text: strings.Repeat("x", maxNoteBytes+1)}, ErrInvalid, "the answer is larger than 64 KiB; shorten it"},
+		{"unknown", TurnAnswer{StageRunID: "s_nope", By: "ann", Text: "main"}, ErrUnknownRun, "unknown stage run s_nope"},
+	}
+	for _, c := range cases {
+		err := r.e.AnswerTurn(ctx, c.a)
+		if !errors.Is(err, c.kind) || err.Error() != c.text {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+
+	r.h.SetOutcome("fr_1", adapter.RunOutcome{State: adapter.StateRunning})
+	r.tick(t)
+	err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "ann", Text: "main"})
+	if !errors.Is(err, ErrTurn) || err.Error() != "stage run "+live.ID+" is not waiting on an answer (working)" {
+		t.Errorf("a working turn: %v", err)
+	}
+	if n := len(r.h.Answers()); n != 0 {
+		t.Errorf("%d answers reached the harness", n)
+	}
+
+	t.Run("an operator gate", func(t *testing.T) {
+		g := newRig(t, heldSrc("who: operator, timeout: 1h, "+goOutcome), nil)
+		gid := g.start(t, "held", nil)
+		g.tick(t)
+		gate := g.live(t, gid)
+		err := g.e.AnswerTurn(ctx, TurnAnswer{StageRunID: gate.ID, By: "ann", Text: "main"})
+		if !errors.Is(err, ErrTurn) || err.Error() != "stage run "+gate.ID+" is not waiting on an answer (input_required)" {
+			t.Errorf("a gate: %v", err)
+		}
+	})
+
+	t.Run("a harness that cannot take an answer", func(t *testing.T) {
+		b := newRig(t, loopSrc("loop", "", ""), nil)
+		_, w := askedRun(t, b, "Which branch?")
+		b.e = b.engine(t, nil, func(o *Options) { o.Harness = bareHarness{b.h} })
+		err := b.e.AnswerTurn(ctx, TurnAnswer{StageRunID: w.ID, By: "ann", Text: "main"})
+		if !errors.Is(err, ErrTurn) || err.Error() != "the harness cannot take an answer" {
+			t.Errorf("bare harness: %v", err)
+		}
+	})
+}
+
+func TestAnswerTurnHarnessRefuses(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	id, live := askedRun(t, r, "Which branch?")
+	tok := token.Derive(r.e.secret, live.IdempotencyKey)
+	r.h.OnRespond(func(context.Context, string, string) error { return errors.New("no session for " + tok) })
+	err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "ann", Text: "main"})
+	if err == nil || err.Error() != "the harness refused the answer: no session for [token]" {
+		t.Errorf("refused: %v", err)
+	}
+	if n := count(r.events(t, id), "turn_input_given"); n != 0 || r.live(t, id).State != store.StateInputRequired {
+		t.Errorf("a refused answer was recorded")
+	}
+}
+
+func TestAnswerTurnLosesToTheTurn(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	id, live := askedRun(t, r, "Which branch?")
+	r.h.OnRespond(func(context.Context, string, string) error {
+		completed(t, r, id, "drafted")
+		return nil
+	})
+	err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "ann", Text: "main"})
+	if !errors.Is(err, ErrTurn) || err.Error() != "the turn moved on while the answer was sent; the harness may have it" {
+		t.Errorf("lost: %v", err)
+	}
+	if n := count(r.events(t, id), "turn_input_given"); n != 0 {
+		t.Errorf("an answer was recorded on a completed attempt")
+	}
+}

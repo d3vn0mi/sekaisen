@@ -66,7 +66,8 @@ func (e *Engine) observeTurns(ctx context.Context, caps *adapter.Capabilities) e
 
 // observe is one stage run with a turn in flight: an attempt past its
 // deadline times out; otherwise the turn's end, once the harness reports
-// it, is recorded. A turn the harness no longer knows is left to its
+// it, is recorded, and so is a turn that began or stopped waiting on a
+// person. A turn the harness no longer knows is left to its
 // deadline, unless its stage run completed, when there is nothing left to
 // learn. A turn the harness reports it cut itself (ending lost) ends the
 // attempt lost, with its retry policy. A read that fails is tried again on
@@ -91,7 +92,8 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 		actor = reconcileActor
 	}
 	now := instant(e.clock.Now())
-	overdue := sr.State == store.StateWorking && deadlinePassed(sr, now)
+	turnLive := sr.State == store.StateWorking || sr.State == store.StateInputRequired
+	overdue := turnLive && deadlinePassed(sr, now)
 	if overdue && !settling {
 		return e.timeOut(ctx, sr, caps, "")
 	}
@@ -123,7 +125,7 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 		}
 		return nil
 	}
-	if sr.AdapterRunID == "" || (sr.State != store.StateWorking && sr.State != store.StateCompleted) {
+	if sr.AdapterRunID == "" || (!turnLive && sr.State != store.StateCompleted) {
 		return settle(func(c *txc) error { return c.forgetTurn(sr) })
 	}
 	o, err := call(ctx, e.callTimeout, "readRunOutcome", func(ctx context.Context) (adapter.RunOutcome, error) {
@@ -163,7 +165,7 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 		// at start-up; a start-up turn even past its deadline (any other
 		// timed out above, before it was read).
 		if o.Ending == adapter.EndingLost {
-			if sr.State != store.StateWorking {
+			if !turnLive {
 				return settle(func(c *txc) error { return c.forgetTurn(sr) })
 			}
 			return settle(func(c *txc) error {
@@ -171,7 +173,7 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 				return c.recordLost(sr)
 			})
 		}
-	case adapter.StateRunning:
+	case adapter.StateRunning, adapter.StateInputRequired:
 	default:
 		// A state the harness should not report: read again later.
 		return nil
@@ -179,7 +181,23 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 	if overdue {
 		return giveUp()
 	}
-	if o.State == adapter.StateRunning {
+	switch {
+	case o.State == adapter.StateRunning && sr.State == store.StateInputRequired:
+		// Answered outside sekaisen: the turn goes on without an answer.
+		return settle(func(c *txc) error {
+			c.actor = actor
+			_, err := c.resumeTurn(sr, nil)
+			return err
+		})
+	case o.State == adapter.StateInputRequired && sr.State == store.StateWorking:
+		tok := e.tokenOf(sr.IdempotencyKey)
+		return settle(func(c *txc) error {
+			c.actor = actor
+			return c.awaitInput(sr, o.Question, tok)
+		})
+	case o.State != adapter.StateEnded:
+		// Still running, or still waiting (a changed question is not
+		// recorded again), or waiting on an attempt that already ended.
 		done()
 		return nil
 	}
@@ -279,7 +297,7 @@ func (c *txc) recordTurnEnd(seen store.StageRun, o adapter.RunOutcome, caps adap
 		}
 	}
 
-	if sr.State != store.StateWorking || rc.run.Status != store.RunWorking {
+	if !onTurnNow(sr, rc.run) {
 		if policyPause != nil {
 			if err := c.tx.PutLimit(c.ctx, store.Limit{
 				Scope: policyPause.scope, Key: policyPause.key, PausedUntil: policyPause.until,
@@ -297,6 +315,9 @@ func (c *txc) recordTurnEnd(seen store.StageRun, o adapter.RunOutcome, caps adap
 		return err
 	}
 	turns := object("used", float64(sr.TurnsUsed), "max", float64(stage.Turns.Max))
+	if sr.State == store.StateInputRequired {
+		return rc.endWaiting(sr, stage, ending, policyPause, o, caps, tok, turns, detail)
+	}
 	canContinue := sr.TurnsUsed < stage.Turns.Max && !deadlinePassed(sr, c.now)
 	if policyPause != nil {
 		return rc.pauseAttempt(sr, *policyPause, ending == limits.Continue && canContinue, detail)
@@ -322,6 +343,41 @@ func (c *txc) recordTurnEnd(seen store.StageRun, o adapter.RunOutcome, caps adap
 	return rc.endAttempt(sr, policyOf(stage), store.Ending(ending), "", detail)
 }
 
+// endWaiting ends the attempt sr whose turn ended while it waited on a
+// person, with the ending classified: never continued and never paused,
+// since the question went unanswered. An ending that would continue is
+// no_result; a usage limit, or a turn outside the pipeline's providers, is
+// turn_error, its pause still written for the turns that come after.
+func (rc *runc) endWaiting(sr store.StageRun, stage *format.AgentStage, ending string, policyPause *pause,
+	o adapter.RunOutcome, caps adapter.Capabilities, tok string, turns, detail *format.Object,
+) error {
+	p := policyPause
+	if p == nil && ending == limits.UsageLimited {
+		reason, ok := limits.RefusalLine(o.Error)
+		if !ok {
+			reason = o.Error
+		}
+		p = &pause{
+			scope: limits.ProviderScope, key: limits.RefusedProvider(o.Runtime, caps),
+			until: limits.ParseReset(o.Error, rc.now), reason: harnessText(reason, tok),
+		}
+	}
+	if p != nil {
+		if err := rc.tx.PutLimit(rc.ctx, store.Limit{
+			Scope: p.scope, Key: p.key, PausedUntil: p.until, Reason: p.reason, SetAt: rc.now,
+		}); err != nil {
+			return err
+		}
+		detail.Set("paused", p.scope+":"+p.key)
+		ending = limits.TurnError
+	}
+	if ending == limits.Continue {
+		ending = limits.NoResult
+		detail.Set("turns", turns)
+	}
+	return rc.endAttempt(sr, policyOf(stage), store.Ending(ending), "", detail)
+}
+
 // closeTurn stops watching the turn of sr, which is no longer working, and
 // logs event against it.
 func (c *txc) closeTurn(sr store.StageRun, event string, detail *format.Object) error {
@@ -338,7 +394,7 @@ func (c *txc) closeTurn(sr store.StageRun, event string, detail *format.Object) 
 // refused.
 func (c *txc) recordLost(seen store.StageRun) error {
 	rc, sr, stage, err := c.onTurn(seen)
-	if err != nil || rc == nil || sr.State != store.StateWorking || rc.run.Status != store.RunWorking {
+	if err != nil || rc == nil || !onTurnNow(sr, rc.run) {
 		return err
 	}
 	return rc.endAttempt(sr, policyOf(stage), store.EndingLost, "", object("adapterRunId", sr.AdapterRunID))
@@ -396,12 +452,12 @@ func (c *txc) recordTimeout(seen store.StageRun) (*abortRequest, error) {
 	if err != nil || rc == nil {
 		return nil, err
 	}
-	live := sr.State == store.StateWorking || sr.State == store.StateSubmitted
-	if !live || rc.run.Status != store.RunWorking || !deadlinePassed(sr, c.now) {
+	live := sr.State == store.StateSubmitted && rc.run.Status == store.RunWorking || onTurnNow(sr, rc.run)
+	if !live || !deadlinePassed(sr, c.now) {
 		return nil, nil
 	}
 	inFlight := ""
-	if sr.State == store.StateWorking && !sr.DispatchedAt.IsZero() {
+	if sr.State != store.StateSubmitted && !sr.DispatchedAt.IsZero() {
 		inFlight = sr.AdapterRunID
 	}
 	detail := object("deadlineAt", millis(sr.DeadlineAt))

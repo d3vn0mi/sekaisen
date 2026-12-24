@@ -41,6 +41,15 @@ type Aborter interface {
 	AbortTurn(ctx context.Context, runID string) (bool, error)
 }
 
+// Responder is implemented by a harness that can give a turn waiting on a
+// person that person's answer.
+type Responder interface {
+	// Respond gives the turn runID the answer. It returns an error when the
+	// turn is not waiting or the answer did not reach it; the turn then
+	// still waits.
+	Respond(ctx context.Context, runID, answer string) error
+}
+
 // Scheduler is implemented by a harness that offers a host loop.
 type Scheduler interface {
 	// Schedule runs fn on schedule and returns a function that stops it.
@@ -64,13 +73,15 @@ type ToolCall struct {
 | `Capabilities` | yes | Reports the harness's limits, below |
 | `OpenSession` | yes | Prepares a session for an agent under an engine-chosen key. May do nothing |
 | `StartTurn` | yes | Starts one turn and returns its run id at once |
-| `ReadRunOutcome` | yes | Says whether a turn is running, ended (and how), or unknown |
+| `ReadRunOutcome` | yes | Says whether a turn is running, waiting on a person, ended (and how), or unknown |
 | `Deliver` | yes | Tells a session something without starting a stage. The engine does not call it; see below |
 | `Aborter.AbortTurn` | no | Stops a turn that is still running; returns whether it did |
+| `Responder.Respond` | no | Gives a turn waiting on a person that person's answer |
 | `Scheduler.Schedule` | no | Lets the host's own loop drive the engine's tick; returns a function that stops it |
 | `ToolGuard.GuardToolCall` | no | Hardening: receives a function that decides each tool call |
 
-The engine calls `Capabilities`, `OpenSession`, `StartTurn`, `ReadRunOutcome` and `AbortTurn`. It
+The engine calls `Capabilities`, `OpenSession`, `StartTurn`, `ReadRunOutcome` and `AbortTurn`, and
+`Respond` when a host calls `Engine.AnswerTurn`. It
 does not call `Deliver`, `Schedule` or `GuardToolCall`, nor `Capabilities.AgentTools`; these are for
 the host's own wiring (see below). A harness without `AbortTurn` loses only that feature; see
 [`AbortTurn`](#abortturn-optional).
@@ -196,6 +207,10 @@ const (
 	StateRunning RunState = "running"
 	StateEnded   RunState = "ended"
 	StateUnknown RunState = "unknown"
+	// StateInputRequired is a turn waiting on a person; RunOutcome.Question
+	// says what it asks. A harness that reports it implements Responder, so
+	// the person's answer can reach the turn.
+	StateInputRequired RunState = "input_required"
 )
 
 // Ending is how an ended turn finished.
@@ -217,12 +232,15 @@ type Runtime struct {
 }
 
 // RunOutcome is what a harness reports about a run. Ending, Error and
-// Runtime are meaningful only when State is StateEnded.
+// Runtime are meaningful only when State is StateEnded, Question only when
+// it is StateInputRequired.
 type RunOutcome struct {
 	State   RunState
 	Ending  Ending
 	Error   string
 	Runtime *Runtime // nil when unknown
+	// Question is what a turn waiting on a person asks.
+	Question string
 }
 ```
 
@@ -233,6 +251,16 @@ type RunOutcome struct {
   restart: the attempt ends `lost`, as one the harness no longer knows does, and the stage's retry
   policy applies. `Runtime` reports the provider and model the turn ran on, when the harness knows;
   the engine records it per attempt and uses it for the provider policy.
+- `StateInputRequired`: the turn is waiting on a person, and `Question` says what it asks. The
+  stage run and its run move to `input_required` and the engine sends `engine.TurnInputRequired`
+  from `Engine.Subscribe`; a later read of the same state changes nothing. The host asks a person
+  and calls `Engine.AnswerTurn`, which gives the answer to `Responder.Respond` and, once that
+  returned without an error, moves the stage run back to `working`. A turn read as running again
+  moves back too, as answered outside sekaisen. The attempt's deadline keeps running while the turn
+  waits; a turn that ends while it waits is never continued or paused (see "Turns that wait for a
+  person" in [`format.md`](format.md#turns-that-wait-for-a-person)). The question is kept in the
+  log with the attempt's token replaced, and cut past 64 KiB. Report this state only from a harness
+  that implements `Responder`, or nobody can answer.
 - `StateUnknown`: the harness does not know this run id. At start-up (`Engine.Reconcile`) and after
   a harness restart (`Engine.Resettle`), the engine ends such an attempt `lost` and applies the
   stage's retry policy. A turn read as unknown less than one call timeout after its dispatch is not
@@ -286,6 +314,13 @@ when the abort fails. After a failed abort it asks again after a minute, doublin
 minutes, and gives the request up after five failed calls. A harness
 without `Aborter`, or one that reports `CanAbort: false`, has its timed-out turns retired by their
 token and left to finish.
+
+### `Respond` (optional)
+
+Gives a turn waiting on a person the answer, text of at most 64 KiB. Return an error when the turn
+is not waiting or the answer did not reach it: the engine then records nothing and the caller of
+`AnswerTurn` gets the error, with the attempt's token replaced. Returning without an error means the
+turn has the answer; the engine records it as given.
 
 ### `Deliver`
 

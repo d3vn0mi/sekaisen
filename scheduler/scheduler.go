@@ -179,11 +179,14 @@ func (r rules) Admit(in AdmitInput) []Verdict {
 }
 
 // HoldsLane reports whether a stage run holds a harness lane: it is
-// working, or an abort of its turn is pending, or its agent completed it
-// while its turn may still run (dispatched less than the harness's turn
-// cap ago).
+// working, or its turn waits on a person, or an abort of its turn is
+// pending, or its agent completed it while its turn may still run
+// (dispatched less than the harness's turn cap ago).
 func HoldsLane(sr store.StageRun, now time.Time, caps adapter.Capabilities) bool {
 	if sr.State == store.StateWorking || sr.AbortRunID != "" {
+		return true
+	}
+	if sr.State == store.StateInputRequired && !sr.DispatchedAt.IsZero() && sr.AdapterRunID != "" {
 		return true
 	}
 	return sr.State == store.StateCompleted &&

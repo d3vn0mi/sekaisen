@@ -76,6 +76,7 @@ stages:                             # by stage id: one entry per turn (agent) or
     - { progress: "outline done", after: 20m }
     - { ending: lost, after: 5m }
     - { ending: usage_limited, after: 1m, resets: 30m }
+    - { asks: "Which branch?", after: 2m, answer: { text: main, after: 3m } }
   review:
     - { resolve: approve, after: 1h }
     - { ending: timeout }
@@ -98,6 +99,8 @@ visit, attempt and continuation, in order. An entry takes effect `after` (a [dur
 | `ending: usage_limited` | Ends with the error `You've hit your usage limit`, followed, when `resets` is given, by ` · resets <instant>`, the turn's end plus `resets`, as an ISO 8601 UTC instant with milliseconds (`2026-01-01T00:40:00.000Z`). `resets: 0s` names the turn's end itself, a reset that has just passed |
 | `ending: lost` | The harness forgets the turn and the engine restarts at once; the new engine settles what was in flight before anything else happens |
 | `ending: timeout` | Never ends; the attempt's deadline decides |
+| `asks: <question>` | Reports the turn waiting on a person, with that question. It does not end the turn: once the turn is answered, the turn takes the stage's next entry, due `after` it from the answer |
+| `answer: { text, after }` | Only with `asks`: the simulator answers the question with `text`, with the actor `simulator`, `after` (0 when absent) the question was asked. Without `answer` the question is never answered, and the deadline decides |
 
 An operator gate's entries are used one per opening: `resolve: <outcome>` answers it with that
 outcome `after` it opened, with the actor `simulator`; `ending: timeout` never answers it.
@@ -124,9 +127,12 @@ reported, so a degraded turn cannot either.
       at the same moment.
    2. Run one engine tick, as the [format reference](../docs/format.md#order) orders it.
    3. Give each turn started in that tick, and each operator gate that opened, its next entry. The
-      entry is due at the current time plus its `after`.
+      entry is due at the current time plus its `after`. An `asks` entry, once played, gives its
+      answer, due at the current time plus the answer's `after`; an answer, once played, gives its
+      turn the stage's next entry, due at the current time plus that entry's `after`.
    4. Play every entry that is due, earliest first. An entry whose turn or gate the run has moved
-      past (the attempt timed out, the gate timed out, the run was canceled) is dropped.
+      past (the attempt timed out, the gate timed out, the run was canceled) is dropped; so is an
+      answer whose turn is no longer waiting.
    5. If this step wrote any transition or played any entry, step again at the same time.
       Otherwise move the clock to the earliest future moment anything is due: an entry, a wait's
       end, a deadline, a gate's reminder, poll or timeout, the end of a pause, the cancel. If

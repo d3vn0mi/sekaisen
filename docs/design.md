@@ -135,7 +135,7 @@ runs only.
 ### The run
 
 A run moves through the pipeline's own graph: the stages and the transitions the definition
-declares. Its status is one of `working`, `input_required` (its live stage is an operator gate),
+declares. Its status is one of `working`, `input_required` (its live stage is an operator gate, or an agent's turn waiting on a person),
 `completed`, `failed` or `canceled`. An `end` stage ends a run, and so does a cancellation. The
 engine also fails a run it cannot move on: a guard that cannot be evaluated, a stage that can never
 run, or an exhausted stage with nowhere to go.
@@ -150,7 +150,7 @@ translation:
 |---|---|---|
 | `submitted` | `submitted` | Created, waiting to be dispatched or run; also between continuation turns |
 | `working` | `working` | A turn is in flight, a wait is running, or a poll gate is polling |
-| `input_required` | `input-required` | An operator gate is waiting on a person |
+| `input_required` | `input-required` | An operator gate, or an agent's turn, is waiting on a person |
 | `completed` | `completed` | Ended with one of its declared outcomes |
 | `failed` | `failed` | Ended with an engine-classified ending, or a gate timed out. A retry is a new stage run |
 | `canceled` | `canceled` | Canceled with its run |
@@ -161,8 +161,8 @@ The allowed moves:
 | From | To |
 |---|---|
 | `submitted` | `working`, `input_required`, `completed`, `failed`, `canceled`, `rejected` |
-| `working` | `submitted` (a continuation turn is due, or a usage-limit pause holds the attempt), `completed`, `failed`, `canceled` |
-| `input_required` | `completed`, `failed`, `canceled` |
+| `working` | `submitted` (a continuation turn is due, or a usage-limit pause holds the attempt), `input_required` (the turn waits on a person), `completed`, `failed`, `canceled` |
+| `input_required` | `working` (the waiting turn was answered), `completed`, `failed`, `canceled` |
 | `completed`, `failed`, `canceled`, `rejected` | none: these are final |
 
 A retry never moves a stage run back: the failed attempt stays `failed` and the retry is a new stage

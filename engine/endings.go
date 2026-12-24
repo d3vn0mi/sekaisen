@@ -64,6 +64,9 @@ func canRetry(p attemptPolicy, sr store.StageRun, ending store.Ending) bool {
 // is the transition's detail before the retry or exhaustion is added.
 func (rc *runc) endAttempt(sr store.StageRun, p attemptPolicy, ending store.Ending, event string, detail *format.Object) error {
 	from := sr.State
+	if err := rc.leaveWaiting(from); err != nil {
+		return err
+	}
 	if ending != "" {
 		sr.Ending = ending
 	}

@@ -62,7 +62,7 @@ type Harness struct {
 }
 
 var (
-	_ adapter.Harness = (*Harness)(nil)
+	_ adapter.Harness   = (*Harness)(nil)
 	_ adapter.Aborter   = (*Harness)(nil)
 	_ adapter.Responder = (*Harness)(nil)
 )

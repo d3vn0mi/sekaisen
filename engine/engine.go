@@ -229,12 +229,14 @@ func New(o Options) (*Engine, error) {
 	return e, nil
 }
 
-// The kinds of error StartRun, Cancel, ResolveGate and Status return. Each
-// error wraps one of them, and its text is the reference's own.
+// The kinds of error StartRun, Cancel, ResolveGate, AnswerTurn and Status
+// return. Each error wraps one of them, and its text is the reference's
+// own.
 var (
 	ErrUnknownRun = errors.New("unknown run")
 	ErrRunEnded   = errors.New("run already ended")
 	ErrGate       = errors.New("gate refused")
+	ErrTurn       = errors.New("answer refused")
 	ErrInvalid    = errors.New("invalid request")
 )
 

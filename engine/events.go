@@ -10,7 +10,7 @@ import (
 
 // Event is something the engine did, delivered to the listeners of
 // Subscribe once the transaction that did it has committed: StageChanged,
-// RunEnded, GateOpened or GateReminder.
+// RunEnded, GateOpened, GateReminder or TurnInputRequired.
 type Event interface{ isEvent() }
 
 // StageChanged is a stage run that changed state. From is empty for a new
@@ -64,10 +64,20 @@ type GateReminder struct {
 	Reminder   int
 }
 
-func (StageChanged) isEvent() {}
-func (RunEnded) isEvent()     {}
-func (GateOpened) isEvent()   {}
-func (GateReminder) isEvent() {}
+// TurnInputRequired is an agent's turn that began waiting on a person,
+// with the harness's question.
+type TurnInputRequired struct {
+	RunID      string
+	StageRunID string
+	Stage      string
+	Question   string
+}
+
+func (StageChanged) isEvent()      {}
+func (RunEnded) isEvent()          {}
+func (GateOpened) isEvent()        {}
+func (GateReminder) isEvent()      {}
+func (TurnInputRequired) isEvent() {}
 
 type listener struct {
 	id int

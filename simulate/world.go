@@ -553,10 +553,18 @@ func (v *guardView) Input(path string) (any, bool) {
 	return val, ok
 }
 
-// answer ends a turn as its entry says.
+// answer ends a turn as its entry says, or has it ask its question.
 func (s *simulation) answer(ctx context.Context, p pending) error {
 	ended := adapter.RunOutcome{State: adapter.StateEnded, Ending: adapter.EndingOK}
 	switch v := p.visit; v.Kind {
+	case KindAsks:
+		s.harness.SetOutcome(p.adapterRunID, adapter.RunOutcome{State: adapter.StateInputRequired, Question: v.Question})
+		if v.Answer != nil {
+			a := p
+			a.dueAt, a.answering = s.clock.Now().Add(v.Answer.After), true
+			s.pending = append(s.pending, a)
+		}
+		return nil
 	case KindProgress:
 		r, err := s.engine.Progress(ctx, engine.ProgressParams{Token: p.token, Note: v.Note})
 		if err != nil {
@@ -602,4 +610,22 @@ func (s *simulation) answer(ctx context.Context, p pending) error {
 	}
 	s.harness.SetOutcome(p.adapterRunID, ended)
 	return nil
+}
+
+// answerQuestion answers the question the turn of p waits on, with the
+// actor the simulator, and gives the turn the stage's next entry.
+func (s *simulation) answerQuestion(ctx context.Context, p pending) error {
+	if err := s.engine.AnswerTurn(ctx, engine.TurnAnswer{StageRunID: p.stageRunID, Text: p.visit.Answer.Text, By: Actor}); err != nil {
+		return err
+	}
+	var row store.StageRun
+	var ok bool
+	if err := s.read(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		row, ok, err = tx.StageRun(ctx, p.stageRunID)
+		return err
+	}); err != nil || !ok {
+		return err
+	}
+	return s.nextEntry(ctx, row, p.adapterRunID, p.token, s.clock.Now())
 }

@@ -1,0 +1,16 @@
+format: 1
+id: input-required
+title: A turn that asks a person, is answered, asks again and is not answered
+version: 1
+start: draft
+stages:
+  draft:
+    type: agent
+    agent: drafter
+    brief: briefs/draft.md
+    deadline: 30m
+    retry: { max: 1, on: [timeout] }
+    outcomes:
+      drafted: { next: done }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }

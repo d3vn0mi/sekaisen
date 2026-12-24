@@ -320,6 +320,8 @@ func TestHoldsLane(t *testing.T) {
 		{"completed, no turn", store.StageRun{State: store.StateCompleted, DispatchedAt: sent}, t0, false},
 		{"completed, turn read", store.StageRun{State: store.StateCompleted, AdapterRunID: "fr_1"}, t0, false},
 		{"submitted", store.StageRun{State: store.StateSubmitted}, t0, false},
+		{"a turn waiting on a person", store.StageRun{State: store.StateInputRequired, DispatchedAt: sent, AdapterRunID: "fr_1"}, t0, true},
+		{"an operator gate", store.StageRun{State: store.StateInputRequired}, t0, false},
 	} {
 		if got := HoldsLane(c.sr, c.now, caps); got != c.want {
 			t.Errorf("%s: %v", c.name, got)

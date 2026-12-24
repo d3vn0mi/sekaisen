@@ -46,6 +46,9 @@ func readVisit(raw any, id string, stage format.Stage) (Visit, string, error) {
 	if entry.Has("fields") && !entry.Has(KindOutcome) {
 		return Visit{}, "fields go only with outcome", nil
 	}
+	if entry.Has("answer") && !entry.Has(KindAsks) {
+		return Visit{}, "answer goes only with asks", nil
+	}
 	outcomes := outcomesOf(stage)
 	declared := outcomes.Keys()
 	unknownOutcome := func(name any) string {
@@ -71,6 +74,17 @@ func readVisit(raw any, id string, stage format.Stage) (Visit, string, error) {
 
 	if entry.Has(KindResolve) {
 		return Visit{}, id + " is an agent stage; use outcome, progress or ending", nil
+	}
+	if v, ok := entry.Get(KindAsks); ok {
+		question, isString := v.(string)
+		if !isString || jstext.Trim(question) == "" {
+			return Visit{}, "asks takes a question, a non-empty string", nil
+		}
+		a, bad := readAnswer(entry)
+		if bad != "" {
+			return Visit{}, bad, nil
+		}
+		return Visit{Kind: KindAsks, Question: question, Answer: a, After: after}, "", nil
 	}
 	if v, ok := entry.Get(KindProgress); ok {
 		note, isString := v.(string)
@@ -123,4 +137,36 @@ func outcomesOf(stage format.Stage) *format.Map[format.Outcome] {
 		return &s.Outcomes
 	}
 	return &format.Map[format.Outcome]{}
+}
+
+// readAnswer is an asks entry's answer: { text, after }, nil when the entry
+// has none, or the problem.
+func readAnswer(entry *format.Object) (*ScriptAnswer, string) {
+	raw, ok := entry.Get("answer")
+	if !ok {
+		return nil, ""
+	}
+	o, isObject := raw.(*format.Object)
+	if !isObject {
+		return nil, "answer must be a mapping with text and after"
+	}
+	for _, k := range o.Keys() {
+		if k != "text" && k != "after" {
+			return nil, "answer: unknown key " + k
+		}
+	}
+	v, _ := o.Get("text")
+	text, isString := v.(string)
+	if !isString || jstext.Trim(text) == "" {
+		return nil, "answer: text is required, a non-empty string"
+	}
+	a := &ScriptAnswer{Text: text}
+	if v, ok := o.Get("after"); ok {
+		d, err := duration(v)
+		if err != nil {
+			return nil, "answer: after: " + err.Error()
+		}
+		a.After = d
+	}
+	return a, ""
 }

@@ -193,8 +193,8 @@ func TestReplayConformanceCases(t *testing.T) {
 			replays(t, sim)
 		})
 	}
-	if n != 13 {
-		t.Errorf("%d conformance cases, want 13", n)
+	if n != 14 {
+		t.Errorf("%d conformance cases, want 14", n)
 	}
 }
 

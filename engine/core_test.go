@@ -74,8 +74,10 @@ var allStates = []store.StageRunState{
 var legalMoves = map[string]bool{
 	"submitted>working": true, "submitted>input_required": true, "submitted>completed": true,
 	"submitted>failed": true, "submitted>canceled": true, "submitted>rejected": true,
-	"working>submitted": true, "working>completed": true, "working>failed": true, "working>canceled": true,
-	"input_required>completed": true, "input_required>failed": true, "input_required>canceled": true,
+	"working>submitted": true, "working>input_required": true, "working>completed": true, "working>failed": true,
+	"working>canceled":       true,
+	"input_required>working": true, "input_required>completed": true, "input_required>failed": true,
+	"input_required>canceled": true,
 }
 
 func TestLifecycle(t *testing.T) {
