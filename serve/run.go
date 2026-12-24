@@ -269,7 +269,7 @@ func (s *Server) run(ctx context.Context) error {
 	}
 	s.eng = eng
 	for _, h := range cmds {
-		h.SetCompleter(completer(eng))
+		h.SetCompleter(completer(eng.Complete))
 	}
 	var notifier *Notifier
 	if n := cfg.Notify; n != nil {
@@ -451,19 +451,32 @@ func (s *Server) turnEnded(name string) func(command.TurnEnd) {
 }
 
 // completer records a result a command printed, as stage_complete does,
-// the turn's agent as the caller.
-func completer(eng *engine.Engine) command.Completer {
+// the turn's agent as the caller. A completion that lost a race to another
+// transaction, as when the engine records the turn's start while the
+// command has already finished, is made again until ctx ends.
+func completer(complete func(context.Context, engine.CompleteParams) (engine.Result, error)) command.Completer {
 	return func(ctx context.Context, r command.Result) (string, error) {
-		res, err := eng.Complete(ctx, engine.CompleteParams{
+		p := engine.CompleteParams{
 			Token: r.Token, Outcome: r.Outcome, CallerAgent: r.Agent, Fields: r.Fields, Artifacts: r.Artifacts,
-		})
-		if err != nil {
-			return "", err
 		}
-		if !res.OK {
-			return res.Error, nil
+		wait := 20 * time.Millisecond
+		for {
+			res, err := complete(ctx, p)
+			switch {
+			case err != nil:
+				return "", err
+			case res.OK:
+				return "", nil
+			case !res.Retry:
+				return res.Error, nil
+			}
+			select {
+			case <-ctx.Done():
+				return "", fmt.Errorf("%s, until %w", res.Error, ctx.Err())
+			case <-time.After(wait):
+			}
+			wait = min(2*wait, time.Second)
 		}
-		return "", nil
 	}
 }
 

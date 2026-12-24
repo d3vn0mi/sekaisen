@@ -110,6 +110,7 @@ type Completer func(ctx context.Context, r Result) (refused string, err error)
 type Harness struct {
 	o     Options
 	nonce string
+	now   func() time.Time // guarded by mu
 
 	mu       sync.Mutex
 	n        int
@@ -124,8 +125,11 @@ type turn struct {
 	key string
 	pid int
 	// Guarded by Harness.mu.
-	outcome  adapter.RunOutcome
-	ended    time.Time
+	outcome adapter.RunOutcome
+	ended   time.Time
+	// exited is set once the process has been waited for: its pid may be
+	// reused from then on, so nothing signals its group any more.
+	exited   bool
 	aborted  bool
 	timedOut bool
 }
@@ -167,7 +171,7 @@ func New(o Options) (*Harness, error) {
 	if _, err := rand.Read(b[:]); err != nil {
 		return nil, fmt.Errorf("command: a nonce: %w", err)
 	}
-	return &Harness{o: o, nonce: hex.EncodeToString(b[:]), turns: map[string]*turn{}, byKey: map[string]string{}}, nil
+	return &Harness{o: o, nonce: hex.EncodeToString(b[:]), now: time.Now, turns: map[string]*turn{}, byKey: map[string]string{}}, nil
 }
 
 // SetCompleter gives the harness what records a printed result. A result
@@ -213,10 +217,10 @@ func (h *Harness) StartTurn(_ context.Context, p adapter.StartTurn) (string, err
 	if h.closed {
 		return "", errors.New("command: the harness is closed")
 	}
+	h.prune(h.now())
 	if id, ok := h.byKey[p.IdempotencyKey]; ok {
 		return id, nil
 	}
-	h.prune(time.Now())
 
 	limit := h.o.TurnCap
 	if p.Cap > 0 && p.Cap < limit {
@@ -267,15 +271,20 @@ func (h *Harness) StartTurn(_ context.Context, p adapter.StartTurn) (string, err
 func (h *Harness) watch(t *turn, cmd *exec.Cmd, limit time.Duration, stdout, stderr *headWriter, p adapter.StartTurn) {
 	timer := time.AfterFunc(limit, func() {
 		h.mu.Lock()
-		if t.outcome.State == adapter.StateRunning && !t.aborted {
+		defer h.mu.Unlock()
+		if !t.exited && !t.aborted {
 			t.timedOut = true
+			killGroup(t.pid)
 		}
-		h.mu.Unlock()
-		killGroup(t.pid)
 	})
 	err := cmd.Wait()
 	timer.Stop()
+	// Every signal to the group is sent with h.mu held and before exited is
+	// set, so none reaches a process that has taken the pid since.
+	h.mu.Lock()
 	killGroup(t.pid) // whatever it left behind in its group
+	t.exited = true
+	h.mu.Unlock()
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil // it exited, but left a process behind that holds its output
 	}
@@ -301,7 +310,7 @@ func (h *Harness) watch(t *turn, cmd *exec.Cmd, limit time.Duration, stdout, std
 	}
 
 	h.mu.Lock()
-	t.outcome, t.ended = end, time.Now()
+	t.outcome, t.ended = end, h.now()
 	onEnd := h.o.OnTurnEnd
 	h.mu.Unlock()
 	if onEnd != nil {
@@ -371,20 +380,19 @@ func (h *Harness) ReadRunOutcome(_ context.Context, runID string) (adapter.RunOu
 	return t.outcome, nil
 }
 
-// AbortTurn kills the turn's process group, and reports whether the turn
-// was running.
+// AbortTurn kills the turn's process group, and reports whether its
+// process was still running. A turn whose process has exited, and whose
+// result is being recorded, is not aborted.
 func (h *Harness) AbortTurn(_ context.Context, runID string) (bool, error) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	t, ok := h.turns[runID]
-	running := ok && t.outcome.State == adapter.StateRunning
-	if running {
-		t.aborted = true
+	if !ok || t.exited {
+		return false, nil
 	}
-	h.mu.Unlock()
-	if running {
-		killGroup(t.pid)
-	}
-	return running, nil
+	t.aborted = true
+	killGroup(t.pid)
+	return true, nil
 }
 
 // Close kills every running turn and waits until each has been recorded.
@@ -393,7 +401,7 @@ func (h *Harness) Close() {
 	h.mu.Lock()
 	h.closed = true
 	for _, t := range h.turns {
-		if t.outcome.State == adapter.StateRunning {
+		if !t.exited {
 			t.aborted = true
 			killGroup(t.pid)
 		}

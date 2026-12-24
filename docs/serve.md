@@ -114,8 +114,8 @@ harnesses:
 | `harnesses.<name>.command` | required | The program run once per turn and its arguments, as a list; the program is an absolute path |
 | `harnesses.<name>.agents` | required | The agents whose turns it runs; at least one, none empty, none in `gateway.agents` or in another harness |
 | `harnesses.<name>.stdout` | `ignore` | `ignore`, or `result` to complete the stage with the result the command prints |
-| `harnesses.<name>.turn_cap` | `90m` | The longest turn; a turn's own deadline, when shorter, applies |
-| `harnesses.<name>.max_concurrent` | `1` | The turns it adds to the lanes the engine shares out |
+| `harnesses.<name>.turn_cap` | `90m` | The longest turn; a stage's `turns.cap`, when shorter, applies |
+| `harnesses.<name>.max_concurrent` | `1` | The lanes it adds to the one pool the engine shares out; it does not bound the harness's own turns |
 | `harnesses.<name>.dir` | `/` | The turns' working folder, an absolute path that exists |
 | `harnesses.<name>.pass_env` | none | Variables kept in the command's environment although their name holds `TOKEN`, `SECRET`, `PASSWORD` or `KEY` |
 
@@ -536,10 +536,10 @@ nothing added to its command line:
 |---|---|
 | `agent` | The stage's agent |
 | `session_key` | The session the turn belongs to, as the engine names it |
-| `idempotency_key` | The turn's key, `<run>:<stage>:<attempt>`; a turn started again after a failed call has the same key |
+| `idempotency_key` | The turn's key: `<run>:<stage>:<attempt>` for an attempt's first turn, `<run>:<stage>:<attempt>:<n>` for its continuation turns. A turn sent again after a failed call has the same key |
 | `message` | The brief or the continuation, with the footer and its completion token |
 | `cap_ms` | How long the turn may run, in milliseconds |
-| `tools` | The tools the turn may use, `[]` when the stage names none |
+| `tools` | The tools the turn may use, the completion tools among them |
 
 Its environment also holds `SEKAISEN_AGENT` and `SEKAISEN_TURN`, the agent and the key. The
 completion token is only in `message`. The command finishes its stage in one of two ways:
@@ -569,20 +569,38 @@ with anything left in it when the process exits. Its working folder is `dir`. `s
 turn's end as `command turn ended`, with the harness, the turn's key, the ending and the error; it
 never logs what the command printed. It keeps the first 2 KiB of its stderr.
 
-A command harness's turns count against the lanes as a gateway's do: `max_concurrent` adds to the
-gateway's 8, and `scheduler.wip` still bounds each agent. A command turn takes no answer
-(`sekaisen answer`), reports no runtime, and has no session to tell anything: a supervisor's message
-to it fails.
+The engine has one pool of lanes: `max_concurrent` adds to the gateway's 8, and every turn, the
+gateway's or a command's, takes a lane from that pool. Nothing bounds how many turns one command
+harness runs at once beyond the pool: with the gateway's 8 lanes and `max_concurrent: 1`, nine runs
+that reach a command agent's stage together start nine processes. `scheduler.wip` bounds an agent
+within one session, and a `run` session is its run's own, so it does not bound an agent across runs.
+A command that cannot run twice at once must refuse or queue a second turn itself (a lock file, say).
+A command turn takes no answer (`sekaisen answer`) and reports no runtime. A supervisor's notes reach
+it in the brief, as they reach a gateway agent.
+
+The harness's `turn_cap` caps its own turns only; a gateway turn keeps `gateway.turn_cap`. A
+pipeline is checked against the longest of them, so a gateway stage whose `turns.cap` is over
+`gateway.turn_cap` but within a command harness's passes the check and runs with
+`gateway.turn_cap`.
 
 When `serve` stops it kills every command turn after the engine has stopped, and the turn ends
 `killed`. A turn's run id holds a value `serve` draws at start, so after a restart the engine reads
 a turn it started before as lost and handles it as a lost gateway turn. If `serve` itself is killed
 (`SIGKILL`, a crash), its commands' processes are not: they run on, and a result or a completion
 they give later is refused, since the stage has moved on. Run `serve` under systemd with
-`KillMode=control-group` (the default) so a stop takes them too.
+`KillMode=control-group` (the default) so a stop takes them too. A gateway turn outlives a restart
+of `serve`; a command turn does not. Each restart while a command turn runs costs its attempt, as a
+`lost` ending: the default `retry` (`max: 1`, on `lost`) absorbs one, and a stage whose command runs
+for long should allow more.
 
 What a command reads is run data, as a hook's is: treat the message and the inputs it carries as
-untrusted.
+untrusted. A command runs as the user `serve` runs as, and that is an operator's power: it can read
+the token secret file and so make a completion token for any attempt of any agent, and it can
+connect to the control socket, where whoever connects is an operator (it can start, cancel and
+answer every run). The token in its brief is not a boundary. For an agent that reads untrusted
+text, such as an LLM agent that a crafted input could steer, run the command as another user that
+can reach neither: name a wrapper as the command, such as `sudo -u agent-runner …`,
+`setpriv --reuid …` or `systemd-run --uid …`, with the agent's work in a folder that user owns.
 
 What a hook reads is run data: the inputs whoever started the run gave, and the fields agents
 reported, which an agent can shape. Treat it as untrusted. Never hand it to a shell (`eval`, `sh -c`)

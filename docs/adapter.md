@@ -406,6 +406,9 @@ type Result struct {
 	// repeat of the completion that was applied.
 	Applied string
 	Error   string
+	// Retry is true on a refusal of a call that lost a race to another
+	// transaction: the same call may go through when made again.
+	Retry bool
 }
 
 func (e *Engine) Complete(ctx context.Context, p CompleteParams) (Result, error)
@@ -508,10 +511,11 @@ takes a default harness, named harnesses (a name matches `^[a-z][a-z0-9_-]{0,31}
 an agent to the name of the harness that runs it. The router sends:
 
 - `OpenSession` and `StartTurn` to the agent's harness, and every agent `Agents` does not list to
-  the default;
+  the default. A turn's cap is cut to that harness's own `TurnCap`;
 - `ReadRunOutcome`, `AbortTurn` and `Respond` to the harness that gave the run id. A named harness's
   run ids carry the prefix `<name>/`; the default's carry none, so ids it gave before the router
-  existed still reach it;
+  existed still reach it. The default's own ids must therefore never start with a harness's name
+  and a `/` (OpenClaw's start with `agent:`, which no name can);
 - `Deliver` to the harness of the agent the session key ends with.
 
 It implements `Aborter` and `Responder`: a harness that does not answers `AbortTurn` with false and

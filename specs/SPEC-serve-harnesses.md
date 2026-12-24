@@ -112,9 +112,10 @@ One JSON object and a newline on stdin:
 
 ### Capabilities through the router
 
-- `TurnCap` is the longest of the backends'.
-- `MaxConcurrent` is the sum of the backends'. The scheduler counts lanes in one pool, so the agent
-  limit `scheduler.wip` is what bounds a command agent.
+- `TurnCap` is the longest of the backends'; the router cuts each turn's cap to its own backend's.
+- `MaxConcurrent` is the sum of the backends'. The scheduler counts lanes in one pool, and
+  `scheduler.wip` bounds an agent only within one session, so nothing bounds one backend's turns
+  across runs beyond the pool; the documentation says so.
 - `CanAbort` is true if any backend can abort.
 - `ReportsRuntime` is true only if every backend reports it. The command harness does not report it,
   so pipelines whose provider policy is not `fleet` stay refused, as with the OpenClaw adapter today.
@@ -150,8 +151,10 @@ One JSON object and a newline on stdin:
 
 ### Security
 
-- A command runs as `serve`'s user, with what that user can reach. It gets the brief, which carries
-  the attempt's completion token, and so can complete that attempt, and no other.
+- A command runs as `serve`'s user, with what that user can reach: the token secret file (so it
+  can make a token for any attempt) and the control socket (so it acts as an operator). The token in
+  its brief is not a boundary. The documentation tells operators to run an agent that reads
+  untrusted text as another user, through a wrapper command.
 - In-process completion passes the turn's agent as the caller, so a result cannot complete a stage
   of another agent.
 - Secret-named environment variables are removed unless `pass_env` names them. `serve`'s own token
@@ -203,6 +206,6 @@ One JSON object and a newline on stdin:
 2. Only a named backend's run ids carry a prefix. Run ids that OpenClaw stored before this step
    carry none and keep reaching it. Every OpenClaw run id begins `agent:`, which no `<name>/` prefix
    can match.
-3. Lanes are pooled, and `scheduler.wip` bounds an agent. Refusing a start when a backend is full
-   would turn into turn errors.
+3. Lanes are pooled; a backend's own share is not enforced. Refusing a start when a backend is
+   full would turn into a `turn_start_failed` on every tick; per-backend lanes are out of scope.
 4. The gateway stays required, to keep this step to one new backend.

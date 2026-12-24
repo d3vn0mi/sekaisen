@@ -298,7 +298,7 @@ func TestCompleteConflictRefusal(t *testing.T) {
 	unchanged := func(t *testing.T, r *rig, id string, rec *recorder, call func() Result) {
 		t.Helper()
 		run, srs, ts := snapshot(t, r.st, id)
-		if got := call(); got != deny("the stage changed meanwhile; call again") {
+		if got := call(); got != (Result{Error: "the stage changed meanwhile; call again", Retry: true}) {
 			t.Errorf("result: %+v", got)
 		}
 		run2, srs2, ts2 := snapshot(t, r.st, id)

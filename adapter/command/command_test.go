@@ -402,3 +402,81 @@ func assertGone(t *testing.T, dir string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// TestExitKillsTheGroup: what a turn leaves behind in its group when it
+// exits is killed, and the turn still ends ok.
+func TestExitKillsTheGroup(t *testing.T) {
+	dir := t.TempDir()
+	h := newHarness(t, command.Options{Command: []string{script(t, `sleep 60 & echo $! > "$1/child"; exit 0`), dir}})
+	id, err := h.StartTurn(context.Background(), turn("k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := waitEnded(t, h, id); o.Ending != adapter.EndingOK || o.Error != "" {
+		t.Errorf("outcome %+v", o)
+	}
+	assertGone(t, dir)
+}
+
+// TestAbortAfterExit: once the process has exited, while its result is
+// being recorded, an abort kills nothing and reports false, and the turn
+// ends as its result says.
+func TestAbortAfterExit(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	h := newHarness(t, command.Options{Command: []string{script(t, `printf '{"outcome":"passed"}'`)}, Stdout: command.StdoutResult})
+	h.SetCompleter(func(context.Context, command.Result) (string, error) {
+		close(entered)
+		<-release
+		return "", nil
+	})
+	ctx := context.Background()
+	id, err := h.StartTurn(ctx, turn("k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	if ok, err := h.AbortTurn(ctx, id); ok || err != nil {
+		t.Errorf("abort after exit: %v %v", ok, err)
+	}
+	close(release)
+	if o := waitEnded(t, h, id); o.Ending != adapter.EndingOK {
+		t.Errorf("outcome %+v", o)
+	}
+}
+
+// TestEndedTurnsAreForgotten: a turn that ended more than a day before a
+// new turn starts reads unknown, and its key starts a new turn.
+func TestEndedTurnsAreForgotten(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	h := newHarness(t, command.Options{Command: []string{"/bin/true"}})
+	command.SetClock(h, func() time.Time { mu.Lock(); defer mu.Unlock(); return now })
+	ctx := context.Background()
+	old, err := h.StartTurn(ctx, turn("k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEnded(t, h, old)
+	mu.Lock()
+	now = now.Add(23 * time.Hour)
+	mu.Unlock()
+	if _, err := h.StartTurn(ctx, turn("other")); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := h.ReadRunOutcome(ctx, old); o.State != adapter.StateEnded {
+		t.Errorf("a turn ended 23h before was forgotten: %+v", o)
+	}
+	mu.Lock()
+	now = now.Add(2 * time.Hour)
+	mu.Unlock()
+	again, err := h.StartTurn(ctx, turn("k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again == old {
+		t.Error("the key of a forgotten turn gave its old run id")
+	}
+	if o, _ := h.ReadRunOutcome(ctx, old); o.State != adapter.StateUnknown {
+		t.Errorf("a turn ended 25h before reads %+v", o)
+	}
+}

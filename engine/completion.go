@@ -53,6 +53,9 @@ type Result struct {
 	// repeat of the completion that was applied.
 	Applied string
 	Error   string
+	// Retry is true on a refusal of a call that lost a race to another
+	// transaction: the same call may go through when made again.
+	Retry bool
 }
 
 // The values of Result.Applied.
@@ -142,7 +145,7 @@ func (e *Engine) Progress(ctx context.Context, p ProgressParams) (Result, error)
 func answer(res Result, err error) (Result, error) {
 	switch {
 	case errors.Is(err, store.ErrConflict):
-		return deny(stageChanged), nil
+		return Result{Error: stageChanged, Retry: true}, nil
 	case err != nil:
 		return Result{}, err
 	}

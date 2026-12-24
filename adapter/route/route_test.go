@@ -19,6 +19,8 @@ type backend struct {
 	caps adapter.Capabilities
 	mu   sync.Mutex
 	got  []string
+	// caps2 is the cap each turn was started with.
+	caps2 []time.Duration
 }
 
 func (b *backend) note(call string) {
@@ -42,6 +44,9 @@ func (b *backend) OpenSession(_ context.Context, agent, key string) error {
 
 func (b *backend) StartTurn(_ context.Context, p adapter.StartTurn) (string, error) {
 	b.note("start " + p.Agent)
+	b.mu.Lock()
+	b.caps2 = append(b.caps2, p.Cap)
+	b.mu.Unlock()
 	return b.name + "-run", nil
 }
 
@@ -219,5 +224,35 @@ func TestNewRefuses(t *testing.T) {
 				t.Errorf("err %v, want %q", err, c.want)
 			}
 		})
+	}
+}
+
+// TestTurnCapIsTheBackends: a turn is started with at most its own
+// harness's turn cap, though the merged cap is the longest of all.
+func TestTurnCapIsTheBackends(t *testing.T) {
+	ctx := context.Background()
+	r, gw, cmd := newRouter(t)
+	for _, c := range []time.Duration{3 * time.Hour, 30 * time.Minute} {
+		for _, agent := range []string{"builder", "checker"} {
+			if _, err := r.StartTurn(ctx, adapter.StartTurn{Agent: agent, Cap: c}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !reflect.DeepEqual(gw.caps2, []time.Duration{time.Hour, 30 * time.Minute}) {
+		t.Errorf("the default's turns had caps %v", gw.caps2)
+	}
+	if !reflect.DeepEqual(cmd.caps2, []time.Duration{2 * time.Hour, 30 * time.Minute}) {
+		t.Errorf("the command's turns had caps %v", cmd.caps2)
+	}
+}
+
+func TestStartTurnWithoutCapabilities(t *testing.T) {
+	r, err := route.New(route.Options{Default: &backend{}, Backends: map[string]adapter.Harness{"x": failing{&backend{}}}, Agents: map[string]string{"a": "x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.StartTurn(context.Background(), adapter.StartTurn{Agent: "a"}); err == nil || err.Error() != `route: the capabilities of agent "a"'s harness: not connected` {
+		t.Errorf("err %v", err)
 	}
 }

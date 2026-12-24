@@ -20,6 +20,8 @@ a new `format` number.
   each read, abort and answer to the harness whose run id it is. Run ids a default harness gave
   before keep reaching it.
 - `adapter/command`: a harness that runs each turn as one run of a command.
+- `engine.Result.Retry`: true on a refusal of a completion or a progress note that lost a race to
+  another transaction, so a caller in the same process can make the call again.
 
 - Hooks in `sekaisen serve`: `hooks:` in its configuration maps check, action and fact names to
   commands, so a pipeline with `check` stages, `action` stages or poll gates runs under `serve`

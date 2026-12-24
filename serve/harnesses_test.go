@@ -9,6 +9,7 @@ import (
 
 	"github.com/d3vn0mi/sekaisen/adapter"
 	"github.com/d3vn0mi/sekaisen/adapter/command"
+	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/internal/fakeharness"
 )
 
@@ -89,5 +90,37 @@ func TestTurnEndedLogs(t *testing.T) {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("no %s in\n%s", want, logs)
 		}
+	}
+}
+
+// TestCompleterRetriesARace: a completion that lost a race is made again
+// until it goes through; a refusal is passed on, and a race still lost when
+// the context ends is an error.
+func TestCompleterRetriesARace(t *testing.T) {
+	var calls int
+	lost := engine.Result{Error: "the stage changed meanwhile; call again", Retry: true}
+	answers := func(rs ...engine.Result) func(context.Context, engine.CompleteParams) (engine.Result, error) {
+		calls = 0
+		return func(_ context.Context, p engine.CompleteParams) (engine.Result, error) {
+			if p.Token != "tok" || p.CallerAgent != "checker" || p.Outcome != "passed" {
+				t.Errorf("params %+v", p)
+			}
+			r := rs[min(calls, len(rs)-1)]
+			calls++
+			return r, nil
+		}
+	}
+	r := command.Result{Token: "tok", Agent: "checker", Outcome: "passed"}
+	ctx := context.Background()
+	if refused, err := completer(answers(lost, lost, engine.Result{OK: true}))(ctx, r); refused != "" || err != nil || calls != 3 {
+		t.Errorf("after two lost races: %q, %v, %d calls", refused, err, calls)
+	}
+	if refused, err := completer(answers(engine.Result{Error: "outcome x is not declared"}))(ctx, r); refused != "outcome x is not declared" || err != nil || calls != 1 {
+		t.Errorf("a refusal: %q, %v, %d calls", refused, err, calls)
+	}
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if _, err := completer(answers(lost))(short, r); err == nil || !strings.Contains(err.Error(), "the stage changed meanwhile") {
+		t.Errorf("a race lost until the end: %v", err)
 	}
 }

@@ -141,10 +141,18 @@ func (r *Router) OpenSession(ctx context.Context, agent, key string) error {
 	return h.OpenSession(ctx, agent, key)
 }
 
-// StartTurn starts the turn on the agent's harness, and returns its run
-// id with that harness's prefix.
+// StartTurn starts the turn on the agent's harness, with at most that
+// harness's own turn cap (the merged one is the longest of all), and
+// returns its run id with that harness's prefix.
 func (r *Router) StartTurn(ctx context.Context, p adapter.StartTurn) (string, error) {
 	h, name := r.forAgent(p.Agent)
+	caps, err := h.Capabilities(ctx)
+	if err != nil {
+		return "", fmt.Errorf("route: the capabilities of agent %q's harness: %w", p.Agent, err)
+	}
+	if caps.TurnCap > 0 && p.Cap > caps.TurnCap {
+		p.Cap = caps.TurnCap
+	}
 	id, err := h.StartTurn(ctx, p)
 	if err != nil || name == "" {
 		return id, err
