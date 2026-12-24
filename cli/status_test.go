@@ -366,6 +366,42 @@ transitions (last 2 of 2):
 	}
 }
 
+// A turn waiting on a person: its last question under the live stage run,
+// made printable in the text; no question at all without a wait.
+func TestStatusQuestion(t *testing.T) {
+	st := handStore(t, func(ctx context.Context, tx store.Tx) error {
+		if _, err := tx.InsertRun(ctx, store.Run{ID: "r_ask", PipelineID: "demo", DefHash: handHash, Status: store.RunInputRequired,
+			CurrentStage: "d", CreatedAt: handTime, UpdatedAt: handTime}); err != nil {
+			return err
+		}
+		if _, err := tx.InsertStageRun(ctx, store.StageRun{ID: "s_d", RunID: "r_ask", Stage: "d", Attempt: 1, Visit: 1,
+			State: store.StateInputRequired, DispatchedAt: handTime, AdapterRunID: "fr_1", CreatedAt: handTime}, store.InsertOptions{}); err != nil {
+			return err
+		}
+		for _, q := range []string{"Which?", "Which branch,\x1b[2J again?"} {
+			if _, err := tx.AppendTransition(ctx, store.Transition{RunID: "r_ask", StageRunID: "s_d", From: "working", To: "input_required",
+				Event: "turn_input_required", Actor: "engine", At: handTime, Detail: []byte(`{"adapterRunId":"fr_1","question":` + jsonString(q) + `}`)}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	o := (&opener{st: st}).options()
+	r := cliWith(t, o, "status", "r_ask", "--store", memDSN)
+	if !strings.Contains(r.out, "\n  deadline: -\n  question: Which branch,[2J again?\n") {
+		t.Errorf("text:\n%s", r.out)
+	}
+	live, _ := format.EncodeJSON(get(t, statusJSONOf(t, cliWith(t, o, "status", "r_ask", "--store", memDSN, "--json")), "live"))
+	if !strings.HasSuffix(string(live), `"deadline_at":null,"question":"Which branch,\u001b[2J again?"}`) {
+		t.Errorf("live %s", live)
+	}
+	gated := handStore(t, func(ctx context.Context, tx store.Tx) error { return handRun(ctx, tx, store.Gate{}) })
+	g := cliWith(t, (&opener{st: gated}).options(), "status", "r_hand", "--store", memDSN)
+	if strings.Contains(g.out, "question") {
+		t.Errorf("a gate shows a question:\n%s", g.out)
+	}
+}
+
 // A prompt and outcomes that are there but empty: "" and [] in JSON, the
 // text's "-" for the empty list.
 func TestStatusEmptyGate(t *testing.T) {

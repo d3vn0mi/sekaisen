@@ -19,6 +19,7 @@ const (
 	cancelUsage    = "sekaisen cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]"
 	resolveUsage   = "sekaisen resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]"
 	reloadUsage    = "sekaisen reload --control <socket> [--actor <name>]"
+	answerUsage    = "sekaisen answer <run_id> --text <text> --control <socket> [--question <text>] [--actor <name>]"
 )
 
 // operatorCall is what a command that talks to a running serve shares.
@@ -189,6 +190,27 @@ func Resolve(ctx context.Context, args []string, std IO, _ Options) int {
 		note = &v
 	}
 	if err := op.client.Gate(ctx, op.p.positionals[0], op.p.positionals[1], op.actor, note); err != nil {
+		return controlFailure(std, err)
+	}
+	return 0
+}
+
+// Answer gives the question a run's turn waits on its answer. With
+// --question the answer goes only to that question. Exit 1 when the call
+// fails, 2 on a usage error (no --text).
+func Answer(ctx context.Context, args []string, std IO, _ Options) int {
+	op, code, done := operatorSetup(answerUsage, args, optionSet{
+		"text": stringOption, "question": stringOption, "actor": stringOption,
+	}, 1, std)
+	if done {
+		return code
+	}
+	text, ok := op.p.lookup("text")
+	if !ok {
+		return op.usageError("")
+	}
+	a := serve.AnswerRequest{Text: text, Question: op.p.value("question"), Actor: op.actor}
+	if err := op.client.Answer(ctx, op.p.positionals[0], a); err != nil {
 		return controlFailure(std, err)
 	}
 	return 0

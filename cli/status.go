@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"strconv"
 	"strings"
@@ -31,6 +32,10 @@ type snapshot struct {
 	run  store.Run
 	live *store.StageRun
 	gate *store.Gate
+	// question is what the live stage run's turn asks while it waits on a
+	// person; asking is false when it does not wait on one.
+	question string
+	asking   bool
 	// turns are the stage runs that reported a runtime, oldest first.
 	turns []store.StageRun
 	// log is every transition of the run, oldest first, with the stage of
@@ -188,6 +193,9 @@ func readSnapshot(ctx context.Context, st store.Store, runID string) (snap snaps
 				snap.gate = &g
 			}
 		}
+		if snap.live != nil {
+			snap.question, snap.asking = askedQuestion(run, *snap.live, snap.log)
+		}
 		d, ok, err := tx.Definition(ctx, run.PipelineID, run.DefHash)
 		if err != nil {
 			return err
@@ -198,6 +206,30 @@ func readSnapshot(ctx context.Context, st store.Store, runID string) (snap snaps
 		return nil
 	})
 	return snap, found, err
+}
+
+// askedQuestion is the question the live stage run's turn waits on a
+// person with, the last one log records for it; ok is false when the turn
+// does not wait on a person.
+func askedQuestion(run store.Run, live store.StageRun, log []loggedTransition) (question string, ok bool) {
+	if live.State != store.StateInputRequired || run.Status != store.RunInputRequired ||
+		live.DispatchedAt.IsZero() || live.AdapterRunID == "" {
+		return "", false
+	}
+	for i := len(log) - 1; i >= 0; i-- {
+		t := log[i].t
+		if t.StageRunID != live.ID || t.Event != "turn_input_required" {
+			continue
+		}
+		var d struct {
+			Question string `json:"question"`
+		}
+		// A detail that does not decode leaves the question empty: the
+		// turn still waits, and status shows it does.
+		_ = json.Unmarshal(t.Detail, &d)
+		return d.Question, true
+	}
+	return "", true
 }
 
 // statusJSON is the --json view: values raw, absent ones null.
@@ -219,6 +251,9 @@ func statusJSON(s snapshot, shown []loggedTransition, first int, edges *simulate
 		live.Set("retry_index", l.RetryIndex)
 		live.Set("wait_reason", stringOrNull(l.WaitReason))
 		live.Set("deadline_at", isoOrNull(l.DeadlineAt))
+		if s.asking {
+			live.Set("question", s.question)
+		}
 		v.Set("live", live)
 	} else {
 		v.Set("live", nil)
@@ -289,6 +324,9 @@ func statusText(s snapshot, shown []loggedTransition, first int, edges *simulate
 				strconv.Itoa(l.Visit)+" retry "+strconv.Itoa(l.RetryIndex),
 			"  wait_reason: "+p(orDash(l.WaitReason)),
 			"  deadline: "+isoOrDash(l.DeadlineAt))
+		if s.asking {
+			out = append(out, "  question: "+p(orDash(s.question)))
+		}
 	}
 	if g := s.gate; g != nil {
 		prompt := "-"

@@ -88,7 +88,7 @@ func names(tools []completion.Tool) []string {
 func TestOperatorToolNames(t *testing.T) {
 	c := serve.NewClient("/nowhere")
 	all := strings.Join(names(operator.Tools(c, "ops", false)), ",")
-	if want := "pipeline_list,pipeline_status,pipeline_start,pipeline_cancel,gate_resolve,pipeline_reload"; all != want {
+	if want := "pipeline_list,pipeline_status,pipeline_start,pipeline_cancel,gate_resolve,turn_answer,pipeline_reload"; all != want {
 		t.Errorf("tools = %s", all)
 	}
 	ro := strings.Join(names(operator.Tools(c, "ops", true)), ",")
@@ -118,7 +118,7 @@ func TestOperatorToolsCallTheSocket(t *testing.T) {
 			return 200, `{"run":` + runJSON + `,"transitions":[]}`
 		case c.Method == "POST" && c.Path == "/v1/runs":
 			return 200, `{"run_id":"r2"}`
-		case c.Path == "/v1/runs/r1/cancel", c.Path == "/v1/runs/r1/gate":
+		case c.Path == "/v1/runs/r1/cancel", c.Path == "/v1/runs/r1/gate", c.Path == "/v1/runs/r1/answer":
 			return 200, `{}`
 		case c.Path == "/v1/reload":
 			return 200, `{"pipelines":[{"id":"demo","version":2,"state":"ready"}]}`
@@ -155,9 +155,15 @@ func TestOperatorToolsCallTheSocket(t *testing.T) {
 	if r := run("pipeline_reload", `{}`); r.IsError || !strings.Contains(r.Text, `"version":2`) {
 		t.Errorf("reload: %+v", r)
 	}
+	if r := run("turn_answer", `{"run_id":"r1","text":"main","question":"Which branch?"}`); r.IsError || !strings.Contains(r.Text, `"answered":"r1"`) {
+		t.Errorf("answer: %+v", r)
+	}
+	if r := run("turn_answer", `{"run_id":"r1","text":"main"}`); r.IsError {
+		t.Errorf("answer without a question: %+v", r)
+	}
 
 	calls := s.got()
-	if len(calls) != 8 {
+	if len(calls) != 10 {
 		t.Fatalf("calls = %+v", calls)
 	}
 	// the live runs: both live statuses, a bounded list
@@ -180,13 +186,22 @@ func TestOperatorToolsCallTheSocket(t *testing.T) {
 	if b := calls[7].Body; !strings.Contains(b, `"actor":"ops"`) {
 		t.Errorf("reload body = %s", b)
 	}
+	if b := calls[8].Body; b != `{"text":"main","question":"Which branch?","actor":"ops"}`+"\n" && b != `{"text":"main","question":"Which branch?","actor":"ops"}` {
+		t.Errorf("answer body = %q", b)
+	}
+	if strings.Contains(calls[9].Body, `"question"`) {
+		t.Errorf("answer body without a question = %s", calls[9].Body)
+	}
 }
 
 func TestOperatorActorIsNotAnArgument(t *testing.T) {
 	s := newControlSocket(t, func(call) (int, string) { return 200, `{}` })
 	tools := operator.Tools(serve.NewClient(s.path), "ops", false)
-	for _, name := range []string{"pipeline_cancel", "gate_resolve", "pipeline_start", "pipeline_reload"} {
+	for _, name := range []string{"pipeline_cancel", "gate_resolve", "turn_answer", "pipeline_start", "pipeline_reload"} {
 		args := `{"actor":"someone else","run_id":"r1","reason":"x","outcome":"a","pipeline":"p","inputs":{}}`
+		if name == "turn_answer" {
+			args = `{"actor":"someone else","run_id":"r1","text":"x"}`
+		}
 		if name == "pipeline_reload" {
 			args = `{"actor":"someone else"}`
 		}
@@ -214,6 +229,10 @@ func TestOperatorBadArguments(t *testing.T) {
 		{"gate_resolve", `{"run_id":"r1"}`},
 		{"gate_resolve", `{"outcome":"a"}`},
 		{"gate_resolve", `{"run_id":"r1","outcome":"a","note":3}`},
+		{"turn_answer", `{"run_id":"r1"}`},
+		{"turn_answer", `{"run_id":"r1","text":" "}`},
+		{"turn_answer", `{"text":"x"}`},
+		{"turn_answer", `{"run_id":"r1","text":"x","question":3}`},
 		{"pipeline_status", `{"run_id":3}`},
 		{"pipeline_status", `{"run_id":""}`},
 		{"pipeline_list", `{"x":1}`},
@@ -249,12 +268,20 @@ func TestOperatorTransportErrorsAreFixed(t *testing.T) {
 	for name, sock := range map[string]string{"missing": missing, "garbage": garbage.path, "html": html.path} {
 		tools := operator.Tools(serve.NewClient(sock), "ops", false)
 		for _, tl := range tools {
-			args := `{"run_id":"r1","reason":"x","outcome":"a","pipeline":"p","inputs":{}}`
-			if tl.Name == "pipeline_list" || tl.Name == "pipeline_reload" || tl.Name == "pipeline_status" {
+			args := map[string]string{
+				"pipeline_start":  `{"pipeline":"p","inputs":{}}`,
+				"pipeline_cancel": `{"run_id":"r1","reason":"x"}`,
+				"gate_resolve":    `{"run_id":"r1","outcome":"a"}`,
+				"turn_answer":     `{"run_id":"r1","text":"x"}`,
+			}[tl.Name]
+			if args == "" {
 				args = `{}`
 			}
 			r := tl.Handle(context.Background(), json.RawMessage(args), completion.Caller{})
-			if !r.IsError || r.Text == "" {
+			// A change whose reply carries nothing reads no body: a 200
+			// with garbage is its success.
+			ignoresBody := name == "garbage" && (tl.Name == "pipeline_cancel" || tl.Name == "gate_resolve" || tl.Name == "turn_answer")
+			if !ignoresBody && (!r.IsError || r.Text != "the control socket did not give a usable answer; read the run's status before repeating a call that changes it") {
 				t.Errorf("%s %s: %+v", name, tl.Name, r)
 				continue
 			}

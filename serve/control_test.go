@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/d3vn0mi/sekaisen/adapter"
 	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/internal/fakeharness"
 	"github.com/d3vn0mi/sekaisen/store"
@@ -297,6 +298,47 @@ func TestControlGate(t *testing.T) {
 	}
 }
 
+func TestControlAnswer(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	id := r.start("demo")
+	r.tick()
+	if err := r.c.Answer(ctx, id, AnswerRequest{Text: "main", Actor: "operator"}); kindOfErr(err) != KindTurn {
+		t.Errorf("a working turn: %v", err)
+	}
+	r.h.SetOutcome("fr_1", adapter.RunOutcome{State: adapter.StateInputRequired, Question: "Which branch?"})
+	r.tick()
+	v, err := r.c.Run(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Run.Status != "input_required" || v.Live == nil || v.Live.State != "input_required" || v.Question != "Which branch?" || v.Gate != nil {
+		t.Fatalf("view = %+v, live %+v, question %q", v.Run, v.Live, v.Question)
+	}
+	if err := r.c.Answer(ctx, id, AnswerRequest{Text: "  ", Actor: "operator"}); kindOfErr(err) != KindInvalid {
+		t.Errorf("an empty answer: %v", err)
+	}
+	if err := r.c.Answer(ctx, id, AnswerRequest{Text: "main", Question: "Which?", Actor: "operator"}); kindOfErr(err) != KindTurn {
+		t.Errorf("an answer to another question: %v", err)
+	}
+	if err := r.c.Answer(ctx, id, AnswerRequest{Text: "main", Question: "Which branch?", Actor: "operator"}); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = r.c.Run(ctx, id)
+	last := v.Transitions[len(v.Transitions)-1]
+	if v.Run.Status != "working" || v.Question != "" || last.Event != "turn_input_given" || last.Actor != "operator" ||
+		string(last.Detail) != `{"adapterRunId":"fr_1","answer":"main"}` {
+		t.Errorf("run = %+v, last = %+v", v.Run, last)
+	}
+	r.h.OnRespond(func(context.Context, string, string) error { return errors.New("the session is gone") })
+	r.h.SetOutcome("fr_1", adapter.RunOutcome{State: adapter.StateInputRequired, Question: "Again?"})
+	r.tick()
+	err = r.c.Answer(ctx, id, AnswerRequest{Text: "yes", Actor: "operator"})
+	if kindOfErr(err) != KindTurn || !strings.Contains(err.Error(), "the harness refused the answer: the session is gone") {
+		t.Errorf("a refused answer: %v", err)
+	}
+}
+
 func TestControlCancel(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
@@ -359,6 +401,11 @@ func TestControlErrorKinds(t *testing.T) {
 		{"POST", "/v1/runs/" + ended + "/gate", `{"outcome":"approve","actor":"operator"}`, 409, KindRunEnded, "already ended (canceled)"},
 		{"POST", "/v1/runs/" + working + "/gate", `{"outcome":"approve","actor":"operator"}`, 409, KindGate, "has no open operator gate"},
 		{"POST", "/v1/runs/" + gated + "/gate", `{"outcome":"approve","actor":"operator","note":"` + strings.Repeat("n", 64*1024+1) + `"}`, 400, KindInvalid, "note is larger than 64 KiB"},
+		{"POST", "/v1/runs/nope/answer", `{"text":"main","actor":"operator"}`, 404, KindUnknownRun, "unknown run nope"},
+		{"POST", "/v1/runs/" + working + "/answer", `{"text":"main"}`, 400, KindInvalid, "answer needs an actor: who asks"},
+		{"POST", "/v1/runs/" + ended + "/answer", `{"text":"main","actor":"operator"}`, 409, KindRunEnded, "already ended (canceled)"},
+		{"POST", "/v1/runs/" + working + "/answer", `{"text":"main","actor":"operator"}`, 409, KindTurn, "has no turn waiting on an answer"},
+		{"POST", "/v1/runs/" + gated + "/answer", `{"text":"main","actor":"operator"}`, 409, KindTurn, "has no turn waiting on an answer"},
 		{"POST", "/v1/reload", `{}`, 400, KindInvalid, "reload needs an actor"},
 		{"GET", "/v1/nothing", "", 400, KindInvalid, "no call GET /v1/nothing"},
 		{"POST", "/v1/pipelines", "{}", 400, KindInvalid, "no call POST /v1/pipelines"},

@@ -71,6 +71,8 @@ commands:
                              cancel a run
   resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]
                              answer a run's operator gate
+  answer <run_id> --text <text> --control <socket> [--question <text>] [--actor <name>]
+                             answer the question a run's turn waits on
   reload --control <socket> [--actor <name>]
                              read the pipelines folder again
 
@@ -97,6 +99,7 @@ var commands = map[string]func(ctx context.Context, args []string, std IO, o Opt
 	"start":      Start,
 	"cancel":     Cancel,
 	"resolve":    Resolve,
+	"answer":     Answer,
 	"reload":     Reload,
 }
 

@@ -18,7 +18,8 @@
 //	sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]
 //
 // The second form serves the operator tools (pipeline_list, pipeline_status,
-// pipeline_start, pipeline_cancel, gate_resolve, pipeline_reload) over a
+// pipeline_start, pipeline_cancel, gate_resolve, turn_answer,
+// pipeline_reload) over a
 // running serve's control socket. It holds no database credential: its power
 // is the socket's. --read-only serves only pipeline_list and pipeline_status.
 // Every change is made as the --actor; a tool takes no actor. --operator

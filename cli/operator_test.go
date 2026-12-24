@@ -88,6 +88,8 @@ func TestOperatorUsage(t *testing.T) {
 		{"start with a bad pair", []string{"start", "p", "--control", "s", "--input", "ab"}, "--input takes key=value"},
 		{"cancel without run", []string{"cancel", "--control", "s"}, "usage: sekaisen cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]\n"},
 		{"resolve with one positional", []string{"resolve", "r", "--control", "s"}, "usage: sekaisen resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]\n"},
+		{"answer without text", []string{"answer", "r", "--control", "s"}, "usage: sekaisen answer <run_id> --text <text> --control <socket> [--question <text>] [--actor <name>]\n"},
+		{"answer without run", []string{"answer", "--text", "x", "--control", "s"}, "usage: sekaisen answer"},
 		{"reload without control", []string{"reload"}, "usage: sekaisen reload --control <socket> [--actor <name>]\n"},
 		{"serve without config", []string{"serve"}, "usage: sekaisen serve --config <file>\n"},
 		{"serve with a positional", []string{"serve", "--config", "c", "x"}, "usage: sekaisen serve --config <file>\n"},
@@ -210,6 +212,21 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestAnswer(t *testing.T) {
+	f := newFakeServe(t, map[string][2]any{"POST /v1/runs/r-1/answer": {200, `{}`}})
+	code, out, errOut := runCmd("answer", "r-1", "--text", "main", "--question", "Which branch?", "--control", f.socket, "--actor", "ann")
+	if code != 0 || out != "" || errOut != "" {
+		t.Fatalf("got %d %q %q", code, out, errOut)
+	}
+	if c := f.last(t); c.body["text"] != "main" || c.body["question"] != "Which branch?" || c.body["actor"] != "ann" {
+		t.Errorf("sent %+v", c)
+	}
+	runCmd("answer", "r-1", "--text", "main", "--control", f.socket, "--actor", "ann")
+	if _, has := f.last(t).body["question"]; has {
+		t.Error("a question went out without --question")
+	}
+}
+
 func TestReload(t *testing.T) {
 	f := newFakeServe(t, map[string][2]any{"POST /v1/reload": {200, pipelinesBody}})
 	code, out, _ := runCmd("reload", "--control", f.socket, "--actor", "ann")
@@ -223,6 +240,7 @@ func TestControlErrors(t *testing.T) {
 		"POST /v1/runs/r-1/gate":   {409, `{"error":{"kind":"gate","message":"no open gate"}}`},
 		"POST /v1/runs/r-1/cancel": {409, `{"error":{"kind":"run_ended","message":"the run ended"}}`},
 		"POST /v1/runs":            {400, `{"error":{"kind":"refused","message":"pipeline refused"}}`},
+		"POST /v1/runs/r-1/answer": {409, `{"error":{"kind":"turn","message":"run r-1 has no turn waiting on an answer"}}`},
 	})
 	for _, c := range []struct {
 		argv []string
@@ -230,6 +248,7 @@ func TestControlErrors(t *testing.T) {
 	}{
 		{[]string{"resolve", "r-1", "x"}, "gate: no open gate\n"},
 		{[]string{"cancel", "r-1"}, "run_ended: the run ended\n"},
+		{[]string{"answer", "r-1", "--text", "x"}, "turn: run r-1 has no turn waiting on an answer\n"},
 		{[]string{"start", "bad"}, "refused: pipeline refused\n"},
 		{[]string{"cancel", "r-9"}, "unknown_run: no such run\n"},
 	} {
@@ -258,9 +277,10 @@ func TestNoPeerCredentials(t *testing.T) {
 		"POST /v1/runs/r-1/cancel": {200, `{}`},
 		"POST /v1/runs/r-1/gate":   {200, `{}`},
 		"POST /v1/reload":          {200, pipelinesBody},
+		"POST /v1/runs/r-1/answer": {200, `{}`},
 	})
 	for _, argv := range [][]string{
-		{"pipelines"}, {"start", "demo"}, {"cancel", "r-1"}, {"resolve", "r-1", "ok"}, {"reload"},
+		{"pipelines"}, {"start", "demo"}, {"cancel", "r-1"}, {"resolve", "r-1", "ok"}, {"reload"}, {"answer", "r-1", "--text", "x"},
 	} {
 		_, out, errOut := runCmd(append(argv, "--control", f.socket)...)
 		for _, w := range []string{"uid", "gid", "pid", "peer", "cred"} {

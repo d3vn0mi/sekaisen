@@ -30,6 +30,7 @@ const (
 	KindUnknownRun = "unknown_run"
 	KindRunEnded   = "run_ended"
 	KindGate       = "gate"
+	KindTurn       = "turn"
 	KindRefused    = "refused"
 )
 
@@ -47,6 +48,7 @@ var controlStatus = map[string]int{
 	KindUnknownRun: http.StatusNotFound,
 	KindRunEnded:   http.StatusConflict,
 	KindGate:       http.StatusConflict,
+	KindTurn:       http.StatusConflict,
 	KindRefused:    http.StatusServiceUnavailable,
 }
 
@@ -116,11 +118,13 @@ type Transition struct {
 }
 
 // RunView is one run: the run, its live stage run, that stage run's gate
-// and the last 20 transitions, oldest first.
+// or the question its turn waits on a person with, and the last 20
+// transitions, oldest first.
 type RunView struct {
 	Run         RunInfo      `json:"run"`
 	Live        *StageRun    `json:"live,omitempty"`
 	Gate        *Gate        `json:"gate,omitempty"`
+	Question    string       `json:"question,omitempty"`
 	Transitions []Transition `json:"transitions"`
 }
 
@@ -167,6 +171,11 @@ type (
 		Outcome string  `json:"outcome"`
 		Actor   string  `json:"actor"`
 		Note    *string `json:"note,omitempty"`
+	}
+	answerBody struct {
+		Text     string `json:"text"`
+		Question string `json:"question,omitempty"`
+		Actor    string `json:"actor"`
 	}
 	reloadBody struct {
 		Actor string `json:"actor"`
@@ -356,6 +365,7 @@ func newControlHandler(e *engine.Engine, f *Folder, health func() Health, onErro
 	mux.HandleFunc("GET /v1/runs/{id}", c.run)
 	mux.HandleFunc("POST /v1/runs/{id}/cancel", c.cancel)
 	mux.HandleFunc("POST /v1/runs/{id}/gate", c.gate)
+	mux.HandleFunc("POST /v1/runs/{id}/answer", c.answer)
 	mux.HandleFunc("POST /v1/reload", c.reload)
 	mux.HandleFunc("GET /v1/health", c.healthz)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -534,6 +544,33 @@ func (c *control) gate(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, struct{}{})
 }
 
+// answer gives the run's turn waiting on a person its answer.
+func (c *control) answer(w http.ResponseWriter, r *http.Request) {
+	var b answerBody
+	if !decode(w, r, &b) || !needActor(w, b.Actor, "answer") {
+		return
+	}
+	id := r.PathValue("id")
+	v, err := c.e.Status(r.Context(), id)
+	if err != nil {
+		c.fail(w, "answer", err)
+		return
+	}
+	switch s := v.Run.Status; {
+	case s != store.RunWorking && s != store.RunInputRequired:
+		fail(w, &ControlError{KindRunEnded, fmt.Sprintf("run %s already ended (%s)", id, s)})
+		return
+	case v.Live == nil || v.Gate != nil || v.Live.State != store.StateInputRequired:
+		fail(w, &ControlError{KindTurn, fmt.Sprintf("run %s has no turn waiting on an answer", id)})
+		return
+	}
+	if err := c.e.AnswerTurn(r.Context(), engine.TurnAnswer{StageRunID: v.Live.ID, Text: b.Text, By: b.Actor, Question: b.Question}); err != nil {
+		c.fail(w, "answer", err)
+		return
+	}
+	reply(w, http.StatusOK, struct{}{})
+}
+
 func (c *control) reload(w http.ResponseWriter, r *http.Request) {
 	var b reloadBody
 	if !decode(w, r, &b) || !needActor(w, b.Actor, "reload") {
@@ -630,6 +667,8 @@ func kindOf(err error) string {
 		return KindRunEnded
 	case errors.Is(err, engine.ErrGate):
 		return KindGate
+	case errors.Is(err, engine.ErrTurn):
+		return KindTurn
 	}
 	return KindRefused
 }
@@ -649,7 +688,7 @@ func runOf(r store.Run) RunInfo {
 }
 
 func viewOf(v engine.StatusView) RunView {
-	out := RunView{Run: runOf(v.Run), Transitions: make([]Transition, len(v.Transitions))}
+	out := RunView{Run: runOf(v.Run), Question: v.Question, Transitions: make([]Transition, len(v.Transitions))}
 	if sr := v.Live; sr != nil {
 		out.Live = &StageRun{
 			ID: sr.ID, Stage: sr.Stage, Attempt: sr.Attempt, Visit: sr.Visit, State: string(sr.State),

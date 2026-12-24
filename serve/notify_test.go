@@ -713,6 +713,24 @@ func TestNotifyHandoffFillFails(t *testing.T) {
 	}
 }
 
+// TestNotifyTurnInputRequired: a turn waiting on a person goes out with
+// its question.
+func TestNotifyTurnInputRequired(t *testing.T) {
+	b := &notifyBridge{st: memstore.New()}
+	var logs syncBuffer
+	n := NewNotifier([]string{"/bin/true"}, time.Second, &logs)
+	b.n = n
+	var sent []byte
+	n.exec = func(_ context.Context, _ NotifyEvent, body []byte) notifyResult { sent = body; return notifyResult{} }
+	b.listen(engine.TurnInputRequired{RunID: "r_1", StageRunID: "s_1", Stage: "draft", Question: "Which branch?"})
+	waitFor(t, "the event", func() bool { return len(logs.lines("notify ran")) == 1 })
+	n.Close()
+	want := `{"event":"turn_input_required","run":"r_1","stage":"draft","stage_run":"s_1","question":"Which branch?"}` + "\n"
+	if string(sent) != want {
+		t.Fatalf("sent %s", sent)
+	}
+}
+
 // TestNotifyHandoffOfRemovedPipeline: a run whose pipeline left the folder
 // still reports its hand-off.
 func TestNotifyHandoffOfRemovedPipeline(t *testing.T) {

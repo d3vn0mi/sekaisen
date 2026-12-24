@@ -24,10 +24,11 @@ const (
 
 // The notify events.
 const (
-	EventGateOpened   = "gate_opened"
-	EventGateReminder = "gate_reminder"
-	EventHandoff      = "handoff"
-	EventRunEnded     = "run_ended"
+	EventGateOpened        = "gate_opened"
+	EventGateReminder      = "gate_reminder"
+	EventHandoff           = "handoff"
+	EventRunEnded          = "run_ended"
+	EventTurnInputRequired = "turn_input_required"
 )
 
 // NotifyEvent is what the notify command reads on its stdin, as one JSON
@@ -35,8 +36,9 @@ const (
 type NotifyEvent struct {
 	Event string `json:"event"`
 	Run   string `json:"run"`
-	// Stage is the gate's stage, the stage that handed off, or the end
-	// stage the run ended in; StageRun is that stage's stage run.
+	// Stage is the gate's stage, the stage that handed off, the stage
+	// whose turn waits on a person, or the end stage the run ended in;
+	// StageRun is that stage's stage run.
 	Stage    string `json:"stage,omitempty"`
 	StageRun string `json:"stage_run,omitempty"`
 	// Prompt, Outcomes and TimeoutAt describe the gate: when it times out
@@ -54,6 +56,8 @@ type NotifyEvent struct {
 	Reason     string `json:"reason,omitempty"`
 	// Status is how the run ended.
 	Status string `json:"status,omitempty"`
+	// Question is what a turn waiting on a person asks.
+	Question string `json:"question,omitempty"`
 
 	// fill completes the event from the store before the command runs; it
 	// returns false when the event turns out not to be one.
@@ -269,6 +273,10 @@ func (b *notifyBridge) listen(ev engine.Event) {
 		b.n.Send(NotifyEvent{
 			Event: EventGateReminder, Run: ev.RunID, Stage: ev.Stage, StageRun: ev.StageRunID,
 			Prompt: ev.Prompt, Outcomes: ev.Outcomes, Reminder: ev.Reminder, fill: b.fillGate,
+		})
+	case engine.TurnInputRequired:
+		b.n.Send(NotifyEvent{
+			Event: EventTurnInputRequired, Run: ev.RunID, Stage: ev.Stage, StageRun: ev.StageRunID, Question: ev.Question,
 		})
 	case engine.RunEnded:
 		b.n.Send(NotifyEvent{Event: EventRunEnded, Run: ev.RunID, Stage: ev.Stage, Status: string(ev.Status)})

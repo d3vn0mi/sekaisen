@@ -49,6 +49,15 @@ type StartRequest struct {
 	Actor    string
 }
 
+// AnswerRequest is a person's answer to a run's turn waiting on one.
+type AnswerRequest struct {
+	Text string
+	// Question, when set, is the question answered; the answer is refused
+	// when the turn now asks another.
+	Question string
+	Actor    string
+}
+
 // RunsQuery selects runs; an empty field does not filter, and a Limit of 0
 // is the server's default.
 type RunsQuery struct {
@@ -122,6 +131,11 @@ func (c *Client) Cancel(ctx context.Context, runID, actor, reason string) error 
 func (c *Client) Gate(ctx context.Context, runID, outcome, actor string, note *string) error {
 	return c.call(ctx, http.MethodPost, "/v1/runs/"+url.PathEscape(runID)+"/gate",
 		gateBody{Outcome: outcome, Actor: actor, Note: note}, nil)
+}
+
+// Answer gives the run's turn waiting on a person the answer a.
+func (c *Client) Answer(ctx context.Context, runID string, a AnswerRequest) error {
+	return c.call(ctx, http.MethodPost, "/v1/runs/"+url.PathEscape(runID)+"/answer", answerBody(a), nil)
 }
 
 // Reload reads the pipelines folder again and returns the pipelines.

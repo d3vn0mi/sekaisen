@@ -647,6 +647,56 @@ func TestServeEndToEnd(t *testing.T) {
 	}
 }
 
+// TestServeEndToEndTurnAsks: the agent's turn asks a question; serve
+// records the wait, the operator answers over the socket with the question
+// it read, the gateway's turn is given the answer, and the run goes on to
+// complete through the gate.
+func TestServeEndToEndTurnAsks(t *testing.T) {
+	x := newE2E(t)
+	x.start()
+	id := x.startRun("alpha")
+	tr := x.turn("builder")
+	x.waitFor("the turn to be recorded", func() bool {
+		v := x.run(id)
+		return v.Live != nil && v.Live.State == string(store.StateWorking)
+	})
+	x.h.SetOutcome(tr.runID, adapter.RunOutcome{State: adapter.StateInputRequired, Question: "Which branch?"})
+	v := x.waitStatus(id, "input_required")
+	if v.Question != "Which branch?" || v.Gate != nil || v.Live == nil || v.Live.State != "input_required" {
+		t.Fatalf("the waiting run: %+v, live %+v, question %q", v.Run, v.Live, v.Question)
+	}
+	ctx := context.Background()
+	if err := x.c.Answer(ctx, id, AnswerRequest{Text: "main", Question: "Which?", Actor: "operator"}); kindOfErr(err) != KindTurn {
+		t.Fatalf("an answer to another question: %v", err)
+	}
+	if err := x.c.Answer(ctx, id, AnswerRequest{Text: "main", Question: v.Question, Actor: "operator"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := x.h.Answers(); len(got) != 1 || got[0].RunID != tr.runID || got[0].Text != "main" {
+		t.Fatalf("the gateway was given %+v", got)
+	}
+	if v := x.run(id); v.Run.Status != "working" || v.Question != "" {
+		t.Fatalf("after the answer: %+v, question %q", v.Run, v.Question)
+	}
+	x.complete(tr, "done", map[string]any{"summary": "alpha 1.0"})
+	x.waitStatus(id, "input_required")
+	x.gate(id, "approved")
+	x.waitStatus(id, "completed")
+	got := x.events(id)
+	want := []string{
+		"run run_created operator",
+		"work stage_submitted operator",
+		"work turn_started engine",
+		"work turn_input_required engine",
+		"work turn_input_given operator",
+		"work stage_completed agent:builder done",
+	}
+	if len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
+		t.Fatalf("run %s's log %q", id, got)
+	}
+	x.noTurn()
+}
+
 // TestServeEndToEndSupervisor: the agent stage reports blocked, the run
 // goes to the supervisor with the hand-off, the supervisor resumes the
 // stage with a note, and the run completes through the gate.

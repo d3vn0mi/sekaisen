@@ -729,7 +729,7 @@ func toolNames(t *testing.T, reply map[string]any) []string {
 func TestOperatorToolsList(t *testing.T) {
 	base := []string{"--operator", "--control", "/nowhere/c.sock", "--actor", "ops"}
 	got := toolNames(t, operatorRun(t, base, initLine, readyLn, listLine)[1])
-	if strings.Join(got, ",") != "gate_resolve,pipeline_cancel,pipeline_list,pipeline_reload,pipeline_start,pipeline_status" { // the SDK lists by name
+	if strings.Join(got, ",") != "gate_resolve,pipeline_cancel,pipeline_list,pipeline_reload,pipeline_start,pipeline_status,turn_answer" { // the SDK lists by name
 		t.Errorf("tools = %v", got)
 	}
 	got = toolNames(t, operatorRun(t, append(base, "--read-only"), initLine, readyLn, listLine)[1])

@@ -24,6 +24,8 @@ const (
 		`"required":["run_id","reason"],"additionalProperties":false}`
 	gateResolveSchema = `{"type":"object","properties":{"run_id":{"type":"string"},"outcome":{"type":"string"},` +
 		`"note":{"type":"string"}},"required":["run_id","outcome"],"additionalProperties":false}`
+	turnAnswerSchema = `{"type":"object","properties":{"run_id":{"type":"string"},"text":{"type":"string"},` +
+		`"question":{"type":"string"}},"required":["run_id","text"],"additionalProperties":false}`
 	pipelineReloadSchema = `{"type":"object","properties":{},"additionalProperties":false}`
 )
 
@@ -43,13 +45,17 @@ type controlCalls interface {
 	Run(ctx context.Context, runID string) (serve.RunView, error)
 	Cancel(ctx context.Context, runID, actor, reason string) error
 	Gate(ctx context.Context, runID, outcome, actor string, note *string) error
+	Answer(ctx context.Context, runID string, a serve.AnswerRequest) error
 	Reload(ctx context.Context, actor string) ([]serve.Pipeline, error)
 }
 
 // Tools returns the operator's tools over a running serve's control
 // socket: pipeline_list, pipeline_status, pipeline_start, pipeline_cancel,
-// gate_resolve and pipeline_reload; with readOnly, only the first two.
-// Every change is made as actor; no tool takes an actor from its caller.
+// gate_resolve, turn_answer and pipeline_reload; with readOnly, only the
+// first two. Every change is made as actor; no tool takes an actor from
+// its caller. turn_answer answers an agent's question as the operator, so
+// these tools are never a stage's: an agent holding them could answer its
+// own question.
 func Tools(c *serve.Client, actor string, readOnly bool) []completion.Tool {
 	return toolsOver(c, actor, readOnly)
 }
@@ -164,6 +170,34 @@ func toolsOver(c controlCalls, actor string, readOnly bool) []completion.Tool {
 				}
 				err := c.Gate(ctx, *a.RunID, *a.Outcome, actor, a.Note)
 				return answer(map[string]any{"resolved": *a.RunID, "outcome": *a.Outcome}, err)
+			},
+		},
+		completion.Tool{
+			Name: "turn_answer",
+			Description: "Answer the question the run's agent turn waits on a person with. Give the question as pipeline_status " +
+				"shows it, so the answer is refused if the turn has asked something else since.",
+			InputSchema: json.RawMessage(turnAnswerSchema),
+			Handle: func(ctx context.Context, args json.RawMessage, _ completion.Caller) completion.Result {
+				var a struct {
+					RunID    *string `json:"run_id"`
+					Text     *string `json:"text"`
+					Question *string `json:"question"`
+				}
+				if bad := decode(args, &a); bad != nil {
+					return *bad
+				}
+				if a.RunID == nil || strings.TrimSpace(*a.RunID) == "" {
+					return failure("run_id must be a string naming a run")
+				}
+				if a.Text == nil || strings.TrimSpace(*a.Text) == "" {
+					return failure("text must be a string, the answer")
+				}
+				req := serve.AnswerRequest{Text: *a.Text, Actor: actor}
+				if a.Question != nil {
+					req.Question = *a.Question
+				}
+				err := c.Answer(ctx, *a.RunID, req)
+				return answer(map[string]any{"answered": *a.RunID}, err)
 			},
 		},
 		completion.Tool{
