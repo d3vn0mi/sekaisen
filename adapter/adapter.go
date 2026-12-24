@@ -59,6 +59,10 @@ const (
 	StateRunning RunState = "running"
 	StateEnded   RunState = "ended"
 	StateUnknown RunState = "unknown"
+	// StateInputRequired is a turn waiting on a person; RunOutcome.Question
+	// says what it asks. A harness that reports it implements Responder, so
+	// the person's answer can reach the turn.
+	StateInputRequired RunState = "input_required"
 )
 
 // Ending is how an ended turn finished.
@@ -88,12 +92,15 @@ type Runtime struct {
 }
 
 // RunOutcome is what a harness reports about a run. Ending, Error and
-// Runtime are meaningful only when State is StateEnded.
+// Runtime are meaningful only when State is StateEnded, Question only when
+// it is StateInputRequired.
 type RunOutcome struct {
 	State   RunState
 	Ending  Ending
 	Error   string
 	Runtime *Runtime // nil when unknown
+	// Question is what a turn waiting on a person asks.
+	Question string
 }
 
 // ToolCall is one tool call a harness is about to make.
@@ -123,6 +130,15 @@ type Harness interface {
 type Aborter interface {
 	// AbortTurn reports whether the turn was aborted.
 	AbortTurn(ctx context.Context, runID string) (bool, error)
+}
+
+// Responder is implemented by a harness that can give a turn waiting on a
+// person that person's answer.
+type Responder interface {
+	// Respond gives the turn runID the answer. It returns an error when the
+	// turn is not waiting or the answer did not reach it; the turn then
+	// still waits.
+	Respond(ctx context.Context, runID, answer string) error
 }
 
 // Scheduler is implemented by a harness that offers a host loop, for when

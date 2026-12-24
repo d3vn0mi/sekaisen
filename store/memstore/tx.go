@@ -403,12 +403,18 @@ func (tx *Tx) oldestWhere(keep func(*store.StageRun) bool) ([]store.StageRun, er
 	return copyStageRuns(out), nil
 }
 
-// ListWorking lists every working stage run without a wake time, oldest
-// first.
+// ListWorking lists every working stage run without a wake time, and every
+// turn waiting on a person, oldest first.
 func (tx *Tx) ListWorking(_ context.Context) ([]store.StageRun, error) {
 	return tx.oldestWhere(func(sr *store.StageRun) bool {
-		return sr.State == store.StateWorking && sr.WakeAt.IsZero()
+		return (sr.State == store.StateWorking || waitingTurn(sr)) && sr.WakeAt.IsZero()
 	})
+}
+
+// waitingTurn reports whether sr is an agent's turn waiting on a person:
+// input_required with a turn in flight, unlike an operator gate.
+func waitingTurn(sr *store.StageRun) bool {
+	return sr.State == store.StateInputRequired && !sr.DispatchedAt.IsZero() && sr.AdapterRunID != ""
 }
 
 // ListLaneHolders lists every stage run that is not working but may still
@@ -432,11 +438,12 @@ func (tx *Tx) ListReserved(_ context.Context) ([]store.StageRun, error) {
 // already serialised.
 func (tx *Tx) LockDispatch(_ context.Context) error { return tx.live() }
 
-// InFlightTurnIDs lists the ids of every working stage run with a harness
-// turn in flight and no wake time, oldest first.
+// InFlightTurnIDs lists the ids of every working or input_required stage
+// run with a harness turn in flight and no wake time, oldest first.
 func (tx *Tx) InFlightTurnIDs(_ context.Context) ([]string, error) {
 	rows, err := tx.oldestWhere(func(sr *store.StageRun) bool {
-		return sr.State == store.StateWorking && !sr.DispatchedAt.IsZero() && sr.AdapterRunID != "" && sr.WakeAt.IsZero()
+		live := sr.State == store.StateWorking || sr.State == store.StateInputRequired
+		return live && !sr.DispatchedAt.IsZero() && sr.AdapterRunID != "" && sr.WakeAt.IsZero()
 	})
 	if err != nil {
 		return nil, err

@@ -82,11 +82,14 @@ func (tx *sqliteTx) ListDispatchable(ctx context.Context, limit, offset int) ([]
 		scanStageRun, limit, offset)
 }
 
-// ListWorking lists every working stage run without a wake time, oldest first.
+// ListWorking lists every working stage run without a wake time, and every
+// turn waiting on a person, oldest first.
 func (tx *sqliteTx) ListWorking(ctx context.Context) ([]store.StageRun, error) {
 	return queryAll(ctx, tx, "list working", `
 		SELECT `+stageRunColumns+` FROM stage_runs sr
-		 WHERE sr.state = 'working' AND sr.wake_at IS NULL
+		 WHERE (sr.state = 'working'
+		        OR (sr.state = 'input_required' AND sr.dispatched_at IS NOT NULL AND sr.adapter_run_id IS NOT NULL))
+		   AND sr.wake_at IS NULL
 		 ORDER BY sr.created_at, sr.insert_seq`, scanStageRun)
 }
 
@@ -118,12 +121,13 @@ func (tx *sqliteTx) LockDispatch(_ context.Context) error {
 	return tx.live()
 }
 
-// InFlightTurnIDs lists the ids of every working stage run with a harness turn
-// in flight and no wake time, oldest first.
+// InFlightTurnIDs lists the ids of every working or input_required stage run
+// with a harness turn in flight and no wake time, oldest first.
 func (tx *sqliteTx) InFlightTurnIDs(ctx context.Context) ([]string, error) {
 	return queryAll(ctx, tx, "list turns in flight", `
 		SELECT sr.id FROM stage_runs sr
-		 WHERE sr.state = 'working' AND sr.dispatched_at IS NOT NULL AND sr.adapter_run_id IS NOT NULL
+		 WHERE sr.state IN ('working', 'input_required')
+		   AND sr.dispatched_at IS NOT NULL AND sr.adapter_run_id IS NOT NULL
 		   AND sr.wake_at IS NULL
 		 ORDER BY sr.created_at, sr.insert_seq`,
 		func(r row) (string, error) {

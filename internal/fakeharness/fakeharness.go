@@ -1,7 +1,8 @@
 // Package fakeharness is an in-memory harness for tests and the simulator.
 // It records every call, hands out run ids fr_1, fr_2, … and, like a real
 // harness, starts a turn only once per idempotency key. A turn runs until
-// its outcome is set; aborts succeed.
+// its outcome is set; aborts succeed, and an answer resumes a turn whose
+// outcome was set waiting on a person.
 //
 // Hooks run outside the harness's lock, so a hook may call back into the
 // engine, which may call the harness again.
@@ -9,6 +10,7 @@ package fakeharness
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +24,12 @@ import (
 type Session struct {
 	Agent string
 	Key   string
+}
+
+// Answer is one Respond call.
+type Answer struct {
+	RunID string
+	Text  string
 }
 
 // Delivery is one Deliver call.
@@ -38,6 +46,7 @@ type Harness struct {
 	opened    []Session
 	aborted   []string
 	delivered []Delivery
+	answers   []Answer
 	outcomes  map[string]adapter.RunOutcome
 	byKey     map[string]string
 	runIDs    map[string]bool
@@ -49,11 +58,13 @@ type Harness struct {
 	beforeRead     func(ctx context.Context, runID string) error
 	onRead         func(ctx context.Context, runID string) (adapter.RunOutcome, error)
 	onAbort        func(ctx context.Context, runID string) (bool, error)
+	onRespond      func(ctx context.Context, runID, answer string) error
 }
 
 var (
 	_ adapter.Harness = (*Harness)(nil)
-	_ adapter.Aborter = (*Harness)(nil)
+	_ adapter.Aborter   = (*Harness)(nil)
+	_ adapter.Responder = (*Harness)(nil)
 )
 
 // DefaultCapabilities are what a new fake reports: a turn cap of ten
@@ -132,6 +143,15 @@ func (h *Harness) OnAbort(fn func(ctx context.Context, runID string) (bool, erro
 	h.onAbort = fn
 }
 
+// OnRespond installs fn, which Respond runs instead of resuming the turn:
+// its error is Respond's, and the outcome set is left as it is. The call is
+// recorded either way. nil removes it.
+func (h *Harness) OnRespond(fn func(ctx context.Context, runID, answer string) error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.onRespond = fn
+}
+
 // SetOutcome sets what ReadRunOutcome reports for runID from now on. An
 // outcome of state unknown makes the harness forget the turn.
 func (h *Harness) SetOutcome(runID string, o adapter.RunOutcome) {
@@ -187,6 +207,13 @@ func (h *Harness) Aborted() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.aborted)
+}
+
+// Answers is every Respond call so far, in order, including refused ones.
+func (h *Harness) Answers() []Answer {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.answers)
 }
 
 // Delivered is every Deliver call so far, in order.
@@ -294,6 +321,26 @@ func (h *Harness) AbortTurn(ctx context.Context, runID string) (bool, error) {
 		return hook(ctx, runID)
 	}
 	return true, nil
+}
+
+// Respond records the call and resumes the turn runID, whose outcome must
+// be set waiting on a person: it reports running from then on. Any other
+// turn refuses the answer. OnRespond answers instead, when installed.
+func (h *Harness) Respond(ctx context.Context, runID, answer string) error {
+	h.mu.Lock()
+	h.answers = append(h.answers, Answer{RunID: runID, Text: answer})
+	hook := h.onRespond
+	h.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, runID, answer)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if o, ok := h.outcomes[runID]; !ok || o.State != adapter.StateInputRequired {
+		return errors.New("turn " + runID + " is not waiting on a person")
+	}
+	h.outcomes[runID] = adapter.RunOutcome{State: adapter.StateRunning}
+	return nil
 }
 
 // Deliver records the call.

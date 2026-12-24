@@ -278,6 +278,37 @@ func TestAbortAndRecords(t *testing.T) {
 	}
 }
 
+func TestRespond(t *testing.T) {
+	ctx := context.Background()
+	h := New()
+	id := start(t, h, "k1")
+	if err := h.Respond(ctx, id, "too early"); err == nil || err.Error() != "turn "+id+" is not waiting on a person" {
+		t.Errorf("a running turn: %v", err)
+	}
+	h.SetOutcome(id, adapter.RunOutcome{State: adapter.StateInputRequired, Question: "Which branch?"})
+	if o := read(t, h, id); o.State != adapter.StateInputRequired || o.Question != "Which branch?" {
+		t.Errorf("waiting = %+v", o)
+	}
+	if err := h.Respond(ctx, id, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if o := read(t, h, id); o.State != adapter.StateRunning || o.Question != "" {
+		t.Errorf("answered = %+v", o)
+	}
+	h.SetOutcome(id, adapter.RunOutcome{State: adapter.StateInputRequired, Question: "Again?"})
+	h.OnRespond(func(context.Context, string, string) error { return errors.New("the answer was lost") })
+	if err := h.Respond(ctx, id, "yes"); err == nil || err.Error() != "the answer was lost" {
+		t.Errorf("hooked: %v", err)
+	}
+	if o := read(t, h, id); o.State != adapter.StateInputRequired {
+		t.Errorf("a refused answer resumed the turn: %+v", o)
+	}
+	want := []Answer{{RunID: id, Text: "too early"}, {RunID: id, Text: "main"}, {RunID: id, Text: "yes"}}
+	if got := h.Answers(); !slices.Equal(got, want) {
+		t.Errorf("answers %+v", got)
+	}
+}
+
 func TestRecordsAreCopies(t *testing.T) {
 	h := New()
 	tools := []string{"stage_complete", "stage_progress"}

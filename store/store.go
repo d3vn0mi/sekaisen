@@ -90,9 +90,11 @@ type Tx interface {
 	// (agent stages) of working runs in admission order: run Priority
 	// descending, CreatedAt, ID. It skips offset rows, for the next page.
 	ListDispatchable(ctx context.Context, limit, offset int) ([]StageRun, error)
-	// ListWorking lists every working stage run without a wake time, oldest
-	// first. It is unbounded, so a count of the turns taking a lane is never
-	// short.
+	// ListWorking lists every working stage run without a wake time, and
+	// every input_required one with a harness turn in flight (DispatchedAt
+	// and AdapterRunID set: a turn waiting on a person, never an operator
+	// gate), oldest first. It is unbounded, so a count of the turns taking a
+	// lane is never short.
 	ListWorking(ctx context.Context) ([]StageRun, error)
 	// ListLaneHolders lists every stage run that is not working but may
 	// still hold a harness turn: completed with a turn in flight
@@ -111,9 +113,9 @@ type Tx interface {
 	// reserves turns. Calling it again in the same transaction is allowed.
 	// A store whose transactions are serialised already may do nothing.
 	LockDispatch(ctx context.Context) error
-	// InFlightTurnIDs lists the ids of every working stage run with a
-	// harness turn in flight (DispatchedAt and AdapterRunID set) and no wake
-	// time, oldest first. Unbounded, so a restart sees all of them.
+	// InFlightTurnIDs lists the ids of every working or input_required
+	// stage run with a harness turn in flight (DispatchedAt and AdapterRunID
+	// set) and no wake time, oldest first. Unbounded, so a restart sees all of them.
 	InFlightTurnIDs(ctx context.Context) ([]string, error)
 	// UpdateStageRun writes the whole row when the stored Version equals
 	// sr.Version, bumps the version (in sr too) and returns true. Otherwise,

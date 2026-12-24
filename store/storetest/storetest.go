@@ -693,7 +693,16 @@ func testWorking(t *testing.T, s store.Store) {
 		add("b", func(sr *store.StageRun) { sr.State = store.StateWorking; sr.CreatedAt = ms(1) })
 		add("poll", func(sr *store.StageRun) { sr.State = store.StateWorking; sr.WakeAt = ms(9) })
 		add("queued", func(*store.StageRun) {})
-		equal(t, "working", ids(val(tx.ListWorking(ctx)).must(t)), []string{"b", "a"})
+		// A turn waiting on a person is still in flight; an operator gate,
+		// with no turn, is not.
+		add("waiting", func(sr *store.StageRun) {
+			sr.State = store.StateInputRequired
+			sr.CreatedAt = ms(3)
+			sr.DispatchedAt = ms(5)
+			sr.AdapterRunID = "h_1"
+		})
+		add("gate", func(sr *store.StageRun) { sr.State = store.StateInputRequired; sr.CreatedAt = ms(4) })
+		equal(t, "working", ids(val(tx.ListWorking(ctx)).must(t)), []string{"b", "a", "waiting"})
 	})
 }
 
@@ -711,6 +720,8 @@ func testLaneHolders(t *testing.T, s store.Store) {
 		add("live", func(sr *store.StageRun) { sr.State = store.StateWorking; turn(sr) })
 		add("live-abort", func(sr *store.StageRun) { sr.State = store.StateWorking; sr.AbortRunID = "h_3" })
 		add("ended", func(sr *store.StageRun) { sr.State = store.StateFailed; turn(sr) })
+		// A waiting turn holds its lane through ListWorking.
+		add("waiting", func(sr *store.StageRun) { sr.State = store.StateInputRequired; turn(sr) })
 		equal(t, "lane holders", ids(val(tx.ListLaneHolders(ctx)).must(t)), []string{"abort", "done"})
 	})
 }
@@ -773,7 +784,10 @@ func testInFlightTurnIDs(t *testing.T, s store.Store) {
 		add("z", func(sr *store.StageRun) { sr.State = store.StateCompleted; sr.AdapterRunID = "h2" })
 		add("w", func(sr *store.StageRun) { sr.AdapterRunID = "h3"; sr.WakeAt = ms(9) })
 		add("u", func(sr *store.StageRun) { sr.AdapterRunID = "h4"; sr.DispatchedAt = time.Time{} })
-		want := []string{"x"}
+		// A turn waiting on a person is in flight; an operator gate is not.
+		add("v", func(sr *store.StageRun) { sr.State = store.StateInputRequired; sr.AdapterRunID = "h5"; sr.CreatedAt = ms(2) })
+		add("g", func(sr *store.StageRun) { sr.State = store.StateInputRequired; sr.DispatchedAt = time.Time{} })
+		want := []string{"x", "v"}
 		for i := range 150 {
 			id := fmt.Sprintf("m%03d", i)
 			add(id, func(sr *store.StageRun) {
