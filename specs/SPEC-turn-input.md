@@ -1,7 +1,7 @@
 # Spec: turns that wait for a person — V1
 
-Solution status: proposed 2026-12-24; the owner approved the change to the format reference and the
-defaults below
+Solution status: implemented 2026-12-24; the owner approved the change to the format reference and
+the defaults below
 
 Lets an agent's turn stop and wait for a person. A harness reports that a turn is asking a question;
 the stage run and its run move to `input_required`, as they do for an operator gate; an operator
@@ -143,9 +143,10 @@ type TurnAnswer struct {
 	Text string
 	// By is who answered: the transition's actor.
 	By string
-	// Question, when set, is the question the person answers; the answer
-	// is refused when the turn now asks another.
-	Question string
+	// Question, when not nil, is the question the person answers; the
+	// answer is refused when the turn now asks another. Every operator
+	// surface sets it.
+	Question *string
 }
 
 // AnswerTurn gives a waiting turn its answer and moves its stage run and
@@ -161,7 +162,10 @@ type TurnInputRequired struct {
 `AnswerTurn` refuses, without calling the harness: a missing `By` or empty `Text`, or `Text` over
 64 KiB (`ErrInvalid`); an unknown stage run (`ErrUnknownRun`); a stage run that is not an agent's
 turn in `input_required` (`ErrTurn`, new: "stage run <id> is not waiting on an answer (<state>)");
-a harness without `Responder` (`ErrTurn`: "the harness cannot take an answer"). A `Respond` error is
+a harness without `Responder` (`ErrTurn`: "the harness cannot take an answer"); a `Question` other
+than the one the log holds, or a turn the harness reports no longer waiting or asking another
+(`ErrTurn`). `StatusView.Question` is the question the log holds while the turn waits, nil
+otherwise. A `Respond` error is
 returned, with the attempt's token kept out of its text, and nothing is written.
 
 ### Store
@@ -179,14 +183,17 @@ together.
 
 ### CLI, control socket and MCP
 
-- `sekaisen answer <run_id> --text <text> [--control <socket>] [--actor <who>]`: answers the run's
-  waiting turn through `serve`'s control socket, as `resolve` answers a gate. Exit 0 on success, 1
-  when the call fails (a run that is not waiting, a refusal), 2 on a usage error (no `--text`).
-- The control socket gains an `answer` request, `{run, text, by}`, which finds the run's live stage
-  run and calls `AnswerTurn`.
-- `sekaisen-mcp --operator` gains `turn_answer` (`run_id`, `text`), not offered with `--read-only`.
-- `sekaisen status` shows a waiting turn's question under its stage; `runs --status input_required`
-  already lists the run.
+- `sekaisen answer <run_id> --text <text> --question <text> --control <socket> [--actor <who>]`:
+  answers the run's waiting turn through `serve`'s control socket, as `resolve` answers a gate. Exit
+  0 on success, 1 when the call fails (a run that is not waiting, a refusal), 2 on a usage error (no
+  `--text` or `--question`).
+- The control socket gains `POST /v1/runs/{id}/answer`, `{text, question, actor}`, which finds the
+  run's live stage run and calls `AnswerTurn`; a refusal of `ErrTurn` is the new kind `turn` (409).
+  The run view carries `question` while the turn waits.
+- `sekaisen-mcp --operator` gains `turn_answer` (`run_id`, `text`, `question`), not offered with
+  `--read-only`.
+- `sekaisen status` shows a waiting turn's question under the live stage run (`live.question` in
+  `--json`, absent otherwise); `runs --status input_required` already lists the run.
 
 ### serve
 
@@ -240,7 +247,8 @@ gate events (a `turn_input_given` is not an outcome, so coverage of edges does n
   its own question. `--read-only` does not offer it.
 - The question is a harness's text: the attempt's token is kept out of it, as out of an error.
 - An answer is bound to the question it was given for, so an approval meant for one question cannot
-  reach another the turn asked meanwhile.
+  reach another the turn asked meanwhile. Every operator surface requires the question, so an agent
+  that asks again between an operator's read and the answer cannot redirect it.
 
 ## Tests
 

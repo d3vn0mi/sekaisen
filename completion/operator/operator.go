@@ -25,7 +25,7 @@ const (
 	gateResolveSchema = `{"type":"object","properties":{"run_id":{"type":"string"},"outcome":{"type":"string"},` +
 		`"note":{"type":"string"}},"required":["run_id","outcome"],"additionalProperties":false}`
 	turnAnswerSchema = `{"type":"object","properties":{"run_id":{"type":"string"},"text":{"type":"string"},` +
-		`"question":{"type":"string"}},"required":["run_id","text"],"additionalProperties":false}`
+		`"question":{"type":"string"}},"required":["run_id","text","question"],"additionalProperties":false}`
 	pipelineReloadSchema = `{"type":"object","properties":{},"additionalProperties":false}`
 )
 
@@ -175,7 +175,7 @@ func toolsOver(c controlCalls, actor string, readOnly bool) []completion.Tool {
 		completion.Tool{
 			Name: "turn_answer",
 			Description: "Answer the question the run's agent turn waits on a person with. Give the question as pipeline_status " +
-				"shows it, so the answer is refused if the turn has asked something else since.",
+				"shows it: the answer is refused if the turn has asked something else since.",
 			InputSchema: json.RawMessage(turnAnswerSchema),
 			Handle: func(ctx context.Context, args json.RawMessage, _ completion.Caller) completion.Result {
 				var a struct {
@@ -192,11 +192,10 @@ func toolsOver(c controlCalls, actor string, readOnly bool) []completion.Tool {
 				if a.Text == nil || strings.TrimSpace(*a.Text) == "" {
 					return failure("text must be a string, the answer")
 				}
-				req := serve.AnswerRequest{Text: *a.Text, Actor: actor}
-				if a.Question != nil {
-					req.Question = *a.Question
+				if a.Question == nil {
+					return failure("question must be a string, the question answered as pipeline_status shows it")
 				}
-				err := c.Answer(ctx, *a.RunID, req)
+				err := c.Answer(ctx, *a.RunID, serve.AnswerRequest{Text: *a.Text, Question: *a.Question, Actor: actor})
 				return answer(map[string]any{"answered": *a.RunID}, err)
 			},
 		},

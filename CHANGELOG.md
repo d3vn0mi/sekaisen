@@ -32,6 +32,14 @@ a new `format` number.
   gives. A scheduled run is started as `sekaisen start` starts one, recorded with the actor
   `schedule:<name>`; a start that fails is logged and the schedule goes on. Times missed while
   `serve` is stopped are not made up.
+- Turns that wait for a person: a harness may report an agent's turn as `input_required` with a
+  question. The stage run and the run wait (`turn_input_required`), the attempt's deadline still
+  running, and an answer moves them back to `working` (`turn_input_given`). An answer goes only to
+  the question it was given for. `adapter.Responder` is the optional harness method that takes the
+  answer; `Engine.AnswerTurn` gives it; `sekaisen answer`, `POST /v1/runs/{id}/answer` and the
+  operator tool `turn_answer` call it; notify gets `turn_input_required`, and `sekaisen status`
+  shows the question. Simulator scripts gain `asks` and `answer`, and the conformance suite the case
+  `input-required`. The OpenClaw adapter does not report the state yet.
 
 ## [0.1.0-rc.3] - 2026-12-21
 

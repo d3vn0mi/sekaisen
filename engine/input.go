@@ -20,9 +20,12 @@ type TurnAnswer struct {
 	Text string
 	// By is who answered: the transition's actor.
 	By string
-	// Question, when set, is the question the person answers, as the log
-	// keeps it; the answer is refused when the turn now asks another.
-	Question string
+	// Question, when not nil, is the question the person answers, as the
+	// log keeps it (StatusView.Question); the answer is refused when the
+	// turn now asks another. An operator surface always sets it, so an
+	// answer read for one question cannot reach another the turn asked
+	// meanwhile.
+	Question *string
 }
 
 // AnswerTurn gives a turn waiting on a person its answer through the
@@ -58,7 +61,7 @@ func (e *Engine) AnswerTurn(ctx context.Context, a TurnAnswer) error {
 	}); err != nil {
 		return err
 	}
-	if a.Question != "" && a.Question != asked {
+	if a.Question != nil && *a.Question != asked {
 		return refuse(ErrTurn, "the turn now asks something else; read its question again")
 	}
 	responder, ok := e.harness.(adapter.Responder)

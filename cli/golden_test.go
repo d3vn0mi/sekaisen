@@ -216,7 +216,7 @@ const (
                              cancel a run
   resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]
                              answer a run's operator gate
-  answer <run_id> --text <text> --control <socket> [--question <text>] [--actor <name>]
+  answer <run_id> --text <text> --question <text> --control <socket> [--actor <name>]
                              answer the question a run's turn waits on
   reload --control <socket> [--actor <name>]
                              read the pipelines folder again

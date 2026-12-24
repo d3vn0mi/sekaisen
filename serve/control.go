@@ -124,7 +124,7 @@ type RunView struct {
 	Run         RunInfo      `json:"run"`
 	Live        *StageRun    `json:"live,omitempty"`
 	Gate        *Gate        `json:"gate,omitempty"`
-	Question    string       `json:"question,omitempty"`
+	Question    *string      `json:"question,omitempty"`
 	Transitions []Transition `json:"transitions"`
 }
 
@@ -173,9 +173,9 @@ type (
 		Note    *string `json:"note,omitempty"`
 	}
 	answerBody struct {
-		Text     string `json:"text"`
-		Question string `json:"question,omitempty"`
-		Actor    string `json:"actor"`
+		Text     string  `json:"text"`
+		Question *string `json:"question"`
+		Actor    string  `json:"actor"`
 	}
 	reloadBody struct {
 		Actor string `json:"actor"`
@@ -548,6 +548,10 @@ func (c *control) gate(w http.ResponseWriter, r *http.Request) {
 func (c *control) answer(w http.ResponseWriter, r *http.Request) {
 	var b answerBody
 	if !decode(w, r, &b) || !needActor(w, b.Actor, "answer") {
+		return
+	}
+	if b.Question == nil {
+		fail(w, &ControlError{KindInvalid, "answer needs the question it answers, as the run's view shows it"})
 		return
 	}
 	id := r.PathValue("id")

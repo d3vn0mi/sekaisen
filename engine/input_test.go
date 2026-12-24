@@ -61,8 +61,8 @@ func TestTurnWaitsAndIsAnswered(t *testing.T) {
 	if got := rec.got(); !reflect.DeepEqual(got, announced) {
 		t.Errorf("events %+v", got)
 	}
-	if v := mustStatus(t, r.e, id); v.Question != "Which branch?" {
-		t.Errorf("status question %q", v.Question)
+	if v := mustStatus(t, r.e, id); deref(v.Question) != "Which branch?" {
+		t.Errorf("status question %v", v.Question)
 	}
 
 	// Read again while it waits on the same question: nothing more.
@@ -77,20 +77,20 @@ func TestTurnWaitsAndIsAnswered(t *testing.T) {
 	if got := r.events(t, id); !reflect.DeepEqual(got, want) || len(rec.got()) != 2 {
 		t.Errorf("events %q, %d announced", got, len(rec.got()))
 	}
-	if v := mustStatus(t, r.e, id); v.Question != "Which branch, again?" {
-		t.Errorf("status question %q", v.Question)
+	if v := mustStatus(t, r.e, id); deref(v.Question) != "Which branch, again?" {
+		t.Errorf("status question %v", v.Question)
 	}
 	// An answer meant for the first question is refused.
-	err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, Text: "main", By: "operator:ann", Question: "Which branch?"})
+	err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, Text: "main", By: "operator:ann", Question: ptr("Which branch?")})
 	if !errors.Is(err, ErrTurn) || err.Error() != "the turn now asks something else; read its question again" {
 		t.Errorf("a stale answer: %v", err)
 	}
 
-	if err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, Text: "main", By: "operator:ann", Question: "Which branch, again?"}); err != nil {
+	if err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, Text: "main", By: "operator:ann", Question: ptr("Which branch, again?")}); err != nil {
 		t.Fatal(err)
 	}
-	if v := mustStatus(t, r.e, id); v.Question != "" {
-		t.Errorf("status question %q after the answer", v.Question)
+	if v := mustStatus(t, r.e, id); v.Question != nil {
+		t.Errorf("status question %q after the answer", *v.Question)
 	}
 	if got := r.h.Answers(); !reflect.DeepEqual(got, []fakeharness.Answer{{RunID: "fr_1", Text: "main"}}) {
 		t.Errorf("answers %+v", got)
@@ -389,3 +389,5 @@ func TestAnswerTurnLosesToTheTurn(t *testing.T) {
 		t.Errorf("an answer was recorded on a completed attempt")
 	}
 }
+
+func ptr(s string) *string { return &s }

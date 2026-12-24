@@ -19,7 +19,7 @@ const (
 	cancelUsage    = "sekaisen cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]"
 	resolveUsage   = "sekaisen resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]"
 	reloadUsage    = "sekaisen reload --control <socket> [--actor <name>]"
-	answerUsage    = "sekaisen answer <run_id> --text <text> --control <socket> [--question <text>] [--actor <name>]"
+	answerUsage    = "sekaisen answer <run_id> --text <text> --question <text> --control <socket> [--actor <name>]"
 )
 
 // operatorCall is what a command that talks to a running serve shares.
@@ -195,9 +195,9 @@ func Resolve(ctx context.Context, args []string, std IO, _ Options) int {
 	return 0
 }
 
-// Answer gives the question a run's turn waits on its answer. With
-// --question the answer goes only to that question. Exit 1 when the call
-// fails, 2 on a usage error (no --text).
+// Answer gives the question a run's turn waits on its answer. --question
+// is that question as status shows it: the answer goes only to it. Exit 1
+// when the call fails, 2 on a usage error (no --text or --question).
 func Answer(ctx context.Context, args []string, std IO, _ Options) int {
 	op, code, done := operatorSetup(answerUsage, args, optionSet{
 		"text": stringOption, "question": stringOption, "actor": stringOption,
@@ -205,11 +205,12 @@ func Answer(ctx context.Context, args []string, std IO, _ Options) int {
 	if done {
 		return code
 	}
-	text, ok := op.p.lookup("text")
-	if !ok {
+	text, haveText := op.p.lookup("text")
+	question, haveQuestion := op.p.lookup("question")
+	if !haveText || !haveQuestion {
 		return op.usageError("")
 	}
-	a := serve.AnswerRequest{Text: text, Question: op.p.value("question"), Actor: op.actor}
+	a := serve.AnswerRequest{Text: text, Question: question, Actor: op.actor}
 	if err := op.client.Answer(ctx, op.p.positionals[0], a); err != nil {
 		return controlFailure(std, err)
 	}

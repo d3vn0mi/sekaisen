@@ -158,8 +158,8 @@ func TestOperatorToolsCallTheSocket(t *testing.T) {
 	if r := run("turn_answer", `{"run_id":"r1","text":"main","question":"Which branch?"}`); r.IsError || !strings.Contains(r.Text, `"answered":"r1"`) {
 		t.Errorf("answer: %+v", r)
 	}
-	if r := run("turn_answer", `{"run_id":"r1","text":"main"}`); r.IsError {
-		t.Errorf("answer without a question: %+v", r)
+	if r := run("turn_answer", `{"run_id":"r1","text":"main","question":""}`); r.IsError {
+		t.Errorf("answer to the empty question: %+v", r)
 	}
 
 	calls := s.got()
@@ -189,8 +189,8 @@ func TestOperatorToolsCallTheSocket(t *testing.T) {
 	if b := calls[8].Body; b != `{"text":"main","question":"Which branch?","actor":"ops"}`+"\n" && b != `{"text":"main","question":"Which branch?","actor":"ops"}` {
 		t.Errorf("answer body = %q", b)
 	}
-	if strings.Contains(calls[9].Body, `"question"`) {
-		t.Errorf("answer body without a question = %s", calls[9].Body)
+	if !strings.Contains(calls[9].Body, `"question":""`) {
+		t.Errorf("answer body to the empty question = %s", calls[9].Body)
 	}
 }
 
@@ -200,7 +200,7 @@ func TestOperatorActorIsNotAnArgument(t *testing.T) {
 	for _, name := range []string{"pipeline_cancel", "gate_resolve", "turn_answer", "pipeline_start", "pipeline_reload"} {
 		args := `{"actor":"someone else","run_id":"r1","reason":"x","outcome":"a","pipeline":"p","inputs":{}}`
 		if name == "turn_answer" {
-			args = `{"actor":"someone else","run_id":"r1","text":"x"}`
+			args = `{"actor":"someone else","run_id":"r1","text":"x","question":"q"}`
 		}
 		if name == "pipeline_reload" {
 			args = `{"actor":"someone else"}`
@@ -233,6 +233,7 @@ func TestOperatorBadArguments(t *testing.T) {
 		{"turn_answer", `{"run_id":"r1","text":" "}`},
 		{"turn_answer", `{"text":"x"}`},
 		{"turn_answer", `{"run_id":"r1","text":"x","question":3}`},
+		{"turn_answer", `{"run_id":"r1","text":"x"}`},
 		{"pipeline_status", `{"run_id":3}`},
 		{"pipeline_status", `{"run_id":""}`},
 		{"pipeline_list", `{"x":1}`},
@@ -272,7 +273,7 @@ func TestOperatorTransportErrorsAreFixed(t *testing.T) {
 				"pipeline_start":  `{"pipeline":"p","inputs":{}}`,
 				"pipeline_cancel": `{"run_id":"r1","reason":"x"}`,
 				"gate_resolve":    `{"run_id":"r1","outcome":"a"}`,
-				"turn_answer":     `{"run_id":"r1","text":"x"}`,
+				"turn_answer":     `{"run_id":"r1","text":"x","question":"q"}`,
 			}[tl.Name]
 			if args == "" {
 				args = `{}`

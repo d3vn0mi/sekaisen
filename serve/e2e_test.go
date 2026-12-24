@@ -662,21 +662,21 @@ func TestServeEndToEndTurnAsks(t *testing.T) {
 	})
 	x.h.SetOutcome(tr.runID, adapter.RunOutcome{State: adapter.StateInputRequired, Question: "Which branch?"})
 	v := x.waitStatus(id, "input_required")
-	if v.Question != "Which branch?" || v.Gate != nil || v.Live == nil || v.Live.State != "input_required" {
-		t.Fatalf("the waiting run: %+v, live %+v, question %q", v.Run, v.Live, v.Question)
+	if v.Question == nil || *v.Question != "Which branch?" || v.Gate != nil || v.Live == nil || v.Live.State != "input_required" {
+		t.Fatalf("the waiting run: %+v, live %+v, question %v", v.Run, v.Live, v.Question)
 	}
 	ctx := context.Background()
 	if err := x.c.Answer(ctx, id, AnswerRequest{Text: "main", Question: "Which?", Actor: "operator"}); kindOfErr(err) != KindTurn {
 		t.Fatalf("an answer to another question: %v", err)
 	}
-	if err := x.c.Answer(ctx, id, AnswerRequest{Text: "main", Question: v.Question, Actor: "operator"}); err != nil {
+	if err := x.c.Answer(ctx, id, AnswerRequest{Text: "main", Question: *v.Question, Actor: "operator"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := x.h.Answers(); len(got) != 1 || got[0].RunID != tr.runID || got[0].Text != "main" {
 		t.Fatalf("the gateway was given %+v", got)
 	}
-	if v := x.run(id); v.Run.Status != "working" || v.Question != "" {
-		t.Fatalf("after the answer: %+v, question %q", v.Run, v.Question)
+	if v := x.run(id); v.Run.Status != "working" || v.Question != nil {
+		t.Fatalf("after the answer: %+v, question %v", v.Run, v.Question)
 	}
 	x.complete(tr, "done", map[string]any{"summary": "alpha 1.0"})
 	x.waitStatus(id, "input_required")

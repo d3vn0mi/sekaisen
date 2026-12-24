@@ -242,9 +242,10 @@ who asked, not who may ask. A reload writes no transition; its actor is in the l
 | `GET /v1/pipelines` | | `{"pipelines": [{id, version, hash, state, findings}]}`, `state` being `ready` or `refused` |
 | `POST /v1/runs` | `{pipeline, inputs?, priority?, actor}` | `{"run_id": "r_…"}` |
 | `GET /v1/runs?status=&pipeline=&limit=` | | `{"runs": [...]}`, newest first |
-| `GET /v1/runs/{id}` | | `{run, live, gate, transitions}`: the run, its live stage run, that stage run's gate and its last 20 transitions, oldest first |
+| `GET /v1/runs/{id}` | | `{run, live, gate, question, transitions}`: the run, its live stage run, that stage run's gate or the question its turn waits on a person with, and its last 20 transitions, oldest first |
 | `POST /v1/runs/{id}/cancel` | `{actor, reason?}` | `{}` |
 | `POST /v1/runs/{id}/gate` | `{outcome, actor, note?}` | `{}`; answers the run's open operator gate |
+| `POST /v1/runs/{id}/answer` | `{text, question, actor}` | `{}`; answers the question the run's agent turn waits on ([turns that wait for a person](format.md#turns-that-wait-for-a-person)) |
 | `POST /v1/reload` | `{actor}` | The pipelines, as `GET /v1/pipelines` |
 | `GET /v1/health` | | `{store, gateway, tick_age_ms}` (below) |
 
@@ -254,7 +255,14 @@ who asked, not who may ask. A reload writes no transition; its actor is in the l
 - `status` takes `working`, `input_required`, `completed`, `failed` or `canceled`, repeated or
   joined by commas; `limit` is 50 when absent, and from 1 to 200.
 - A cancel's `reason` is at most 4096 bytes and is kept as `reason` in the detail of `run_canceled`.
-  A gate's `note` is at most 64 KiB.
+  A gate's `note` is at most 64 KiB, and so is an answer's `text`, which must not be blank.
+- An answer goes to the harness's turn and is kept as `answer` in the detail of `turn_input_given`.
+  `question` is required: the question as the run's view showed it, `""` for a turn that asked
+  without words. The answer is refused when the turn has asked something else since, so an answer
+  read for one question never reaches another, even one the agent asked to catch it. Before it is
+  given, the engine reads the turn from the harness, and refuses the answer when the turn no longer
+  waits or asks something other than the question the log holds. A harness that cannot take an
+  answer refuses it too: the OpenClaw adapter is one.
 - A body is one JSON object of at most 1 MiB, with no field the call does not take.
 - Stage runs show no token hash and no harness session or turn key.
 
@@ -266,6 +274,7 @@ A refusal is `{"error": {"kind", "message"}}`:
 | `unknown_run` | 404 | No run with that id |
 | `run_ended` | 409 | The run has ended |
 | `gate` | 409 | The run has no open operator gate |
+| `turn` | 409 | The run has no turn waiting on an answer, the turn asks something else or no longer waits, or the harness refused or cannot take the answer |
 | `refused` | 503 | The pipeline is refused, or the store failed. A store failure answers `the store is unavailable`, and its error goes to the log as `control <call>: <error>` |
 
 A fault of `serve` itself answers 500 with the kind `refused` and `the server could not answer;
@@ -300,6 +309,7 @@ sekaisen pipelines --control <socket> [--json]
 sekaisen start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]
 sekaisen cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]
 sekaisen resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]
+sekaisen answer <run_id> --text <text> --question <text> --control <socket> [--actor <name>]
 sekaisen reload --control <socket> [--actor <name>]
 ```
 
@@ -352,8 +362,9 @@ version you run.
 Which agent holds which entry is the gateway's own configuration. Add `--agent <id>` to a stage
 tools entry that serves one agent, so it cannot complete another agent's stage. An agent that holds
 the full operator entry can answer the operator gates of its own runs, including the gate a
-`deploys: true` policy counts on a person answering: give that entry only to an agent that acts for a
-person, and a stage agent at most `--read-only`.
+`deploys: true` policy counts on a person answering, and answer the question its own turn asks with
+`turn_answer`: give that entry only to an agent that acts for a person, and a stage agent at most
+`--read-only`.
 
 | Tool | Arguments | With `--read-only` |
 |---|---|---|
@@ -362,6 +373,7 @@ person, and a stage agent at most `--read-only`.
 | `pipeline_start` | `{pipeline, inputs}`, `inputs` an object | no |
 | `pipeline_cancel` | `{run_id, reason}`, `reason` not blank | no |
 | `gate_resolve` | `{run_id, outcome, note?}` | no |
+| `turn_answer` | `{run_id, text, question}`: the question as `pipeline_status` shows it | no |
 | `pipeline_reload` | `{}` | no |
 
 No tool takes an actor: every change is recorded as the entry's `--actor`. A refusal of the control
@@ -393,20 +405,22 @@ object and a newline on its stdin, and nothing added to its command line:
 | `gate_reminder` | An operator gate without `on_timeout.next` is still open at its timeout, then every `on_timeout.remind` (else every `timeout`) |
 | `handoff` | A hand-off enters the [supervisor](format.md#the-supervisor); a retry of the supervisor is not one |
 | `run_ended` | A run ends: completed, failed or canceled |
+| `turn_input_required` | An agent's turn waits on a person, or, while it waits, asks another question |
 
 ```json
 {"event":"gate_opened","run":"r_4QJ7WZ2K9M1X","stage":"approve","stage_run":"s_8D2NFX0QK7TB","prompt":"Ship release 1.0?","outcomes":["approved","rejected"],"timeout_at":"2026-12-11T09:00:00Z"}
 {"event":"gate_reminder","run":"r_4QJ7WZ2K9M1X","stage":"approve","stage_run":"s_8D2NFX0QK7TB","prompt":"Ship release 1.0?","outcomes":["approved","rejected"],"timeout_at":"2026-12-11T09:00:00Z","reminder":1}
 {"event":"handoff","run":"r_4QJ7WZ2K9M1X","stage":"build","stage_run":"s_1M5RJ3WC6P0H","supervisor":"operate","outcome":"blocked","reason":"the build server is down"}
 {"event":"run_ended","run":"r_4QJ7WZ2K9M1X","stage":"done","status":"completed"}
+{"event":"turn_input_required","run":"r_4QJ7WZ2K9M1X","stage":"build","stage_run":"s_1M5RJ3WC6P0H","question":"Which branch?"}
 ```
 
 | Key | Events | Value |
 |---|---|---|
 | `event` | all | The event's name |
 | `run` | all | The run's id |
-| `stage` | all | The gate's stage; for `handoff`, the stage that handed off; for `run_ended`, the stage the run ended in: its end stage, or the live stage of a run canceled or failed outside an end |
-| `stage_run` | gates, `handoff` | The gate's stage run; for `handoff`, the stage run that handed off |
+| `stage` | all | The gate's stage; for `handoff`, the stage that handed off; for `turn_input_required`, the stage whose turn waits; for `run_ended`, the stage the run ended in: its end stage, or the live stage of a run canceled or failed outside an end |
+| `stage_run` | gates, `handoff`, `turn_input_required` | The gate's stage run; for `handoff`, the stage run that handed off; for `turn_input_required`, the waiting stage run |
 | `prompt`, `outcomes` | gates | The gate's rendered prompt, when it has one, and its outcomes |
 | `timeout_at` | gates | When the gate times out, or reminds first, as an RFC 3339 time in UTC; on `gate_reminder`, the gate's deadline as of the notification |
 | `reminder` | `gate_reminder` | Which reminder this is, from 1 |
@@ -414,6 +428,7 @@ object and a newline on its stdin, and nothing added to its command line:
 | `ending`, `outcome` | `handoff` | The ending or the outcome the stage handed off with; at most one is present |
 | `reason` | `handoff` | The outcome's `reason` field when it has one, else the error the move recorded |
 | `status` | `run_ended` | `completed`, `failed` or `canceled` |
+| `question` | `turn_input_required` | The question, the attempt's token replaced, at most 64 KiB; answer it with `sekaisen answer` |
 
 A key without a value is left out. Before the command runs, `serve` reads `timeout_at` or `reason`
 from the store, within `notify.timeout`; when that read fails, the event is sent without them and

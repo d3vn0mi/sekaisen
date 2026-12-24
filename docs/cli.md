@@ -5,7 +5,7 @@ Two binaries come with sekaisen:
 - `sekaisen` checks, draws and simulates pipeline definitions, and lists and shows the runs a
   PostgreSQL store holds; those commands never write to a store and never dispatch a turn.
   `sekaisen serve` runs the engine as a service beside an OpenClaw gateway, and the operator commands
-  (`pipelines`, `start`, `cancel`, `resolve`, `reload`) call a running `serve` through its control
+  (`pipelines`, `start`, `cancel`, `resolve`, `answer`, `reload`) call a running `serve` through its control
   socket (see [running pipelines with `serve`](serve.md)).
 - `sekaisen-mcp` serves the two completion tools to an agent over MCP on stdio, or, with
   `--operator`, the operator tools over `serve`'s control socket. It is described
@@ -50,6 +50,8 @@ commands:
                              cancel a run
   resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]
                              answer a run's operator gate
+  answer <run_id> --text <text> --question <text> --control <socket> [--actor <name>]
+                             answer the question a run's turn waits on
   reload --control <socket> [--actor <name>]
                              read the pipelines folder again
 
@@ -290,6 +292,7 @@ updated: <time>
 live: <stage> <state> attempt <n> visit <n> retry <n>
   wait_reason: <reason, or ->
   deadline: <time, or ->
+  question: <question, or ->
 
 gate: <prompt, or ->
   outcomes: <outcomes joined by ", ", or ->
@@ -304,7 +307,9 @@ transitions (last <shown> of <total>):
 edges: <taken>/<declared>
 ```
 
-The `live`, `gate` and `providers` sections are printed only when there is something to show, and
+The `live`, `gate` and `providers` sections are printed only when there is something to show, the
+`question` line only while the live stage run's agent turn waits on a person (the last question it
+asked; see [turns that wait for a person](format.md#turns-that-wait-for-a-person)), and
 `edges` only when the definition the run is pinned to is in the store and loads. Times are UTC, as
 `2026-01-01T09:00:00.000Z`. In this text view every value from the store is made printable: tab, line
 feed and carriage return become a space and every other control character is dropped, so a value
@@ -313,7 +318,7 @@ cannot move the cursor or forge a line.
 `--json` prints the same as one indented JSON object, values as stored: `run_id`, `pipeline`,
 `def_hash`, `status`, `current_stage`, `created_at`, `updated_at`, `live`, `gate`, `providers`,
 `transitions` and `edges`, with null for what is absent; `providers` and `transitions` are `[]` when
-empty. `--mermaid` prints the diagram of the definition the run is pinned to, with the current stage
+empty. While the live turn waits on a person, `live` has a `question` too, absent otherwise. `--mermaid` prints the diagram of the definition the run is pinned to, with the current stage
 and the edges taken marked; with `--json` it adds the diagram to the object as `mermaid`.
 
 A run the store does not hold is `run <run_id> not found`, exit 1. `--mermaid` for a run whose
@@ -429,6 +434,7 @@ usage: sekaisen pipelines --control <socket> [--json]
 usage: sekaisen start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]
 usage: sekaisen cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]
 usage: sekaisen resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]
+usage: sekaisen answer <run_id> --text <text> --question <text> --control <socket> [--actor <name>]
 usage: sekaisen reload --control <socket> [--actor <name>]
 ```
 
@@ -443,6 +449,7 @@ connect to the socket is an operator. `--actor` names who asks, recorded in the 
 | `start` | Starts a run of a ready pipeline | The run id |
 | `cancel` | Cancels a run that has not ended, with `--reason` kept in the log (at most 4096 bytes) | Nothing |
 | `resolve` | Answers the run's open operator gate with one of its outcomes, and `--note` (at most 64 KiB) | Nothing |
+| `answer` | Answers the question the run's agent turn waits on with `--text` (not blank, at most 64 KiB). `--question` is that question as `status --json` shows it (the text view drops control characters); the answer is refused if the turn has asked something else since. Both are required | Nothing |
 | `reload` | Reads the pipelines folder again; a pipeline whose new version fails its checks keeps its last good one | The pipelines, as `pipelines` prints them |
 
 A pipeline's `version` here counts the versions `serve` has made current since it started (see
@@ -454,7 +461,7 @@ an `--input` without `=` or with an empty key. A file that cannot be read or is 
 `sekaisen: ` line naming the file, exit 1. The inputs must validate against the pipeline's input schema.
 
 A call the control API refuses prints `<kind>: <message>` to stderr, the kind being `invalid`,
-`unknown_run`, `run_ended`, `gate` or `refused` (see [the control
+`unknown_run`, `run_ended`, `gate`, `turn` or `refused` (see [the control
 socket](serve.md#the-control-socket)), and exits 1; a socket that cannot be reached is
 `sekaisen: <error>`, exit 1. In the text output every value from the socket is made printable, as
 `status` does. Each command exits 0 on success and 2 on a usage error, including a missing
@@ -515,7 +522,7 @@ sekaisen-mcp: PGPASSWORD is set; an agent's environment must not hold the databa
 
 With `--operator`, `sekaisen-mcp` serves the operator tools over a running `serve`'s control socket
 instead of the stage tools: `pipeline_list`, `pipeline_status`, `pipeline_start`, `pipeline_cancel`,
-`gate_resolve` and `pipeline_reload` (see [the MCP entries](serve.md#mcp-entries-for-an-openclaw-gateway)).
+`gate_resolve`, `turn_answer` and `pipeline_reload` (see [the MCP entries](serve.md#mcp-entries-for-an-openclaw-gateway)).
 It holds no database credential: its power is the socket's, so it works only as a user that can
 connect to the socket.
 

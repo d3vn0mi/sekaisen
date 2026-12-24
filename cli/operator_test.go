@@ -88,8 +88,9 @@ func TestOperatorUsage(t *testing.T) {
 		{"start with a bad pair", []string{"start", "p", "--control", "s", "--input", "ab"}, "--input takes key=value"},
 		{"cancel without run", []string{"cancel", "--control", "s"}, "usage: sekaisen cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]\n"},
 		{"resolve with one positional", []string{"resolve", "r", "--control", "s"}, "usage: sekaisen resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]\n"},
-		{"answer without text", []string{"answer", "r", "--control", "s"}, "usage: sekaisen answer <run_id> --text <text> --control <socket> [--question <text>] [--actor <name>]\n"},
-		{"answer without run", []string{"answer", "--text", "x", "--control", "s"}, "usage: sekaisen answer"},
+		{"answer without text", []string{"answer", "r", "--question", "q", "--control", "s"}, "usage: sekaisen answer <run_id> --text <text> --question <text> --control <socket> [--actor <name>]\n"},
+		{"answer without run", []string{"answer", "--text", "x", "--question", "q", "--control", "s"}, "usage: sekaisen answer"},
+		{"answer without question", []string{"answer", "r", "--text", "x", "--control", "s"}, "usage: sekaisen answer"},
 		{"reload without control", []string{"reload"}, "usage: sekaisen reload --control <socket> [--actor <name>]\n"},
 		{"serve without config", []string{"serve"}, "usage: sekaisen serve --config <file>\n"},
 		{"serve with a positional", []string{"serve", "--config", "c", "x"}, "usage: sekaisen serve --config <file>\n"},
@@ -221,9 +222,10 @@ func TestAnswer(t *testing.T) {
 	if c := f.last(t); c.body["text"] != "main" || c.body["question"] != "Which branch?" || c.body["actor"] != "ann" {
 		t.Errorf("sent %+v", c)
 	}
-	runCmd("answer", "r-1", "--text", "main", "--control", f.socket, "--actor", "ann")
-	if _, has := f.last(t).body["question"]; has {
-		t.Error("a question went out without --question")
+	// An empty question is a question: a turn may ask without words.
+	runCmd("answer", "r-1", "--text", "main", "--question", "", "--control", f.socket, "--actor", "ann")
+	if q, has := f.last(t).body["question"]; !has || q != "" {
+		t.Errorf("the empty question went out as %v", q)
 	}
 }
 
@@ -248,7 +250,7 @@ func TestControlErrors(t *testing.T) {
 	}{
 		{[]string{"resolve", "r-1", "x"}, "gate: no open gate\n"},
 		{[]string{"cancel", "r-1"}, "run_ended: the run ended\n"},
-		{[]string{"answer", "r-1", "--text", "x"}, "turn: run r-1 has no turn waiting on an answer\n"},
+		{[]string{"answer", "r-1", "--text", "x", "--question", "q"}, "turn: run r-1 has no turn waiting on an answer\n"},
 		{[]string{"start", "bad"}, "refused: pipeline refused\n"},
 		{[]string{"cancel", "r-9"}, "unknown_run: no such run\n"},
 	} {
@@ -280,7 +282,7 @@ func TestNoPeerCredentials(t *testing.T) {
 		"POST /v1/runs/r-1/answer": {200, `{}`},
 	})
 	for _, argv := range [][]string{
-		{"pipelines"}, {"start", "demo"}, {"cancel", "r-1"}, {"resolve", "r-1", "ok"}, {"reload"}, {"answer", "r-1", "--text", "x"},
+		{"pipelines"}, {"start", "demo"}, {"cancel", "r-1"}, {"resolve", "r-1", "ok"}, {"reload"}, {"answer", "r-1", "--text", "x", "--question", "q"},
 	} {
 		_, out, errOut := runCmd(append(argv, "--control", f.socket)...)
 		for _, w := range []string{"uid", "gid", "pid", "peer", "cred"} {
