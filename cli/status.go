@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"math"
 	"strconv"
 	"strings"
@@ -221,13 +220,16 @@ func askedQuestion(run store.Run, live store.StageRun, log []loggedTransition) (
 		if t.StageRunID != live.ID || t.Event != "turn_input_required" {
 			continue
 		}
-		var d struct {
-			Question string `json:"question"`
+		// Read with the codec that wrote it, so the question is the one the
+		// control socket shows and an answer must name. A detail that does
+		// not decode leaves it empty: the turn still waits, and status
+		// shows it does.
+		v, _ := format.DecodeJSON(t.Detail)
+		if o, ok := v.(*format.Object); ok {
+			q, _ := o.Get("question")
+			question, _ = q.(string)
 		}
-		// A detail that does not decode leaves the question empty: the
-		// turn still waits, and status shows it does.
-		_ = json.Unmarshal(t.Detail, &d)
-		return d.Question, true
+		return question, true
 	}
 	return "", true
 }

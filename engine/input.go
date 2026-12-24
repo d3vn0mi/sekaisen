@@ -2,11 +2,22 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
+	"github.com/d3vn0mi/sekaisen/format"
 	"github.com/d3vn0mi/sekaisen/store"
 )
+
+// answerCommitTimeout bounds the commit of an answer the harness took.
+const answerCommitTimeout = 30 * time.Second
+
+// errMovedOn is the refusal of an answer the harness may have taken but
+// that could not be recorded against the question it was given for.
+const errMovedOn = "the turn moved on while the answer was sent; the harness may have it"
 
 // Turns that wait on a person: the harness reports a turn waiting with a
 // question, the stage run and its run move to input_required, and a
@@ -51,12 +62,13 @@ func (e *Engine) AnswerTurn(ctx context.Context, a TurnAnswer) error {
 	}
 	var sr store.StageRun
 	var asked string
+	var askedAt int64
 	if err := e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		var err error
-		if sr, err = waitingRow(ctx, tx, a.StageRunID); err != nil {
+		if sr, err = waitingRow(ctx, tx, a.StageRunID, instant(e.clock.Now())); err != nil {
 			return err
 		}
-		asked, err = recordedQuestion(ctx, tx, sr.ID)
+		asked, askedAt, err = lastQuestion(ctx, tx, sr.ID)
 		return err
 	}); err != nil {
 		return err
@@ -71,26 +83,40 @@ func (e *Engine) AnswerTurn(ctx context.Context, a TurnAnswer) error {
 	if err := e.stillAsks(ctx, sr, asked); err != nil {
 		return err
 	}
-	if _, err := call(ctx, e.callTimeout, "respond", func(ctx context.Context) (struct{}, error) {
+	// From here on the answer is sent and recorded past the caller's
+	// context, each within its own bound: a caller that goes away does not
+	// leave an answer the harness took without its record.
+	detached := context.WithoutCancel(ctx)
+	if _, err := call(detached, e.callTimeout, "respond", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, responder.Respond(ctx, sr.AdapterRunID, a.Text)
 	}, e.abandoned); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		var te *timeoutError
+		if errors.As(err, &te) {
+			return refuse(ErrTurn, "the harness did not answer within %s; it may have the answer", te.after)
 		}
 		return refuse(ErrTurn, "the harness refused the answer: %s", e.harnessError(err, sr.IdempotencyKey))
 	}
+	cctx, cancel := context.WithTimeout(detached, answerCommitTimeout)
+	defer cancel()
 	answer := a.Text
 	var applied bool
-	if err := e.commitRetrying(ctx, func(c *txc) error {
+	err := e.commitRetrying(cctx, func(c *txc) error {
 		c.actor = a.By
-		var err error
+		applied = false
+		_, at, err := lastQuestion(c.ctx, c.tx, sr.ID)
+		if err != nil || at != askedAt || deadlinePassed(sr, c.now) {
+			return err
+		}
 		applied, err = c.resumeTurn(sr, &answer)
 		return err
-	}); err != nil {
-		return err
-	}
-	if !applied {
-		return refuse(ErrTurn, "the turn moved on while the answer was sent; the harness may have it")
+	})
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		return refuse(ErrTurn, errMovedOn)
+	case err != nil:
+		return fmt.Errorf("the harness took the answer, which could not be recorded: %w", err)
+	case !applied:
+		return refuse(ErrTurn, errMovedOn)
 	}
 	return nil
 }
@@ -117,28 +143,50 @@ func (e *Engine) stillAsks(ctx context.Context, sr store.StageRun, asked string)
 }
 
 // askedText is a harness's question as the log keeps it: the attempt's
-// token tok replaced, and cut past 64 KiB.
+// token tok replaced, cut past 64 KiB, and as the log's JSON reads back,
+// so that a question that is not valid UTF-8 compares equal to itself.
 func askedText(question, tok string) string {
 	if tok != "" {
 		question = strings.ReplaceAll(question, tok, tokenMark)
 	}
-	return cutBytes(question, maxNoteBytes)
+	return asLogged(cutBytes(question, maxNoteBytes))
+}
+
+// asLogged is s as a transition's detail holds it once written and read.
+func asLogged(s string) string {
+	raw, err := format.EncodeJSON(s)
+	if err != nil {
+		return s // a string always encodes; kept as it is otherwise
+	}
+	v, err := format.DecodeJSON(raw)
+	if back, ok := v.(string); err == nil && ok {
+		return back
+	}
+	return s
 }
 
 // recordedQuestion is the question the stage run id's turn asked last, as
 // the log keeps it; empty when it never asked.
 func recordedQuestion(ctx context.Context, tx store.Tx, id string) (string, error) {
+	q, _, err := lastQuestion(ctx, tx, id)
+	return q, err
+}
+
+// lastQuestion is the question the stage run id's turn asked last and the
+// id of the transition that keeps it; 0 when it never asked.
+func lastQuestion(ctx context.Context, tx store.Tx, id string) (string, int64, error) {
 	asked, ok, err := tx.LastTransition(ctx, id, "turn_input_required")
 	if err != nil || !ok {
-		return "", err
+		return "", 0, err
 	}
 	q, _ := detailValue(asked.Detail, "question").(string)
-	return q, nil
+	return q, asked.ID, nil
 }
 
 // waitingRow is the stage run id when it is an agent's turn waiting on a
-// person, with its run waiting too; the refusal otherwise.
-func waitingRow(ctx context.Context, tx store.Tx, id string) (store.StageRun, error) {
+// person, with its run waiting too and its deadline not passed at now; the
+// refusal otherwise.
+func waitingRow(ctx context.Context, tx store.Tx, id string, now time.Time) (store.StageRun, error) {
 	sr, ok, err := tx.StageRun(ctx, id)
 	if err != nil {
 		return store.StageRun{}, err
@@ -152,6 +200,9 @@ func waitingRow(ctx context.Context, tx store.Tx, id string) (store.StageRun, er
 	}
 	if !ok || !waitingTurn(sr, run) {
 		return store.StageRun{}, refuse(ErrTurn, "stage run %s is not waiting on an answer (%s)", id, sr.State)
+	}
+	if deadlinePassed(sr, now) {
+		return store.StageRun{}, refuse(ErrTurn, "the attempt's deadline has passed; it takes no answer")
 	}
 	return sr, nil
 }

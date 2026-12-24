@@ -164,7 +164,10 @@ type TurnInputRequired struct {
 turn in `input_required` (`ErrTurn`, new: "stage run <id> is not waiting on an answer (<state>)");
 a harness without `Responder` (`ErrTurn`: "the harness cannot take an answer"); a `Question` other
 than the one the log holds, or a turn the harness reports no longer waiting or asking another
-(`ErrTurn`). `StatusView.Question` is the question the log holds while the turn waits, nil
+(`ErrTurn`); an attempt past its deadline (`ErrTurn`). Once `Respond` is called, it and the commit
+run past the caller's context, each within its own bound; the commit applies only while the
+`turn_input_required` transition read first is still the last one, else "moved on". A `Respond` that
+times out "may have the answer". `StatusView.Question` is the question the log holds while the turn waits, nil
 otherwise. A `Respond` error is
 returned, with the attempt's token kept out of its text, and nothing is written.
 

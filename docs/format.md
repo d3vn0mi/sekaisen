@@ -739,10 +739,18 @@ question while it waits is recorded as gone on without an answer (`turn_input_gi
 `engine`) and waiting again with the new question (`turn_input_required`), which the host is told
 of as a new wait. Before the harness is given an answer, the engine reads the turn: one that no
 longer waits, or asks something other than the question the log holds, refuses the answer, and so
-does an answer the host gives for another question.
+does an answer the host gives for another question. An answer the harness took is recorded only
+while the turn still waits on that same question; when it has asked again meanwhile, the answer is
+refused as possibly taken, and the new question stays open. Once sent, the answer is recorded even
+if the host stopped waiting for the call.
+
+The question is kept as the log's JSON writes it: text that is not valid UTF-8 has each bad sequence
+replaced with U+FFFD, and the host answers that text.
 
 The attempt's deadline keeps running while the turn waits, so a question nobody answers ends the
-attempt `timeout`. The agent may still call `stage_complete` or `stage_progress` while its turn
+attempt `timeout`, and an answer that comes after the deadline is refused without reaching the
+harness. A stage without a deadline waits until it is answered or the run is canceled, holding its
+harness's lane all the while. The agent may still call `stage_complete` or `stage_progress` while its turn
 waits. A turn that ends while it waits ends its attempt with the ending it is classified as, except
 that it is never continued and never paused: an ending that would be `continue` is `no_result`, and
 one that would be `usage_limited` is `turn_error`.

@@ -724,9 +724,14 @@ func TestNotifyTurnInputRequired(t *testing.T) {
 	n.exec = func(_ context.Context, _ NotifyEvent, body []byte) notifyResult { sent = body; return notifyResult{} }
 	b.listen(engine.TurnInputRequired{RunID: "r_1", StageRunID: "s_1", Stage: "draft", Question: "Which branch?"})
 	waitFor(t, "the event", func() bool { return len(logs.lines("notify ran")) == 1 })
-	n.Close()
 	want := `{"event":"turn_input_required","run":"r_1","stage":"draft","stage_run":"s_1","question":"Which branch?"}` + "\n"
 	if string(sent) != want {
+		t.Fatalf("sent %s", sent)
+	}
+	b.listen(engine.TurnInputRequired{RunID: "r_1", StageRunID: "s_1", Stage: "draft"})
+	waitFor(t, "the empty question", func() bool { return len(logs.lines("notify ran")) == 2 })
+	n.Close()
+	if want := `{"event":"turn_input_required","run":"r_1","stage":"draft","stage_run":"s_1","question":""}` + "\n"; string(sent) != want {
 		t.Fatalf("sent %s", sent)
 	}
 }

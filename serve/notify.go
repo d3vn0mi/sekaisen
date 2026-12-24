@@ -56,8 +56,9 @@ type NotifyEvent struct {
 	Reason     string `json:"reason,omitempty"`
 	// Status is how the run ended.
 	Status string `json:"status,omitempty"`
-	// Question is what a turn waiting on a person asks.
-	Question string `json:"question,omitempty"`
+	// Question is what a turn waiting on a person asks; "" for a turn that
+	// asked without words.
+	Question *string `json:"question,omitempty"`
 
 	// fill completes the event from the store before the command runs; it
 	// returns false when the event turns out not to be one.
@@ -276,7 +277,7 @@ func (b *notifyBridge) listen(ev engine.Event) {
 		})
 	case engine.TurnInputRequired:
 		b.n.Send(NotifyEvent{
-			Event: EventTurnInputRequired, Run: ev.RunID, Stage: ev.Stage, StageRun: ev.StageRunID, Question: ev.Question,
+			Event: EventTurnInputRequired, Run: ev.RunID, Stage: ev.Stage, StageRun: ev.StageRunID, Question: &ev.Question,
 		})
 	case engine.RunEnded:
 		b.n.Send(NotifyEvent{Event: EventRunEnded, Run: ev.RunID, Stage: ev.Stage, Status: string(ev.Status)})

@@ -391,3 +391,101 @@ func TestAnswerTurnLosesToTheTurn(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+// A question that is not valid UTF-8 is kept as the log writes it: read
+// again it is the same question, and it can be answered.
+func TestQuestionNotUTF8(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	id, live := askedRun(t, r, "a\xffb")
+	r.tick(t)
+	r.tick(t)
+	if n := count(r.events(t, id), "turn_input_required"); n != 1 {
+		t.Fatalf("%d waits for one question", n)
+	}
+	q := mustStatus(t, r.e, id).Question
+	if q == nil || *q != "a\uFFFDb" {
+		t.Fatalf("status question %v", q)
+	}
+	if err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, Text: "yes", By: "ann", Question: q}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The turn asks again while the answer is sent: the answer is not recorded
+// against the new question.
+func TestAnswerTurnLosesToANewQuestion(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	id, live := askedRun(t, r, "Ship to staging?")
+	r.h.OnRespond(func(context.Context, string, string) error {
+		r.h.SetOutcome("fr_1", asking("Ship to production?"))
+		r.tick(t)
+		return nil
+	})
+	err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "ann", Text: "yes", Question: ptr("Ship to staging?")})
+	if !errors.Is(err, ErrTurn) || err.Error() != "the turn moved on while the answer was sent; the harness may have it" {
+		t.Errorf("answer: %v", err)
+	}
+	_, _, ts := snapshot(t, r.st, id)
+	for _, tr := range ts {
+		if tr.Event == "turn_input_given" && tr.Actor == "ann" {
+			t.Errorf("the answer was recorded against the new question: %+v", tr)
+		}
+	}
+	if live := r.live(t, id); live.State != store.StateInputRequired {
+		t.Errorf("live %s; want waiting on the new question", live.State)
+	}
+}
+
+// The caller goes away once the harness took the answer: the answer is
+// still recorded, with who gave it.
+func TestAnswerTurnRecordedAfterTheCallerLeft(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	id, live := askedRun(t, r, "Which branch?")
+	r.h.OnRespond(func(context.Context, string, string) error {
+		cancel()
+		return nil
+	})
+	if err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "ann", Text: "main", Question: ptr("Which branch?")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.find(t, id, "turn_input_given"); !strings.HasPrefix(got, "input_required>working ann ") {
+		t.Errorf("given: %s", got)
+	}
+}
+
+// An attempt past its deadline takes no answer: the harness is not given
+// it.
+func TestAnswerTurnPastTheDeadline(t *testing.T) {
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	_, live := askedRun(t, r, "Which branch?")
+	r.advance(t, 31*time.Minute)
+	err := r.e.AnswerTurn(context.Background(), TurnAnswer{StageRunID: live.ID, By: "ann", Text: "main", Question: ptr("Which branch?")})
+	if !errors.Is(err, ErrTurn) || err.Error() != "the attempt's deadline has passed; it takes no answer" {
+		t.Errorf("answer: %v", err)
+	}
+	if n := len(r.h.Answers()); n != 0 {
+		t.Errorf("%d answers reached the harness", n)
+	}
+}
+
+// A harness that does not answer within the call timeout may have taken
+// the answer: the refusal says so, and nothing is recorded.
+func TestAnswerTurnRespondTimesOut(t *testing.T) {
+	r := newRig(t, loopSrc("loop", "", ""), nil, func(o *Options) { o.CallTimeout = 20 * time.Millisecond })
+	id, live := askedRun(t, r, "Which branch?")
+	r.h.OnRespond(func(ctx context.Context, _, _ string) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	err := r.e.AnswerTurn(context.Background(), TurnAnswer{StageRunID: live.ID, By: "ann", Text: "main", Question: ptr("Which branch?")})
+	if !errors.Is(err, ErrTurn) || err.Error() != "the harness did not answer within 20ms; it may have the answer" {
+		t.Errorf("answer: %v", err)
+	}
+	if n := count(r.events(t, id), "turn_input_given"); n != 0 {
+		t.Errorf("%d answers recorded", n)
+	}
+}
