@@ -736,11 +736,16 @@ func TestServeEndToEndCommandHarness(t *testing.T) {
 	if err := os.WriteFile(sh, []byte("#!/bin/sh\ncat > "+out+"/in.json\nprintf '{\"outcome\":\"passed\",\"fields\":{\"verdict\":\"green\"}}'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(x.cfgPath)
+	cfg, err := os.OpenFile(x.cfgPath, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, x.cfgPath, string(raw)+"harnesses:\n  local:\n    command: ["+sh+"]\n    agents: [checker]\n    stdout: result\n")
+	if _, err := cfg.WriteString("harnesses:\n  local:\n    command: [" + sh + "]\n    agents: [checker]\n    stdout: result\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if x.cfg, err = LoadConfig(x.cfgPath, os.Getenv); err != nil {
 		t.Fatal(err)
 	}
