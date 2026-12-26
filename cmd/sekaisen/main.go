@@ -6,7 +6,7 @@
 //	sekaisen simulate <file> --script <yaml> [--json]
 //	sekaisen simulate <file> --explore [--max-depth N] [--max-paths N] [--max-steps N] [--json]
 //	sekaisen runs --store <dsn> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
-//	sekaisen status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow]
+//	sekaisen status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow [--interval <duration>]]
 //	sekaisen copy-store --from <dsn|sqlite:path> --to <dsn|sqlite:path> [--from-schema <name>] [--from-owner <role>] [--to-schema <name>]
 //	sekaisen serve --config <file>
 //	sekaisen pipelines | start | cancel | resolve | reload --control <socket> ...

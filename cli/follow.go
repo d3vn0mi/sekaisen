@@ -10,8 +10,15 @@ import (
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
-// followInterval is how long status --follow waits between two reads.
+// followInterval is how long status --follow waits between two reads when
+// --interval is not given.
 var followInterval = time.Second
+
+// The bounds of --interval.
+const (
+	minFollowInterval = 100 * time.Millisecond
+	maxFollowInterval = time.Hour
+)
 
 // exitInterrupted is status --follow's exit when its context ends, from
 // SIGINT or SIGTERM, before the run does.
@@ -58,7 +65,7 @@ func pendingWork(stageRuns []store.StageRun) bool {
 
 // followRun prints view, the status of snap's run (or viewErr, when it could
 // not be made, exit 1), then, every
-// followInterval, the transitions of the run it has not printed yet, read
+// interval, the transitions of the run it has not printed yet, read
 // with the run and its stage runs in one transaction, oldest first and
 // numbered on from the status's. It knows a transition by its id, not by
 // the highest id so far: PostgreSQL's ids are not in commit order, so one
@@ -66,7 +73,7 @@ func pendingWork(stageRuns []store.StageRun) bool {
 // a read finds the run ended and no work of it pending (see pendingWork),
 // after that read's transitions; 130 when ctx ends first, printing nothing
 // more; 1 when a read or a write fails.
-func followRun(ctx context.Context, st store.Store, snap snapshot, view string, viewErr error, asJSON bool, std IO, flags StoreFlags) int {
+func followRun(ctx context.Context, st store.Store, snap snapshot, view string, viewErr error, asJSON bool, std IO, flags StoreFlags, interval time.Duration) int {
 	if viewErr != nil {
 		return emit(std.Err, "sekaisen: "+viewErr.Error()+"\n", 1)
 	}
@@ -79,7 +86,7 @@ func followRun(ctx context.Context, st store.Store, snap snapshot, view string, 
 	}
 	seq := len(snap.log)
 	status, pending := snap.run.Status, snap.pending
-	timer := time.NewTimer(followInterval)
+	timer := time.NewTimer(interval)
 	defer timer.Stop()
 	for !ended(status) || pending {
 		select {
@@ -112,7 +119,7 @@ func followRun(ctx context.Context, st store.Store, snap snapshot, view string, 
 			}
 		}
 		status, pending = run.Status, pend
-		timer.Reset(followInterval)
+		timer.Reset(interval)
 	}
 	return 0
 }

@@ -613,3 +613,41 @@ func TestFollowLongLog(t *testing.T) {
 		t.Errorf("got %+v", r)
 	}
 }
+
+// --interval sets how long --follow waits between two reads.
+func TestFollowInterval(t *testing.T) {
+	old := followInterval
+	followInterval = time.Hour // the default would never read again here
+	t.Cleanup(func() { followInterval = old })
+	sc := handScripted(t)
+	writes := 0
+	o := (&opener{st: readOnly{sc, &writes}}).options()
+	start := time.Now()
+	r := cliWith(t, o, "status", "r_hand", "--store", memDSN, "--follow", "--interval", "100ms")
+	if r.code != 0 || r.err != "" || r.out != handStatusText+handFollowed {
+		t.Errorf("got %+v, want\n%s", r, handStatusText+handFollowed)
+	}
+	if took := time.Since(start); took < 400*time.Millisecond || took > 30*time.Second {
+		t.Errorf("four reads 100ms apart took %s", took)
+	}
+}
+
+func TestFollowIntervalRefused(t *testing.T) {
+	const bad = "sekaisen: --interval must be a duration from 100ms to 1h, such as 5s\nusage: " + statusUsage + "\n"
+	for _, c := range []struct {
+		args []string
+		err  string
+	}{
+		{[]string{"--interval", "5s"}, "sekaisen: --interval needs --follow\nusage: " + statusUsage + "\n"},
+		{[]string{"--follow", "--interval", "5"}, bad},
+		{[]string{"--follow", "--interval", "soon"}, bad},
+		{[]string{"--follow", "--interval", "99ms"}, bad},
+		{[]string{"--follow", "--interval", "61m"}, bad},
+		{[]string{"--follow", "--interval=-1s"}, bad},
+	} {
+		r := cli(t, append([]string{"status", "r_x", "--store", memDSN}, c.args...)...)
+		if r.code != 2 || r.out != "" || r.err != c.err {
+			t.Errorf("%q: got %+v", c.args, r)
+		}
+	}
+}

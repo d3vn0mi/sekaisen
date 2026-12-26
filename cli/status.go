@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/format"
@@ -13,7 +14,7 @@ import (
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
-const statusUsage = "sekaisen status <run_id> --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow]"
+const statusUsage = "sekaisen status <run_id> --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow [--interval <duration>]]"
 
 // shownTransitions is how many of the newest transitions status shows.
 const shownTransitions = 20
@@ -23,7 +24,7 @@ const hashShort = 12
 
 // statusOptions are the options of status.
 var statusOptions = withStoreOptions(optionSet{
-	"json": boolOption, "mermaid": boolOption, "follow": boolOption, "help": boolOption,
+	"json": boolOption, "mermaid": boolOption, "follow": boolOption, "interval": stringOption, "help": boolOption,
 })
 
 // snapshot is what status reads of one run, in one transaction.
@@ -65,7 +66,8 @@ type loggedTransition struct {
 //
 // --follow then prints each transition the run gains until it ends (see
 // follow), with --json as JSON lines: the object on one line, then one
-// transition object per line.
+// transition object per line. --interval sets how long it waits between
+// two reads, from 100ms to 1h; a second when absent.
 func Status(ctx context.Context, args []string, std IO, o Options) int {
 	c := command{usage: statusUsage, std: std}
 	p, code, done := c.parse(args, statusOptions)
@@ -80,6 +82,17 @@ func Status(ctx context.Context, args []string, std IO, o Options) int {
 	mermaid, following := p.flag("mermaid"), p.flag("follow")
 	if mermaid && following {
 		return c.usageError("sekaisen: --follow cannot be used with --mermaid")
+	}
+	interval := followInterval
+	if v, ok := p.lookup("interval"); ok {
+		if !following {
+			return c.usageError("sekaisen: --interval needs --follow")
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil || d < minFollowInterval || d > maxFollowInterval {
+			return c.usageError("sekaisen: --interval must be a duration from 100ms to 1h, such as 5s")
+		}
+		interval = d
 	}
 
 	st, closeStore, code, done := c.openStore(ctx, flags, pgOnly, o)
@@ -132,7 +145,7 @@ func Status(ctx context.Context, args []string, std IO, o Options) int {
 	switch {
 	case following:
 		view, err := statusView(snap, shown, first, edges, p.flag("json"))
-		return followRun(ctx, st, snap, view, err, p.flag("json"), std, flags)
+		return followRun(ctx, st, snap, view, err, p.flag("json"), std, flags, interval)
 	case p.flag("json"):
 		view := statusJSON(snap, shown, first, edges)
 		if mermaid {

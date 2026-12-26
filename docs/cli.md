@@ -37,7 +37,7 @@ commands:
                              (each path at most --max-steps ticks, 200 by default)
   runs --store <dsn> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
                              list runs, most recently updated first
-  status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow]
+  status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow [--interval <duration>]]
                              show one run (read in a read-only transaction)
   copy-store --from <dsn|sqlite:path> --to <dsn|sqlite:path> [--from-schema <name>] [--from-owner <role>] [--to-schema <name>]
                              copy every run of one store into an empty one
@@ -274,7 +274,7 @@ as repeated options or joined by commas (`--status working,input_required`); a w
 ## `status`
 
 ```text
-usage: sekaisen status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow]
+usage: sekaisen status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow [--interval <duration>]]
 ```
 
 Shows one run: its header, the live stage run, the gate it waits at, the provider of each stage run
@@ -328,8 +328,9 @@ definition is not in the store, or does not load, is
 
 ### Following a run
 
-`--follow` prints the status, then waits for the run to end. Every second it reads the run and its
-log again, in one read-only transaction, and prints each transition it has not printed yet as one
+`--follow` prints the status, then waits for the run to end. Every second, or every `--interval` (a
+duration from `100ms` to `1h`, such as `5s`), it reads the run and its log again, in one read-only
+transaction, and prints each transition it has not printed yet as one
 line of the `transitions` section's format, numbered on from the status's:
 
 ```text
@@ -339,7 +340,9 @@ line of the `transitions` section's format, numbered on from the status's:
 With `--json` it prints JSON lines instead: the status object on one line, then one line per
 transition holding the object `transitions` holds (`seq`, `stage`, `from`, `to`, `event`, `outcome`,
 `actor`, `at`). `--follow` with `--mermaid` is a usage error,
-`sekaisen: --follow cannot be used with --mermaid`, exit 2.
+`sekaisen: --follow cannot be used with --mermaid`, exit 2, and so are `--interval` without `--follow`
+(`sekaisen: --interval needs --follow`) and an interval out of bounds or not a duration
+(`sekaisen: --interval must be a duration from 100ms to 1h, such as 5s`).
 
 It exits 0 once the run is `completed`, `failed` or `canceled` and nothing of it is pending, after the
 transitions of the read that found it so. A run's log can grow after it ends: an `on_cancel` action

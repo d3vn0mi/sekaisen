@@ -37,7 +37,8 @@ a new `format` number.
   each call.
 - `sekaisen status --follow`: after the status, prints each transition the run gains as it commits,
   until the run ends (exit 0) or a signal stops it (exit 130); `--json` makes it JSON lines. It reads
-  the store again every second, the same way on PostgreSQL and SQLite.
+  the store again every second, or every `--interval` (100ms to 1h), the same way on PostgreSQL and
+  SQLite.
 - `sekaisen copy-store --from <store> --to <store>`: copies every run, stage run, gate, transition,
   scheduler pause and pinned definition of one store into an empty one, PostgreSQL to SQLite or SQLite
   to PostgreSQL, in one transaction checked against the source before it commits. Each row is
