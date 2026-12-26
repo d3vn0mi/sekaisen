@@ -283,6 +283,10 @@ who asked, not who may ask. A reload writes no transition; its actor is in the l
   one.
 - A body is one JSON object of at most 1 MiB, with no field the call does not take.
 - Stage runs show no token hash and no harness session or turn key.
+- A turn that waits for an answer keeps its lane until it is answered, ends or reaches its stage's
+  `deadline`: its harness still holds the turn open. Without a deadline, questions nobody answers
+  can take every lane and leave other stages waiting as `lane_full`, so give a stage whose agent may
+  ask a `deadline`.
 
 A refusal is `{"error": {"kind", "message"}}`:
 

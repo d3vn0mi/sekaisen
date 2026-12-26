@@ -282,10 +282,12 @@ type RunOutcome struct {
   engine. Keep `Question` stable while the turn
   waits on the same question. A turn read as running again
   moves back too, as answered outside sekaisen. The attempt's deadline keeps running while the turn
-  waits; a turn that ends while it waits is never continued or paused (see "Turns that wait for a
-  person" in [`format.md`](format.md#turns-that-wait-for-a-person)). The question is kept in the
-  log with the attempt's token replaced, and cut past 64 KiB. Report this state only from a harness
-  that implements `Responder`, or nobody can answer.
+  waits, and the turn keeps its lane, so a stage whose agent may ask needs a deadline if a question
+  nobody answers must not hold a lane for ever; a turn that ends while it waits is never continued
+  or paused (see "Turns that wait for a person" in
+  [`format.md`](format.md#turns-that-wait-for-a-person)). The question is kept in the log with the
+  attempt's token replaced, and cut past 64 KiB. Report this state only from a harness that
+  implements `Responder`, or nobody can answer.
 - `StateUnknown`: the harness does not know this run id. At start-up (`Engine.Reconcile`) and after
   a harness restart (`Engine.Resettle`), the engine ends such an attempt `lost` and applies the
   stage's retry policy. A turn read as unknown less than one call timeout after its dispatch is not
