@@ -6,9 +6,10 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"strings"
 	"syscall"
 	"time"
+
+	"github.com/d3vn0mi/sekaisen/internal/proc"
 )
 
 const (
@@ -44,13 +45,13 @@ func runProc(ctx context.Context, argv []string, stdin []byte, stdoutMax int) pr
 	//nolint:gosec // the operator's command, an absolute path from the configuration
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = "/"
-	cmd.Env = filterEnv(os.Environ())
+	cmd.Env = proc.FilterEnv(os.Environ(), nil)
 	cmd.Stdin = bytes.NewReader(stdin)
-	stdout := &headWriter{max: stdoutMax}
+	stdout := &proc.HeadWriter{Max: stdoutMax}
 	if stdoutMax > 0 {
 		cmd.Stdout = stdout
 	}
-	stderr := &headWriter{max: procStderrMax}
+	stderr := &proc.HeadWriter{Max: procStderrMax}
 	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -61,7 +62,7 @@ func runProc(ctx context.Context, argv []string, stdin []byte, stdoutMax int) pr
 		// may be gone already.
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
-	res := procResult{stdout: stdout.buf, overflow: stdout.over, stderr: stderr.buf, err: err}
+	res := procResult{stdout: stdout.Buf, overflow: stdout.Over, stderr: stderr.Buf, err: err}
 	if ctx.Err() != nil && err != nil {
 		res.timedOut = true
 	}
@@ -70,40 +71,4 @@ func runProc(ctx context.Context, argv []string, stdin []byte, stdoutMax int) pr
 		res.err = nil
 	}
 	return res
-}
-
-// filterEnv is env without the variables whose name holds TOKEN, SECRET,
-// PASSWORD or KEY, in any case.
-func filterEnv(env []string) []string {
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		name, _, _ := strings.Cut(kv, "=")
-		upper := strings.ToUpper(name)
-		if strings.Contains(upper, "TOKEN") || strings.Contains(upper, "SECRET") ||
-			strings.Contains(upper, "PASSWORD") || strings.Contains(upper, "KEY") {
-			continue
-		}
-		out = append(out, kv)
-	}
-	return out
-}
-
-// headWriter keeps the first max bytes written to it and discards the
-// rest, so the command never blocks on a full pipe; over reports that
-// some were discarded.
-type headWriter struct {
-	max  int
-	buf  []byte
-	over bool
-}
-
-func (w *headWriter) Write(p []byte) (int, error) {
-	room := w.max - len(w.buf)
-	if room > 0 {
-		w.buf = append(w.buf, p[:min(room, len(p))]...)
-	}
-	if len(p) > max(room, 0) {
-		w.over = true
-	}
-	return len(p), nil
 }

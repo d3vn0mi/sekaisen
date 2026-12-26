@@ -23,17 +23,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
 	"github.com/d3vn0mi/sekaisen/internal/brief"
+	"github.com/d3vn0mi/sekaisen/internal/proc"
 )
 
 const (
@@ -48,8 +45,6 @@ const (
 	resultMax = 64 << 10
 	// stderrMax is how much of a turn's stderr is kept.
 	stderrMax = 2 << 10
-	// stderrLineMax is the most of the first stderr line an error carries.
-	stderrLineMax = 200
 	// waitDelay is how long a turn's output may stay open after it exits,
 	// as when it left a process behind that holds it.
 	waitDelay = time.Second
@@ -242,14 +237,14 @@ func (h *Harness) StartTurn(_ context.Context, p adapter.StartTurn) (string, err
 	//nolint:gosec // the operator's command, an absolute path from the configuration
 	cmd := exec.Command(h.o.Command[0], h.o.Command[1:]...)
 	cmd.Dir = h.o.Dir
-	cmd.Env = append(filterEnv(os.Environ(), h.o.PassEnv), "SEKAISEN_AGENT="+p.Agent, "SEKAISEN_TURN="+p.IdempotencyKey)
+	cmd.Env = append(proc.FilterEnv(os.Environ(), h.o.PassEnv), "SEKAISEN_AGENT="+p.Agent, "SEKAISEN_TURN="+p.IdempotencyKey)
 	cmd.Stdin = bytes.NewReader(append(in, '\n'))
-	stdout := &headWriter{}
+	stdout := &proc.HeadWriter{}
 	if h.o.Stdout == StdoutResult {
-		stdout.max = resultMax
+		stdout.Max = resultMax
 		cmd.Stdout = stdout
 	}
-	stderr := &headWriter{max: stderrMax}
+	stderr := &proc.HeadWriter{Max: stderrMax}
 	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = waitDelay
@@ -268,7 +263,7 @@ func (h *Harness) StartTurn(_ context.Context, p adapter.StartTurn) (string, err
 
 // watch waits for the turn's process, kills its group, and records how it
 // ended.
-func (h *Harness) watch(t *turn, cmd *exec.Cmd, limit time.Duration, stdout, stderr *headWriter, p adapter.StartTurn) {
+func (h *Harness) watch(t *turn, cmd *exec.Cmd, limit time.Duration, stdout, stderr *proc.HeadWriter, p adapter.StartTurn) {
 	timer := time.AfterFunc(limit, func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -300,7 +295,7 @@ func (h *Harness) watch(t *turn, cmd *exec.Cmd, limit time.Duration, stdout, std
 		end.Ending, end.Error = adapter.EndingTimeout, fmt.Sprintf("the turn ran past its cap of %s; its process group was killed", limit)
 	case err != nil:
 		end.Ending, end.Error = adapter.EndingError, err.Error()
-		if line := stderrLine(stderr.buf); line != "" {
+		if line := proc.StderrLine(stderr.Buf); line != "" {
 			end.Error += ": " + line
 		}
 	case h.o.Stdout == StdoutResult:
@@ -327,15 +322,15 @@ type printed struct {
 
 // completeResult completes the stage with the result the turn printed, if
 // any, and returns why the turn ends as error, empty when it does not.
-func (h *Harness) completeResult(complete Completer, stdout *headWriter, p adapter.StartTurn) string {
-	if stdout.over {
+func (h *Harness) completeResult(complete Completer, stdout *proc.HeadWriter, p adapter.StartTurn) string {
+	if stdout.Over {
 		return fmt.Sprintf("its result is larger than %d KiB", resultMax>>10)
 	}
-	if len(bytes.TrimSpace(stdout.buf)) == 0 {
+	if len(bytes.TrimSpace(stdout.Buf)) == 0 {
 		return "" // no result: the engine reads the turn's end
 	}
 	var r printed
-	dec := json.NewDecoder(bytes.NewReader(stdout.buf))
+	dec := json.NewDecoder(bytes.NewReader(stdout.Buf))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&r); err != nil {
 		return "its stdout is not a result {outcome, fields, artifacts}: " + err.Error()
@@ -425,66 +420,4 @@ func (h *Harness) prune(now time.Time) {
 // already, which is not an error worth telling.
 func killGroup(pid int) {
 	_ = syscall.Kill(-pid, syscall.SIGKILL) // the group may be gone already
-}
-
-// filterEnv is env without the variables whose name holds TOKEN, SECRET,
-// PASSWORD or KEY, in any case, unless keep names them.
-func filterEnv(env, keep []string) []string {
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		name, _, _ := strings.Cut(kv, "=")
-		upper := strings.ToUpper(name)
-		secret := strings.Contains(upper, "TOKEN") || strings.Contains(upper, "SECRET") ||
-			strings.Contains(upper, "PASSWORD") || strings.Contains(upper, "KEY")
-		if secret && !slices.Contains(keep, name) {
-			continue
-		}
-		out = append(out, kv)
-	}
-	return out
-}
-
-// headWriter keeps the first max bytes written to it and discards the
-// rest, so the process never blocks on a full pipe; over reports that some
-// were discarded.
-type headWriter struct {
-	max  int
-	buf  []byte
-	over bool
-}
-
-func (w *headWriter) Write(p []byte) (int, error) {
-	room := w.max - len(w.buf)
-	if room > 0 {
-		w.buf = append(w.buf, p[:min(room, len(p))]...)
-	}
-	if len(p) > max(room, 0) {
-		w.over = true
-	}
-	return len(p), nil
-}
-
-// stderrLine is the first line of stderr that is not blank, without control
-// characters, at most 200 bytes of valid UTF-8.
-func stderrLine(stderr []byte) string {
-	var line string
-	for l := range strings.Lines(string(stderr)) {
-		if strings.TrimSpace(l) != "" {
-			line = l
-			break
-		}
-	}
-	line = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, line)
-	if len(line) > stderrLineMax {
-		line = line[:stderrLineMax]
-		for !utf8.ValidString(line) {
-			line = line[:len(line)-1]
-		}
-	}
-	return strings.TrimSpace(line)
 }

@@ -8,20 +8,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/d3vn0mi/sekaisen/host"
+	"github.com/d3vn0mi/sekaisen/internal/proc"
 )
 
 const (
 	// hookStdoutMax is the most a hook may print on stdout.
 	hookStdoutMax = 64 << 10
-	// hookStderrLine is the most of a failed hook's first stderr line its
-	// error carries.
-	hookStderrLine = 200
 )
 
 // hookRequest is what a hook reads on its stdin, as one JSON object.
@@ -149,7 +144,7 @@ func (h *hook) run(ctx context.Context, sc host.StageCtx, key, field string, ans
 	case res.timedOut:
 		return res.stderr, context.Cause(ctx)
 	case res.err != nil:
-		if line := stderrLine(res.stderr); line != "" {
+		if line := proc.StderrLine(res.stderr); line != "" {
 			return res.stderr, fmt.Errorf("%w: %s", res.err, line)
 		}
 		return res.stderr, res.err
@@ -199,29 +194,4 @@ func decodeAnswer(data []byte, field string, answer any) error {
 		return fmt.Errorf("no value for %q", field)
 	}
 	return json.Unmarshal(raw, answer)
-}
-
-// stderrLine is the first line of stderr that is not blank, without control
-// characters, at most 200 bytes of valid UTF-8.
-func stderrLine(stderr []byte) string {
-	var line string
-	for l := range strings.Lines(string(stderr)) {
-		if strings.TrimSpace(l) != "" {
-			line = l
-			break
-		}
-	}
-	line = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, line)
-	if len(line) > hookStderrLine {
-		line = line[:hookStderrLine]
-		for !utf8.ValidString(line) {
-			line = line[:len(line)-1]
-		}
-	}
-	return strings.TrimSpace(line)
 }

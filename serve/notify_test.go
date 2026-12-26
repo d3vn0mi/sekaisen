@@ -349,9 +349,6 @@ func TestNotifyEnvironment(t *testing.T) {
 	if a, _ := os.ReadFile(out + ".args"); strings.TrimSpace(string(a)) != "0" { //nolint:gosec // the test's own temporary file
 		t.Errorf("%s arguments after the script, want 0", a)
 	}
-	if got := filterEnv([]string{"A=1", "MY_KEY=2", "keyring=3", "B=4", "NOEQUALS"}); fmt.Sprint(got) != "[A=1 B=4 NOEQUALS]" {
-		t.Errorf("filterEnv = %v", got)
-	}
 }
 
 // alive reports whether pid runs and is not a zombie.
