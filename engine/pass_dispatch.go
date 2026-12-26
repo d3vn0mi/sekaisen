@@ -377,6 +377,10 @@ func copyInput(in AdmitInput) AdmitInput {
 	in.Holding = slices.Clone(in.Holding)
 	in.Reserved = slices.Clone(in.Reserved)
 	in.Candidates = slices.Clone(in.Candidates)
+	in.Capabilities.LanePools = slices.Clone(in.Capabilities.LanePools)
+	for i := range in.Capabilities.LanePools {
+		in.Capabilities.LanePools[i].Agents = slices.Clone(in.Capabilities.LanePools[i].Agents)
+	}
 	return in
 }
 

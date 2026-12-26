@@ -20,6 +20,9 @@ a new `format` number.
   each read, abort and answer to the harness whose run id it is. Run ids a default harness gave
   before keep reaching it.
 - `adapter/command`: a harness that runs each turn as one run of a command.
+- `adapter.Capabilities.LanePools`: shares a harness's lanes out among groups of agents, which the
+  default scheduler enforces. The router reports one per harness, so a command harness runs at most
+  its `max_concurrent` turns at once and takes none of the gateway's lanes.
 - `engine.Result.Retry`: true on a refusal of a completion or a progress note that lost a race to
   another transaction, so a caller in the same process can make the call again.
 

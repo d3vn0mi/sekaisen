@@ -152,7 +152,7 @@ options themselves.
 | `TokenSecret` | a random secret in memory | What each attempt's completion token is derived from: at least 32 bytes, kept out of the store, the same for every engine on one schema |
 | `CallTimeout` | 30 s | The bound on every harness call and host function, and a third of the lease on a reserved turn |
 | `Concurrency` | 4 | How many calls one tick pass makes at once |
-| `Scheduler` | `scheduler.Default()` | Which submitted agent stage runs start a turn: one working stage run per agent per session key, and no more turns than the harness's `MaxConcurrent` |
+| `Scheduler` | `scheduler.Default()` | Which submitted agent stage runs start a turn: one working stage run per agent per session key, and no more turns than the harness's `MaxConcurrent`, nor than a lane pool's for its agents (`Capabilities.LanePools`) |
 | `NewID` | random ids | Ids for runs (`r_…`) and stage runs (`s_…`) |
 | `OnError` | a line on stderr, prefixed `sekaisen: ` | What the engine could not do and carried on past |
 | `CompletionTools` | `stage_complete` and `stage_progress` | The names of the two completion tools as the agent sees them (`engine.CompletionTools{Complete, Progress}`; an empty one keeps its default): the brief's footer names them, and `StartTurn.Tools` lists them. Each matches `^[A-Za-z0-9_.:-]{1,64}$` and the two differ; `engine.CheckCompletionTools` makes the same check before `New` does |

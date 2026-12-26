@@ -79,6 +79,25 @@ func TestWIPPerSession(t *testing.T) {
 	})
 }
 
+// A lane pool bounds its agents' turns below the harness's lanes: the
+// drafter's pool has one lane of the eight.
+func TestLanePoolFull(t *testing.T) {
+	r := newRig(t, agentSrc(""), nil)
+	caps := fakeharness.DefaultCapabilities()
+	caps.LanePools = []adapter.LanePool{{Agents: []string{"drafter"}, MaxConcurrent: 1}, {MaxConcurrent: 7}}
+	r.h.SetCapabilities(caps)
+	a := r.start(t, "draft", nil)
+	r.advance(t, time.Millisecond)
+	b := r.start(t, "draft", nil)
+	r.tick(t)
+	if got := keys(r); !reflect.DeepEqual(got, []string{a + ":draft:1"}) {
+		t.Fatalf("calls %q", got)
+	}
+	if w := r.live(t, b); w.State != store.StateSubmitted || w.WaitReason != scheduler.LaneFull {
+		t.Errorf("b: %+v", w)
+	}
+}
+
 func TestLaneFull(t *testing.T) {
 	r := newRig(t, agentSrc(""), nil)
 	lanes(r, 1)

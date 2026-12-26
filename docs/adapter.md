@@ -113,6 +113,18 @@ type Capabilities struct {
 	// ReportsRuntime is whether an ended turn's Runtime can be trusted to
 	// name the provider it ran on.
 	ReportsRuntime bool
+	// LanePools, when not empty, share MaxConcurrent out among groups of
+	// agents.
+	LanePools []LanePool
+}
+
+// LanePool is a share of a harness's lanes.
+type LanePool struct {
+	// Agents are the agents whose turns take the pool's lanes; none for
+	// every agent no other pool names.
+	Agents []string
+	// MaxConcurrent is how many of their turns can run at the same time.
+	MaxConcurrent int
 }
 ```
 
@@ -132,6 +144,13 @@ successful read is not picked up. Field by field:
   names none. Leave it empty when the harness has no such notion.
 - `AgentTools`, when set, lets the host verify that an agent holds the completion tools; the engine
   does not call it.
+- `LanePools`, when not empty, shares the lanes out: the default scheduler starts at most a pool's
+  `MaxConcurrent` turns of its agents at once, as well as at most `MaxConcurrent` in all. An agent is
+  in the first pool that names it, else in the first pool that names no agent, else in none. A
+  harness over several harnesses reports a pool for each, so each keeps its own lanes. A stage run
+  refused because its pool is full waits with the reason `lane_full`, as one refused because every
+  lane is taken. A scheduler of the host's own sees the pools in `AdmitInput.Capabilities` and
+  enforces them only if it reads them.
 - `ReportsRuntime` says whether the `Runtime` of an ended turn names the provider it really ran on.
   A pipeline with `providers: subscription` or `providers: allow` is judged on that provider, so on a
   harness that reports `false` the checks report it as an error and `Engine.StartRun` refuses it,
@@ -258,8 +277,9 @@ type RunOutcome struct {
   person and calls `Engine.AnswerTurn`, which reads the turn, refuses the answer unless the turn
   still asks the question the log holds, gives it to `Responder.Respond` and, once that returned
   without an error, moves the stage run back to `working`. An engine gives one answer to a turn
-  at a time: another `AnswerTurn` for it meanwhile is refused, so `Respond` is never called twice
-  at once for one turn by one engine. Keep `Question` stable while the turn
+  at a time: another `AnswerTurn` for it meanwhile is refused until the first `Respond` returns,
+  even one past the call timeout, so `Respond` is never called twice at once for one turn by one
+  engine. Keep `Question` stable while the turn
   waits on the same question. A turn read as running again
   moves back too, as answered outside sekaisen. The attempt's deadline keeps running while the turn
   waits; a turn that ends while it waits is never continued or paused (see "Turns that wait for a
@@ -522,7 +542,8 @@ an agent to the name of the harness that runs it. The router sends:
 
 It implements `Aborter` and `Responder`: a harness that does not answers `AbortTurn` with false and
 refuses `Respond`. Its capabilities merge the harnesses': the longest `TurnCap`, the sum of
-`MaxConcurrent` (one pool of lanes; `scheduler` bounds each agent), `CanAbort` when any can,
+`MaxConcurrent`, shared out in a `LanePool` per harness (its agents, and the default's for every
+other agent) so each harness keeps its own lanes, `CanAbort` when any can,
 `ReportsRuntime` only when all do, the default's `SubscriptionProvider`, and an `AgentTools` that
 asks the agent's harness.
 

@@ -31,6 +31,21 @@ type Capabilities struct {
 	// name the provider it ran on. A pipeline whose provider policy is not
 	// fleet cannot be held to its policy without it, so it is refused.
 	ReportsRuntime bool
+	// LanePools, when not empty, share MaxConcurrent out among groups of
+	// agents, as a harness over several harnesses does: an agent's turns
+	// take at most its pool's lanes at once, as well as at most
+	// MaxConcurrent in all. An agent is in the first pool that names it,
+	// else in the first pool that names no agent, else in none.
+	LanePools []LanePool
+}
+
+// LanePool is a share of a harness's lanes.
+type LanePool struct {
+	// Agents are the agents whose turns take the pool's lanes; none for
+	// every agent no other pool names.
+	Agents []string
+	// MaxConcurrent is how many of their turns can run at the same time.
+	MaxConcurrent int
 }
 
 // StartTurn asks the harness to run one turn.

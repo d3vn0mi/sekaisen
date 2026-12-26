@@ -100,9 +100,14 @@ func (r *Router) forRun(runID string) (adapter.Harness, string, string) {
 }
 
 // Capabilities merges the harnesses': the longest turn cap, the sum of the
-// lanes, an abort when any can, a runtime report only when every one
-// reports it, and the default's subscription provider. AgentTools asks the
-// agent's harness; it is nil when no harness can tell.
+// lanes, shared out in a lane pool per harness (its agents, the default's
+// for every other agent, each with the harness's MaxConcurrent), an abort
+// when any can, a runtime report only when every one reports it, and the
+// default's subscription provider. AgentTools asks the agent's harness; it
+// is nil when no harness can tell. A harness's own lane pools are not
+// kept, and a pool follows the agents' mapping now: a turn a harness runs
+// for an agent mapped elsewhere since counts in the agent's new pool. A
+// harness with no lanes (MaxConcurrent 0) never starts its agents' turns.
 func (r *Router) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
 	caps, err := r.def.Capabilities(ctx)
 	if err != nil {
@@ -110,10 +115,17 @@ func (r *Router) Capabilities(ctx context.Context) (adapter.Capabilities, error)
 	}
 	tools := map[string]func(context.Context, string) ([]string, error){"": caps.AgentTools}
 	anyTools := caps.AgentTools != nil
+	rest := adapter.LanePool{MaxConcurrent: caps.MaxConcurrent}
+	caps.LanePools = nil
 	for _, name := range r.names {
 		c, err := r.backends[name].Capabilities(ctx)
 		if err != nil {
 			return adapter.Capabilities{}, fmt.Errorf("route: harness %s: %w", name, err)
+		}
+		// A harness that runs no agent, kept so its run ids still reach it,
+		// gets no pool: one naming no agent would be every other agent's.
+		if agents := r.agentsOf(name); len(agents) > 0 {
+			caps.LanePools = append(caps.LanePools, adapter.LanePool{Agents: agents, MaxConcurrent: c.MaxConcurrent})
 		}
 		caps.TurnCap = max(caps.TurnCap, c.TurnCap)
 		caps.MaxConcurrent += c.MaxConcurrent
@@ -122,6 +134,7 @@ func (r *Router) Capabilities(ctx context.Context) (adapter.Capabilities, error)
 		tools[name] = c.AgentTools
 		anyTools = anyTools || c.AgentTools != nil
 	}
+	caps.LanePools = append(caps.LanePools, rest)
 	caps.AgentTools = nil
 	if anyTools {
 		caps.AgentTools = func(ctx context.Context, agent string) ([]string, error) {
@@ -133,6 +146,18 @@ func (r *Router) Capabilities(ctx context.Context) (adapter.Capabilities, error)
 		}
 	}
 	return caps, nil
+}
+
+// agentsOf is the agents the harness name runs, sorted.
+func (r *Router) agentsOf(name string) []string {
+	var agents []string
+	for agent, n := range r.agents {
+		if n == name {
+			agents = append(agents, agent)
+		}
+	}
+	slices.Sort(agents)
+	return agents
 }
 
 // OpenSession opens the session on the agent's harness.

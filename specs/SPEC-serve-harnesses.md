@@ -115,7 +115,8 @@ One JSON object and a newline on stdin:
 - `TurnCap` is the longest of the backends'; the router cuts each turn's cap to its own backend's.
 - `MaxConcurrent` is the sum of the backends'. The scheduler counts lanes in one pool, and
   `scheduler.wip` bounds an agent only within one session, so nothing bounds one backend's turns
-  across runs beyond the pool; the documentation says so.
+  across runs beyond the pool; the documentation says so. (Later: the router reports a lane pool
+  per backend, `adapter.Capabilities.LanePools`, which the scheduler enforces.)
 - `CanAbort` is true if any backend can abort.
 - `ReportsRuntime` is true only if every backend reports it. The command harness does not report it,
   so pipelines whose provider policy is not `fleet` stay refused, as with the OpenClaw adapter today.
@@ -208,4 +209,5 @@ One JSON object and a newline on stdin:
    can match.
 3. Lanes are pooled; a backend's own share is not enforced. Refusing a start when a backend is
    full would turn into a `turn_start_failed` on every tick; per-backend lanes are out of scope.
+   (Done later in the scheduler, through lane pools, so no start is refused.)
 4. The gateway stays required, to keep this step to one new backend.

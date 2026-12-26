@@ -115,7 +115,7 @@ harnesses:
 | `harnesses.<name>.agents` | required | The agents whose turns it runs; at least one, none empty, none in `gateway.agents` or in another harness |
 | `harnesses.<name>.stdout` | `ignore` | `ignore`, or `result` to complete the stage with the result the command prints |
 | `harnesses.<name>.turn_cap` | `90m` | The longest turn; a stage's `turns.cap`, when shorter, applies |
-| `harnesses.<name>.max_concurrent` | `1` | The lanes it adds to the one pool the engine shares out; it does not bound the harness's own turns |
+| `harnesses.<name>.max_concurrent` | `1` | How many of its turns run at once; they take none of the gateway's lanes |
 | `harnesses.<name>.dir` | `/` | The turns' working folder, an absolute path that exists |
 | `harnesses.<name>.pass_env` | none | Variables kept in the command's environment although their name holds `TOKEN`, `SECRET`, `PASSWORD` or `KEY` |
 
@@ -572,12 +572,14 @@ with anything left in it when the process exits. Its working folder is `dir`. `s
 turn's end as `command turn ended`, with the harness, the turn's key, the ending and the error; it
 never logs what the command printed. It keeps the first 2 KiB of its stderr.
 
-The engine has one pool of lanes: `max_concurrent` adds to the gateway's 8, and every turn, the
-gateway's or a command's, takes a lane from that pool. Nothing bounds how many turns one command
-harness runs at once beyond the pool: with the gateway's 8 lanes and `max_concurrent: 1`, nine runs
-that reach a command agent's stage together start nine processes. `scheduler.wip` bounds an agent
-within one session, and a `run` session is its run's own, so it does not bound an agent across runs.
-A command that cannot run twice at once must refuse or queue a second turn itself (a lock file, say).
+Each harness keeps its own lanes: a command harness runs at most `max_concurrent` turns at once, and
+the gateway at most its 8, whatever the other is doing. With `max_concurrent: 1`, nine runs that reach
+a command agent's stage together start one process; the other eight wait as `lane_full` and start
+one by one as turns end. A turn that ended while its process may still run keeps its lane meanwhile.
+A stage that waits for a full harness's lane is recorded as waiting with `lane_full`, as one that
+waits for every lane is. Each tick reads at most the first 1000 stage runs that wait, so a gateway
+agent's stage queued behind more than 1000 stages of a full command harness waits until some of
+those start, as it would behind a full gateway.
 A command turn takes no answer (`sekaisen answer`) and reports no runtime. A supervisor's notes reach
 it in the brief, as they reach a gateway agent.
 

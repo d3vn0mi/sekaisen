@@ -135,6 +135,11 @@ func TestCapabilitiesMerge(t *testing.T) {
 	if caps.TurnCap != 2*time.Hour || caps.MaxConcurrent != 10 || !caps.CanAbort || caps.SubscriptionProvider != "sub" || caps.ReportsRuntime {
 		t.Errorf("caps %+v", caps)
 	}
+	// Each harness keeps its own lanes: a pool per named harness, and the
+	// default's for every other agent.
+	if want := []adapter.LanePool{{Agents: []string{"checker"}, MaxConcurrent: 2}, {MaxConcurrent: 8}}; !reflect.DeepEqual(caps.LanePools, want) {
+		t.Errorf("lane pools %+v, want %+v", caps.LanePools, want)
+	}
 	if tools, err := caps.AgentTools(ctx, "builder"); err != nil || !reflect.DeepEqual(tools, []string{"gw-tool"}) {
 		t.Errorf("builder's tools %q, %v", tools, err)
 	}
@@ -254,5 +259,24 @@ func TestStartTurnWithoutCapabilities(t *testing.T) {
 	}
 	if _, err := r.StartTurn(context.Background(), adapter.StartTurn{Agent: "a"}); err == nil || err.Error() != `route: the capabilities of agent "a"'s harness: not connected` {
 		t.Errorf("err %v", err)
+	}
+}
+
+// A harness that runs no agent, kept so its run ids still reach it, takes
+// no lanes from the default's agents.
+func TestBackendWithoutAgentsHasNoPool(t *testing.T) {
+	r, err := route.New(route.Options{
+		Default:  &backend{caps: adapter.Capabilities{MaxConcurrent: 8}},
+		Backends: map[string]adapter.Harness{"old": &backend{caps: adapter.Capabilities{MaxConcurrent: 1}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps, err := r.Capabilities(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []adapter.LanePool{{MaxConcurrent: 8}}; !reflect.DeepEqual(caps.LanePools, want) {
+		t.Errorf("lane pools %+v, want %+v", caps.LanePools, want)
 	}
 }

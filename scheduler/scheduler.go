@@ -1,8 +1,8 @@
 // Package scheduler decides which submitted agent stage runs start a turn
 // next: at most wip(agent) working stage runs per agent per session key,
-// never more turns in flight than the harness's MaxConcurrent, in the
-// admission order the engine passes (run priority, higher first, then
-// first in, first out).
+// never more turns in flight than the harness's MaxConcurrent, nor than a
+// lane pool's for the agents in it, in the admission order the engine
+// passes (run priority, higher first, then first in, first out).
 //
 // Pauses are not the scheduler's: the engine applies usage-limit pauses and
 // deadlines before it asks, so no scheduler can admit past a pause.
@@ -114,8 +114,9 @@ type session struct{ agent, key string }
 
 // Admit refuses a candidate with the first reason that applies: its agent
 // has its work limit of stage runs on the session key, or the lanes taken
-// reach the harness's MaxConcurrent. A refused candidate does not stop
-// later ones. Stage runs are counted by id, so one listed twice, or both
+// reach the harness's MaxConcurrent, or those its agent's lane pool's
+// turns take reach the pool's (adapter.Capabilities.LanePools). A refused
+// candidate does not stop later ones. Stage runs are counted by id, so one listed twice, or both
 // working and reserved, counts once, and a candidate's own entry never
 // counts against it. A candidate that is itself reserved is admitted with
 // no check at all: it already holds its lane and session slot, so
@@ -123,6 +124,17 @@ type session struct{ agent, key string }
 // with no turn ever sent.
 func (r rules) Admit(in AdmitInput) []Verdict {
 	lanes := map[string]bool{}
+	pool := poolOf(in.Capabilities.LanePools)
+	pooled := make([]map[string]bool, len(in.Capabilities.LanePools))
+	for i := range pooled {
+		pooled[i] = map[string]bool{}
+	}
+	lane := func(s Slot) {
+		lanes[s.StageRun.ID] = true
+		if p := pool(s.Agent); p >= 0 {
+			pooled[p][s.StageRun.ID] = true
+		}
+	}
 	sessions := map[session]map[string]bool{}
 	take := func(s Slot) {
 		k := session{s.Agent, s.SessionKey}
@@ -134,14 +146,14 @@ func (r rules) Admit(in AdmitInput) []Verdict {
 	for _, rows := range [][]Slot{in.Working, in.Holding} {
 		for _, s := range rows {
 			if HoldsLane(s.StageRun, in.Now, in.Capabilities) {
-				lanes[s.StageRun.ID] = true
+				lane(s)
 			}
 		}
 	}
 	reserved := map[string]bool{}
 	for _, s := range in.Reserved {
 		reserved[s.StageRun.ID] = true
-		lanes[s.StageRun.ID] = true
+		lane(s)
 		take(s)
 	}
 	for _, s := range in.Working {
@@ -164,18 +176,50 @@ func (r rules) Admit(in AdmitInput) []Verdict {
 		if lanes[id] {
 			inLanes--
 		}
+		poolFull := false
+		if p := pool(c.Agent); p >= 0 {
+			inPool := len(pooled[p])
+			if pooled[p][id] {
+				inPool--
+			}
+			poolFull = inPool >= in.Capabilities.LanePools[p].MaxConcurrent
+		}
 		switch {
 		case inSession >= r.limit(c.Agent):
 			out[i] = Verdict{StageRunID: id, Reason: WIPReason(c.Agent)}
-		case inLanes >= in.Capabilities.MaxConcurrent:
+		case inLanes >= in.Capabilities.MaxConcurrent, poolFull:
 			out[i] = Verdict{StageRunID: id, Reason: LaneFull}
 		default:
 			out[i] = Verdict{StageRunID: id, Admit: true}
-			lanes[id] = true
+			lane(c.Slot)
 			take(c.Slot)
 		}
 	}
 	return out
+}
+
+// poolOf returns the index in pools of an agent's lane pool: the first
+// that names it, else the first that names no agent; -1 for none, and for
+// a stage run the engine could not describe, whose agent is "".
+func poolOf(pools []adapter.LanePool) func(agent string) int {
+	rest := slices.IndexFunc(pools, func(p adapter.LanePool) bool { return len(p.Agents) == 0 })
+	named := map[string]int{}
+	for i, p := range pools {
+		for _, agent := range p.Agents {
+			if _, ok := named[agent]; !ok {
+				named[agent] = i
+			}
+		}
+	}
+	return func(agent string) int {
+		if i, ok := named[agent]; ok {
+			return i
+		}
+		if agent == "" {
+			return -1
+		}
+		return rest
+	}
 }
 
 // HoldsLane reports whether a stage run holds a harness lane: it is

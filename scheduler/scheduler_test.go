@@ -203,6 +203,58 @@ func TestLaneCap(t *testing.T) {
 	check(t, "fair", got, waits, []string{"a", "c"}, refused("b", "wip:drafter"))
 }
 
+// Lane pools share the harness's lanes out: an agent's turns take at most
+// its pool's lanes, as well as at most the harness's.
+func TestLanePools(t *testing.T) {
+	pooled := caps
+	pooled.MaxConcurrent = 3
+	pooled.LanePools = []adapter.LanePool{{Agents: []string{"checker"}, MaxConcurrent: 1}, {MaxConcurrent: 2}}
+	checker := func(id string) Slot { return on(slot(id, "r"+id), "checker", "run:r"+id+":checker") }
+	got, waits := admit(t, Default(), AdmitInput{Capabilities: pooled,
+		Candidates: cands(checker("a"), checker("b"), slot("c", "rc"), slot("d", "rd"), slot("e", "re"))})
+	check(t, "two pools", got, waits, []string{"a", "c", "d"}, refused("b", LaneFull), refused("e", LaneFull))
+
+	// A working, held or reserved turn takes its own pool's lane.
+	held := checker("h")
+	held.StageRun.State, held.StageRun.DispatchedAt, held.StageRun.AdapterRunID = store.StateCompleted, t0, "turn-h"
+	for name, in := range map[string]AdmitInput{
+		"working":  {Working: []Slot{working(checker("w"))}},
+		"held":     {Holding: []Slot{held}},
+		"reserved": {Reserved: []Slot{checker("v")}},
+	} {
+		in.Capabilities = pooled
+		in.Candidates = cands(checker("a"), slot("c", "rc"))
+		got, waits = admit(t, Default(), in)
+		check(t, name, got, waits, []string{"c"}, refused("a", LaneFull))
+	}
+
+	// A reservation the engine cannot describe (no agent) takes a lane of
+	// the harness's, none of a pool's.
+	unknown := slot("u", "ru")
+	unknown.Agent, unknown.SessionKey = "", ""
+	got, waits = admit(t, Default(), AdmitInput{Capabilities: pooled, Reserved: []Slot{unknown},
+		Candidates: cands(slot("c", "rc"), slot("d", "rd"), slot("e", "re"))})
+	check(t, "an unknown reservation", got, waits, []string{"c", "d"}, refused("e", LaneFull))
+	pooled.MaxConcurrent = 8
+	got, waits = admit(t, Default(), AdmitInput{Capabilities: pooled, Reserved: []Slot{unknown},
+		Candidates: cands(slot("c", "rc"), slot("d", "rd"), slot("e", "re"))})
+	check(t, "an unknown reservation, lanes to spare", got, waits, []string{"c", "d"}, refused("e", LaneFull))
+	pooled.MaxConcurrent = 3
+
+	// A candidate's own entry in its pool never refuses it.
+	self := checker("a")
+	self.StageRun.AbortRunID = "turn-old"
+	got, waits = admit(t, Default(), AdmitInput{Capabilities: pooled, Holding: []Slot{self}, Candidates: cands(self)})
+	check(t, "its own entry", got, waits, []string{"a"})
+
+	// An agent no pool names, with no pool for the rest, takes only the
+	// harness's lanes.
+	pooled.LanePools = pooled.LanePools[:1]
+	got, waits = admit(t, Default(), AdmitInput{Capabilities: pooled,
+		Candidates: cands(slot("c", "rc"), slot("d", "rd"), slot("e", "re"), slot("f", "rf"))})
+	check(t, "no rest pool", got, waits, []string{"c", "d", "e"}, refused("f", LaneFull))
+}
+
 func TestHoldingTakesALane(t *testing.T) {
 	one := caps
 	one.MaxConcurrent = 1
