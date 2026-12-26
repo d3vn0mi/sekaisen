@@ -391,7 +391,9 @@ copied <n> runs, <n> stage runs, <n> transitions, <n> gates, <n> limits, <n> def
 
 A row's version number, a stage run's insert order number and a transition's id are the destination's
 own, in the source's order. Times are kept to the millisecond when the destination is SQLite, which
-keeps no finer time.
+keeps no finer time, so runs or stage runs created within one millisecond (by a writer other than the
+engine, which keeps milliseconds too) may list in another order in the copy; each row is compared
+with the source row of its id.
 
 A password in either connection string is refused, as above, naming `--from` or `--to`. `--from-schema`
 or `--from-owner` with a `sqlite:` source, `--to-schema` with a `sqlite:` destination, and `--from` and
@@ -400,7 +402,8 @@ database on one server however the connection string is spelled) are usage error
 destination that holds runs or pauses is
 `<to>: error store the destination holds runs or scheduler pauses; copy-store writes only to an empty store`,
 exit 1, and is not changed; a store that cannot be opened, read or written is
-`<from or to>: error store <why>`, exit 1, where `<from or to>` is the schema's name or the SQLite path.
+`<from or to>: error store <why>`, exit 1, where `<from or to>` is the schema's name or the SQLite path;
+when both sides are PostgreSQL schemas of one name, the name is followed by ` (--from)` or ` (--to)`.
 No row is written when it exits 1. A destination that did not exist is created before the copy is
 written, so a copy that fails then leaves it created, empty and bound to the source's harness: run the
 copy again into it, or remove it before copying a store with another harness.

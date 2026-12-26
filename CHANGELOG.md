@@ -37,7 +37,9 @@ a new `format` number.
   the store again every second, the same way on PostgreSQL and SQLite.
 - `sekaisen copy-store --from <store> --to <store>`: copies every run, stage run, gate, transition,
   scheduler pause and pinned definition of one store into an empty one, PostgreSQL to SQLite or SQLite
-  to PostgreSQL, in one transaction checked against the source before it commits.
+  to PostgreSQL, in one transaction checked against the source before it commits. Each row is
+  compared with the source row of its key, so rows created within one millisecond copy into SQLite
+  too, and when both sides are PostgreSQL schemas of one name its errors name the side.
 - `Harness()` on `*pgstore.Store` and `*sqlitestore.Store`: the harness a schema or file is bound to.
 - `pgstore.ErrNotCreated` and `sqlitestore.ErrNotCreated`: `Attach` and `Inspect` on a schema or file
   that does not exist or holds no sekaisen tables return an error that matches it.

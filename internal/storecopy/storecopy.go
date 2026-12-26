@@ -225,25 +225,23 @@ func writeTx(ctx context.Context, tx store.Tx, s *Snapshot) error {
 }
 
 // diff names the first row and field where b does not hold what a holds,
-// or is "" when it holds all of it.
+// or is "" when it holds all of it. Rows are matched by their key, not by
+// their place in a listing: times are kept to the millisecond in SQLite, so
+// rows another writer created within one millisecond may list in another
+// order there. Transitions are matched in order, by ID across the store,
+// which the destination numbers in the source's order.
 func diff(a, b *Snapshot) string {
 	if ca, cb := a.Counts(), b.Counts(); ca != cb {
 		return fmt.Sprintf("the destination holds %+v, the source %+v", cb, ca)
 	}
-	for i := range a.defs {
-		if f := field(a.defs[i], b.defs[i]); f != "" {
-			return fmt.Sprintf("definition %s %s: %s", a.defs[i].PipelineID, a.defs[i].Hash, f)
-		}
+	if d := diffRows(a.defs, b.defs, func(d store.Definition) string { return "definition " + d.PipelineID + " " + d.Hash }); d != "" {
+		return d
 	}
-	for i := range a.runs {
-		if f := field(a.runs[i], b.runs[i]); f != "" {
-			return fmt.Sprintf("run %s: %s", a.runs[i].ID, f)
-		}
+	if d := diffRows(a.runs, b.runs, func(r store.Run) string { return "run " + r.ID }); d != "" {
+		return d
 	}
-	for i := range a.stageRuns {
-		if f := field(a.stageRuns[i], b.stageRuns[i]); f != "" {
-			return fmt.Sprintf("stage run %s: %s", a.stageRuns[i].ID, f)
-		}
+	if d := diffRows(a.stageRuns, b.stageRuns, func(sr store.StageRun) string { return "stage run " + sr.ID }); d != "" {
+		return d
 	}
 	// InsertSeq is the store's own, but its order is not: some reads take
 	// the first inserted row.
@@ -259,14 +257,27 @@ func diff(a, b *Snapshot) string {
 			return fmt.Sprintf("transition %d (run %s, %s): %s", i+1, t.RunID, t.Event, f)
 		}
 	}
-	for i := range a.gates {
-		if f := field(a.gates[i], b.gates[i]); f != "" {
-			return fmt.Sprintf("gate of stage run %s: %s", a.gates[i].StageRunID, f)
-		}
+	if d := diffRows(a.gates, b.gates, func(g store.Gate) string { return "gate of stage run " + g.StageRunID }); d != "" {
+		return d
 	}
-	for i := range a.limits {
-		if f := field(a.limits[i], b.limits[i]); f != "" {
-			return fmt.Sprintf("limit %s %s: %s", a.limits[i].Scope, a.limits[i].Key, f)
+	return diffRows(a.limits, b.limits, func(l store.Limit) string { return "limit " + l.Scope + " " + l.Key })
+}
+
+// diffRows names the first row of a, in a's order, that b does not hold or
+// holds with another value, with the field that differs; rows are matched
+// by name, which also names them in the result. a and b hold as many rows.
+func diffRows[T any](a, b []T, name func(T) string) string {
+	byName := make(map[string]T, len(b))
+	for _, row := range b {
+		byName[name(row)] = row
+	}
+	for _, row := range a {
+		other, ok := byName[name(row)]
+		if !ok {
+			return name(row) + ": not in the destination"
+		}
+		if f := field(row, other); f != "" {
+			return name(row) + ": " + f
 		}
 	}
 	return ""

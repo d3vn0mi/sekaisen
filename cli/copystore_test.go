@@ -199,6 +199,21 @@ func TestCopyStoreFailures(t *testing.T) {
 		"--to-schema", "copy"); r.code != 1 || r.out != "" || !strings.HasPrefix(r.err, "copy: error store ") {
 		t.Errorf("a PostgreSQL destination that cannot be reached: %+v", r)
 	}
+	// Two PostgreSQL schemas of one name, on two servers: each line names
+	// its side too.
+	unreachable := "host=127.0.0.1 port=1 dbname=d user=u sslmode=disable connect_timeout=1"
+	if r := cliWith(t, o, "copy-store", "--from", memDSN, "--to", unreachable); r.code != 1 || r.out != "" ||
+		!strings.HasPrefix(r.err, "sekaisen (--to): error store ") {
+		t.Errorf("a destination schema named as the source's: %+v", r)
+	}
+	if r := cliWith(t, Options{}, "copy-store", "--from", strings.Replace(unreachable, "port=1", "port=2", 1), "--to", unreachable); r.code != 1 || r.out != "" ||
+		!strings.HasPrefix(r.err, "sekaisen (--from): error store ") {
+		t.Errorf("a source schema named as the destination's, that cannot be reached: %+v", r)
+	}
+	if r := cliWith(t, plain, "copy-store", "--from", memDSN, "--to", unreachable); r.code != 1 || r.out != "" ||
+		r.err != "sekaisen (--from): error store the source does not say which harness it is bound to\n" {
+		t.Errorf("a source schema named as the destination's: %+v", r)
+	}
 }
 
 // PostgreSQL to SQLite and back to a new schema: status reads the same runs

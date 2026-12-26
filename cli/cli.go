@@ -44,6 +44,9 @@ type StoreFlags struct {
 	DSN    string // --store
 	Schema string // --schema; "sekaisen" when absent
 	Owner  string // --owner; "" when absent
+	// side, when set, follows the schema's name in an error line, as
+	// copy-store's two schemas of one name need.
+	side string
 }
 
 // usage is the text of sekaisen --help.

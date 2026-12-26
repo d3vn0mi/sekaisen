@@ -346,3 +346,53 @@ func TestEngineCarriesOnFromACopy(t *testing.T) {
 type defs struct{ l *format.Loaded }
 
 func (d defs) Current(id string) (*format.Loaded, bool) { return d.l, id == d.l.Def.ID }
+
+// Rows another writer created within one millisecond, in an order their ids
+// do not follow: SQLite keeps milliseconds, so the copy lists them in
+// another order, and holds the same rows all the same.
+func TestCopySubMillisecondTies(t *testing.T) {
+	src, dst := memstore.New(), openSQLite(t)
+	base := copytest.MS(1_700_000_000_000)
+	copytest.InTx(t, src, func(ctx context.Context, tx store.Tx) error {
+		if err := tx.PutDefinition(ctx, store.Definition{PipelineID: "p", Hash: "h", Version: 1, Source: []byte("format: 1\n"), LoadedAt: base}); err != nil {
+			return err
+		}
+		for _, r := range []store.Run{
+			{ID: "ra", PipelineID: "p", DefHash: "h", Inputs: []byte(`{}`), Status: store.RunWorking, CreatedAt: base.Add(700 * time.Microsecond), UpdatedAt: base},
+			{ID: "rb", PipelineID: "p", DefHash: "h", Inputs: []byte(`{}`), Status: store.RunWorking, CreatedAt: base.Add(300 * time.Microsecond), UpdatedAt: base},
+		} {
+			if _, err := tx.InsertRun(ctx, r); err != nil {
+				return err
+			}
+		}
+		for _, sr := range []store.StageRun{
+			{ID: "sa", RunID: "ra", Stage: "s", Attempt: 1, State: store.StateSubmitted, CreatedAt: base.Add(900 * time.Microsecond)},
+			{ID: "sb", RunID: "rb", Stage: "s", Attempt: 1, State: store.StateSubmitted, CreatedAt: base.Add(100 * time.Microsecond)},
+		} {
+			if _, err := tx.InsertStageRun(ctx, sr, store.InsertOptions{}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if got := copyOf(t, src, dst); got.Runs != 2 || got.StageRuns != 2 {
+		t.Errorf("counts %+v", got)
+	}
+}
+
+func TestDiffMatchesRowsByKey(t *testing.T) {
+	a := &Snapshot{runs: []store.Run{{ID: "x"}, {ID: "y"}}}
+	b := &Snapshot{runs: []store.Run{{ID: "y"}, {ID: "x"}}}
+	if got := diff(a, b); got != "" {
+		t.Errorf("the same runs in another order: diff = %q", got)
+	}
+	b.runs[0].ID = "z"
+	if got := diff(a, b); got != "run y: not in the destination" {
+		t.Errorf("diff = %q", got)
+	}
+	c := &Snapshot{limits: []store.Limit{{Scope: "provider", Key: "k", Reason: "a"}}}
+	d := &Snapshot{limits: []store.Limit{{Scope: "provider", Key: "k", Reason: "b"}}}
+	if got := diff(c, d); got != "limit provider k: Reason" {
+		t.Errorf("diff = %q", got)
+	}
+}

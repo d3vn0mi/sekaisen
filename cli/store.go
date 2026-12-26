@@ -59,6 +59,9 @@ func storeFlags(p parsedArgs) (f StoreFlags, pgOnly, given bool) {
 // lines start with its file path instead): the schema's name,
 // never the connection string, which can carry a host name and credentials.
 func storePrefix(f StoreFlags) string {
+	if f.side != "" {
+		return f.Schema + " (" + f.side + "): error store "
+	}
 	return f.Schema + ": error store "
 }
 

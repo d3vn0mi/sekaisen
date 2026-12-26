@@ -77,6 +77,11 @@ func CopyStore(ctx context.Context, args []string, std IO, o Options) int {
 	case sameStore(fromSQLite, fromPath, toSQLite, toPath, from, to):
 		return c.usageError("sekaisen: --from and --to name the same store")
 	}
+	// Two PostgreSQL schemas of one name, on two servers or databases:
+	// each line names its side as well.
+	if !fromSQLite && !toSQLite && from.Schema == to.Schema {
+		from.side, to.side = "--from", "--to"
+	}
 	for _, side := range []struct {
 		flag     string
 		f        StoreFlags
@@ -153,7 +158,8 @@ func sameStore(fromSQLite bool, fromPath string, toSQLite bool, toPath string, f
 }
 
 // sidePrefix starts each line about one side: its SQLite path, or its
-// schema's name, never the connection string.
+// schema's name, never the connection string, followed by the side's flag
+// when both sides are schemas of one name.
 func sidePrefix(f StoreFlags, isSQLite bool, path string) string {
 	if isSQLite {
 		return path + ": error store "
