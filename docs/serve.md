@@ -277,8 +277,10 @@ who asked, not who may ask. A reload writes no transition; its actor is in the l
   without words. The answer is refused when the turn has asked something else since, so an answer
   read for one question never reaches another, even one the agent asked to catch it. Before it is
   given, the engine reads the turn from the harness, and refuses the answer when the turn no longer
-  waits or asks something other than the question the log holds. A harness that cannot take an
-  answer refuses it too: the OpenClaw adapter is one.
+  waits or asks something other than the question the log holds. While one answer to a turn is
+  being given, another to the same turn is refused, so two operators answering at once never both
+  reach the harness. A harness that cannot take an answer refuses it too: the OpenClaw adapter is
+  one.
 - A body is one JSON object of at most 1 MiB, with no field the call does not take.
 - Stage runs show no token hash and no harness session or turn key.
 

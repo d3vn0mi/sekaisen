@@ -489,3 +489,44 @@ func TestAnswerTurnRespondTimesOut(t *testing.T) {
 		t.Errorf("%d answers recorded", n)
 	}
 }
+
+// Two answers to one question at once: the harness is given the first, and
+// the second is refused before it reaches the harness.
+func TestAnswerTurnOneAtATime(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	id, live := askedRun(t, r, "Which branch?")
+	inside, release := make(chan struct{}), make(chan struct{})
+	r.h.OnRespond(func(context.Context, string, string) error {
+		close(inside)
+		<-release
+		r.h.SetOutcome("fr_1", adapter.RunOutcome{State: adapter.StateRunning})
+		return nil
+	})
+	first := make(chan error, 1)
+	go func() {
+		first <- r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "ann", Text: "main", Question: ptr("Which branch?")})
+	}()
+	<-inside
+	err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "bob", Text: "dev", Question: ptr("Which branch?")})
+	if !errors.Is(err, ErrTurn) || err.Error() != "another answer to this turn is being sent; read its question again" {
+		t.Errorf("the second answer: %v", err)
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatalf("the first answer: %v", err)
+	}
+	if got := r.h.Answers(); len(got) != 1 || got[0].Text != "main" {
+		t.Errorf("the harness was given %+v", got)
+	}
+	if n := count(r.events(t, id), "turn_input_given"); n != 1 {
+		t.Errorf("%d answers recorded", n)
+	}
+	// Once the first is sent, the turn takes an answer again when it asks.
+	r.h.SetOutcome("fr_1", asking("Merge now?"))
+	r.tick(t)
+	r.h.OnRespond(nil)
+	if err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "bob", Text: "yes", Question: ptr("Merge now?")}); err != nil {
+		t.Errorf("an answer to the next question: %v", err)
+	}
+}

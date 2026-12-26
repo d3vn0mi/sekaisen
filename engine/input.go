@@ -44,7 +44,9 @@ type TurnAnswer struct {
 // answerer, an empty answer or one over 64 KiB wraps ErrInvalid; a stage
 // run the store does not hold wraps ErrUnknownRun; a stage run that is not
 // an agent's turn waiting on a person, a harness that cannot take an
-// answer, and a turn that moved on while the answer was sent wrap ErrTurn.
+// answer, an answer while another to the same stage run is being sent
+// through this engine, and a turn that moved on while the answer was sent
+// wrap ErrTurn.
 // The answer goes only to the question the log holds: one given for
 // another question (a.Question), or a turn the harness reports asking
 // something else or no longer waiting, is refused with ErrTurn before the
@@ -80,6 +82,13 @@ func (e *Engine) AnswerTurn(ctx context.Context, a TurnAnswer) error {
 	if !ok {
 		return refuse(ErrTurn, "the harness cannot take an answer")
 	}
+	// One answer at a time per stage run, within this engine: two operators
+	// answering at once would otherwise both pass the read below and both
+	// reach the harness. Two engines on one store are not held apart here.
+	if _, busy := e.answering.LoadOrStore(sr.ID, true); busy {
+		return refuse(ErrTurn, "another answer to this turn is being sent; read its question again")
+	}
+	defer e.answering.Delete(sr.ID)
 	if err := e.stillAsks(ctx, sr, asked); err != nil {
 		return err
 	}

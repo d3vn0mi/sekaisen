@@ -127,6 +127,10 @@ type Engine struct {
 	abortMu  sync.Mutex
 	aborting map[string]bool
 
+	// answering holds the stage runs an answer is being sent to now, by id:
+	// a second answer to one of them is refused, not sent.
+	answering sync.Map
+
 	// capReported is whether the agent pass last went past its page cap,
 	// and said so.
 	capReported atomic.Bool
