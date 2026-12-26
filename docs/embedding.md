@@ -7,9 +7,11 @@ ideas behind it are in [the design](design.md), the harness interface in [the ad
 reference](adapter.md), the PostgreSQL store in [the store](store.md), and the commands that read the
 same store in [the CLI](cli.md).
 
-A host whose pipelines need no Go functions of its own (agent stages, operator gates, waits and
-ends) and whose agents run on OpenClaw need not write one: [`sekaisen serve`](serve.md) is such a
-host, configured by a file, with a control socket for the operators.
+Most pipelines need no host of their own: [`sekaisen serve`](serve.md) is a ready-made one,
+configured by a file, with a control socket for the operators. It runs a check, an action or a poll
+gate's fact as a command ([hooks](serve.md#hooks)), and agents on the OpenClaw gateway or, as
+[command harnesses](serve.md#command-harnesses), as a command on the host. Write a host when the
+pipeline's functions belong in Go, or its agents run on a harness `serve` does not offer.
 
 The Go blocks on this page are copies of example files in the repository, which `go test` compiles,
 and runs where they have an `// Output:` line. The whole host is at [the end](#the-whole-host).

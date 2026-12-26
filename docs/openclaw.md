@@ -289,7 +289,7 @@ gateway granted on the live connection, and `Adapter.DeviceID` the device's id.
 
 A host opens the store, builds the adapter and the engine, reconciles, runs both, and calls
 `Resettle` on each reconnect. [`sekaisen serve`](serve.md) is this wiring as a ready-made program,
-configured by a file, for a host that registers no Go functions of its own. The file is
+configured by a file, which runs the pipeline's checks, actions and facts as commands. The file is
 `adapter/openclaw/example_host_test.go`; `go vet` compiles it with the rest of the package, and it
 is not run, since it needs a gateway and a database.
 
