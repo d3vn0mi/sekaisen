@@ -31,6 +31,12 @@ import (
 // DefaultSchema is the schema name used when store.schema is not set.
 const DefaultSchema = "sekaisen"
 
+// MaxHookTimeout is the longest a hook's own timeout may be: its process
+// group is killed at the timeout, and its output may stay open a second
+// longer (procWaitDelay); one more second to spare, and its end is still
+// reported before the engine's call timeout ends the call.
+const MaxHookTimeout = engine.DefaultCallTimeout - 2*procWaitDelay
+
 // DefaultNotifyTimeout is how long the notify command may run when
 // notify.timeout is not set.
 const DefaultNotifyTimeout = 30 * time.Second
@@ -123,8 +129,8 @@ type HooksConfig struct {
 	Facts   map[string]HookConfig `yaml:"facts"`
 }
 
-// HookConfig is one hook: its command, and how long it may run when that is
-// less than the engine's call timeout; zero leaves the call timeout alone.
+// HookConfig is one hook: its command, and how long it may run, at most
+// MaxHookTimeout; zero leaves the engine's call timeout alone.
 type HookConfig struct {
 	Command []string      `yaml:"command"`
 	Timeout time.Duration `yaml:"timeout"`
@@ -413,8 +419,8 @@ func (c *Config) validate(env func(string) string) error {
 				case !filepath.IsAbs(hk.Command[0]):
 					bad("%s.command[0] must be an absolute path", key)
 				}
-				if hk.Timeout < 0 || hk.Timeout >= engine.DefaultCallTimeout {
-					bad("%s.timeout must be positive and under %s", key, engine.DefaultCallTimeout)
+				if hk.Timeout < 0 || hk.Timeout > MaxHookTimeout {
+					bad("%s.timeout must not be negative and must be at most %s", key, MaxHookTimeout)
 				}
 			}
 		}

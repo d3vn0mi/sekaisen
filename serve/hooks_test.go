@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -284,4 +285,85 @@ func readFile(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestHookStoppedIsNotAFailure(t *testing.T) {
+	var logs syncBuffer
+	work := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	fn := actionHook(t, &logs, `cat > /dev/null; echo $$ > `+work+`/pid; sleep 60`, 0)
+	go func() { done <- fn(ctx, hookCtx("r1"), "k") }()
+	waitFor(t, "the hook to start", func() bool { _, err := os.Stat(filepath.Join(work, "pid")); return err == nil })
+	cancel()
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("err = %v", err)
+	}
+	if l := logs.lines("hook failed"); len(l) != 0 {
+		t.Fatalf("a hook stopped with serve is logged as failed: %q", l)
+	}
+}
+
+func TestHookCallTimeoutIsAFailure(t *testing.T) {
+	var logs syncBuffer
+	ctx, cancel := context.WithTimeoutCause(context.Background(), 200*time.Millisecond, errors.New("the call timed out"))
+	defer cancel()
+	err := actionHook(t, &logs, `cat > /dev/null; sleep 60`, 0)(ctx, hookCtx("r1"), "k")
+	if err == nil || err.Error() != "hook action demo.publish: the call timed out" {
+		t.Fatalf("err = %v", err)
+	}
+	if l := logs.lines("hook failed"); len(l) != 1 || !strings.Contains(l[0], "level=WARN") {
+		t.Fatalf("log %q", logs.String())
+	}
+}
+
+func TestHookEnvironment(t *testing.T) {
+	t.Setenv("SEKAISEN_HOOK_PLAIN", "plain")
+	t.Setenv("SEKAISEN_HOOK_TOKEN", "hunter2")
+	work := t.TempDir()
+	if err := actionHook(t, nil, `cat > /dev/null; env > `+work+`/env; pwd > `+work+`/dir`, 0)(context.Background(), hookCtx("r1"), "k"); err != nil {
+		t.Fatal(err)
+	}
+	env := readFile(t, filepath.Join(work, "env"))
+	if !strings.Contains(env, "SEKAISEN_HOOK_PLAIN=plain\n") || strings.Contains(env, "hunter2") {
+		t.Errorf("env:\n%s", env)
+	}
+	if dir := strings.TrimSpace(readFile(t, filepath.Join(work, "dir"))); dir != "/" {
+		t.Errorf("working folder %q, want /", dir)
+	}
+}
+
+func TestHooksWaitForTheirProcesses(t *testing.T) {
+	work := t.TempDir()
+	h := &HooksConfig{Actions: map[string]HookConfig{"a": {Command: script(t, t.TempDir(), `cat > /dev/null; echo $$ > `+work+`/pid; sleep 60`)}}}
+	reg, hs, err := newHooks(h, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn, _ := reg.Action("a")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_ = fn(ctx, hookCtx("r1"), "k") // stopped below; its error is TestHookStoppedIsNotAFailure's
+	}()
+	waitFor(t, "the hook to start", func() bool { _, err := os.Stat(filepath.Join(work, "pid")); return err == nil })
+	waited := make(chan struct{})
+	go func() {
+		hs.wait()
+		close(waited)
+	}()
+	select {
+	case <-waited:
+		t.Fatal("wait returned while the hook runs")
+	case <-time.After(200 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("wait did not return once the hook was stopped")
+	}
+	if pid := readPid(t, filepath.Join(work, "pid")); alive(pid) {
+		t.Fatalf("the hook %d still runs after wait", pid)
+	}
 }

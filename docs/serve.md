@@ -103,7 +103,7 @@ harnesses:
 | `hooks` | none | The [hooks](#hooks); left out, `serve` has no check, action or fact |
 | `hooks.checks`, `hooks.actions`, `hooks.facts` | none | Each a mapping from a name, as a pipeline names it, to a hook; a name is not empty and holds no control character |
 | `hooks.<kind>.<name>.command` | required | The program and its arguments, as a list; the program is an absolute path |
-| `hooks.<kind>.<name>.timeout` | none | How long one call may take, when that is less than the engine's call timeout (30s); it must be positive and under 30s |
+| `hooks.<kind>.<name>.timeout` | none | How long one call may take, at most `28s`: the hook's end, a timeout too, is then reported before the engine's call timeout (30s) ends the call; `0s` or none leaves the call timeout alone |
 | `schedules` | none | The [schedules](#schedules), by name; a name matches `^[A-Za-z0-9_.-]{1,64}$` |
 | `schedules.<name>.pipeline` | required | The id of the pipeline the schedule starts |
 | `schedules.<name>.cron` | required | When: a [cron expression](#schedules) of five fields |
@@ -169,7 +169,8 @@ version, stops `serve` with `serve: the gateway: <error>` and exit 1.
 
 **Signals.** `SIGTERM` or `SIGINT` stops `serve`: the engine stops dispatching, the control calls in
 flight get up to 10 seconds to finish, the notify command in flight runs to its end or its timeout,
-events still waiting are dropped with a line in the log, and `serve` exits 0 once the store calls in
+events still waiting are dropped with a line in the log, a hook in flight is killed with its process
+group (not logged as a failure), and `serve` exits 0 once the store calls and hook processes in
 flight have ended. Its longest stop is therefore 10 seconds + 2 × `notify.timeout` + 1 second (71
 seconds with the default timeout): the event in flight may first read the store, then run the
 command, each bounded by the timeout. A second `SIGTERM` or `SIGINT` during the stop ends the process

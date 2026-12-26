@@ -198,10 +198,13 @@ func (s *Server) run(ctx context.Context) error {
 		return fmt.Errorf("serve: read the token secret: %w", err)
 	}
 
-	reg, err := NewHookRegistry(cfg.Hooks, s.logw)
+	reg, hooks, err := newHooks(cfg.Hooks, s.logw)
 	if err != nil {
 		return fmt.Errorf("serve: the hooks: %w", err)
 	}
+	// Deferred first, so it runs last: once the engine stops, a hook call
+	// it abandoned is killed with its process group, and serve waits for it.
+	defer hooks.wait()
 	s.reg = reg
 
 	s.step("store")

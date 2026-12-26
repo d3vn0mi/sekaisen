@@ -27,7 +27,9 @@ a new `format` number.
   commands, so a pipeline with `check` stages, `action` stages or poll gates runs under `serve`
   without a host program written in Go. A hook reads the run, the stage, the inputs, every
   completed stage's fields and, for an action, the idempotency key as JSON on stdin, and answers
-  with JSON on stdout and its exit status. `serve` reads the hooks once, at start.
+  with JSON on stdout and its exit status. `serve` reads the hooks once, at start. A hook's own
+  timeout is at most 28s, so its end is reported before the engine's call timeout; when `serve`
+  stops, a hook in flight is killed with its process group and `serve` waits for it.
 - `host.StageCtx.Stages`: every completed stage's latest fields, keyed by stage id, a fresh copy on
   each call.
 - `sekaisen status --follow`: after the status, prints each transition the run gains as it commits,

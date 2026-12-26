@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/host"
@@ -37,6 +38,48 @@ type hook struct {
 	argv       []string
 	timeout    time.Duration // zero: the engine's call timeout alone
 	log        *slog.Logger
+	set        *hookSet
+}
+
+// hookSet counts the hook processes of one registry that run, so serve can
+// wait for them before it exits: a call the engine abandoned at its call
+// timeout, or when it stopped, runs on until its process group is killed
+// and its output closed. Unlike a sync.WaitGroup, a hook may start while
+// wait waits.
+type hookSet struct {
+	mu   sync.Mutex
+	n    int
+	idle sync.Cond
+}
+
+func newHookSet() *hookSet {
+	s := &hookSet{}
+	s.idle.L = &s.mu
+	return s
+}
+
+func (s *hookSet) start() {
+	s.mu.Lock()
+	s.n++
+	s.mu.Unlock()
+}
+
+func (s *hookSet) done() {
+	s.mu.Lock()
+	s.n--
+	if s.n == 0 {
+		s.idle.Broadcast()
+	}
+	s.mu.Unlock()
+}
+
+// wait returns once no hook process of the set runs.
+func (s *hookSet) wait() {
+	s.mu.Lock()
+	for s.n > 0 {
+		s.idle.Wait()
+	}
+	s.mu.Unlock()
 }
 
 // errHookTimeout is the cause of a call ctx whose hook's own timeout passed.
@@ -44,35 +87,42 @@ var errHookTimeout = errors.New("the hook's timeout passed")
 
 // NewHookRegistry returns a registry holding every hook of h as a check, an
 // action or a fact of its name; a nil h gives an empty registry. A failed
-// call is logged to logw.
+// call is logged to logw. A caller cannot wait here for hook processes an
+// abandoned call left running; serve itself does.
 func NewHookRegistry(h *HooksConfig, logw io.Writer) (*host.Registry, error) {
-	reg := host.NewRegistry()
+	reg, _, err := newHooks(h, logw)
+	return reg, err
+}
+
+// newHooks is NewHookRegistry with the set of its hooks' processes.
+func newHooks(h *HooksConfig, logw io.Writer) (*host.Registry, *hookSet, error) {
+	reg, set := host.NewRegistry(), newHookSet()
 	if h == nil {
-		return reg, nil
+		return reg, set, nil
 	}
 	log := newLogger(logw)
 	mk := func(kind, name string, c HookConfig) *hook {
-		return &hook{kind: kind, name: name, argv: c.Command, timeout: c.Timeout, log: log}
+		return &hook{kind: kind, name: name, argv: c.Command, timeout: c.Timeout, log: log, set: set}
 	}
 	for name, c := range h.Checks {
 		hk := mk("check", name, c)
 		if err := reg.RegisterCheck(name, hk.check); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	for name, c := range h.Actions {
 		hk := mk("action", name, c)
 		if err := reg.RegisterAction(name, hk.action); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	for name, c := range h.Facts {
 		hk := mk("fact", name, c)
 		if err := reg.RegisterFact(name, hk.fact); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return reg, nil
+	return reg, set, nil
 }
 
 func (h *hook) check(ctx context.Context, sc host.StageCtx) (string, error) {
@@ -98,11 +148,19 @@ func (h *hook) fact(ctx context.Context, sc host.StageCtx) (bool, error) {
 // call runs the hook once for sc and, when answer is not nil, reads its
 // stdout as the one-key object {"<field>": <answer>}. A failure is logged,
 // with the head of the hook's stderr, and returned as an error that names
-// the hook.
+// the hook. A hook stopped because its caller went away, as when serve
+// stops, is returned but not logged: it did not fail.
 func (h *hook) call(ctx context.Context, sc host.StageCtx, key, field string, answer any) error {
+	h.set.start()
+	defer h.set.done()
 	stderr, err := h.run(ctx, sc, key, field, answer)
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		// Killed because its caller went away: a failure of the hook's own,
+		// even one as serve stops, is still logged below.
+		return fmt.Errorf("hook %s %s: %w", h.kind, h.name, err)
 	}
 	err = fmt.Errorf("hook %s %s: %w", h.kind, h.name, err)
 	attrs := []any{"kind", h.kind, "name", h.name, "run", sc.RunID, "stage", sc.Stage, "err", err.Error()}

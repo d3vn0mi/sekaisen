@@ -147,14 +147,24 @@ func TestConfigHooksRefused(t *testing.T) {
 		{"no command", base + "hooks:\n  checks:\n    ci.green: { timeout: 5s }\n", "hooks.checks.ci.green.command must name a program"},
 		{"empty program", base + "hooks:\n  facts:\n    f: { command: [\"\"] }\n", "hooks.facts.f.command must name a program"},
 		{"relative program", base + "hooks:\n  actions:\n    demo.publish: { command: [publish.sh] }\n", "hooks.actions.demo.publish.command[0] must be an absolute path"},
-		{"negative timeout", base + "hooks:\n  actions:\n    a: { command: [/bin/true], timeout: -1s }\n", "hooks.actions.a.timeout must be positive and under 30s"},
-		{"timeout at the call timeout", base + "hooks:\n  checks:\n    a: { command: [/bin/true], timeout: 30s }\n", "hooks.checks.a.timeout must be positive and under 30s"},
+		{"negative timeout", base + "hooks:\n  actions:\n    a: { command: [/bin/true], timeout: -1s }\n", "hooks.actions.a.timeout must not be negative and must be at most 28s"},
+		{"timeout at the call timeout", base + "hooks:\n  checks:\n    a: { command: [/bin/true], timeout: 30s }\n", "hooks.checks.a.timeout must not be negative and must be at most 28s"},
+		{"timeout past the margin", base + "hooks:\n  checks:\n    a: { command: [/bin/true], timeout: 28001ms }\n", "hooks.checks.a.timeout must not be negative and must be at most 28s"},
+		{"timeout without a unit", base + "hooks:\n  facts:\n    a: { command: [/bin/true], timeout: 5 }\n", "into time.Duration"},
 		{"empty name", base + "hooks:\n  checks:\n    \"\": { command: [/bin/true] }\n", "hooks.checks has an empty name or one with a control character"},
 		{"control character in name", base + "hooks:\n  facts:\n    \"a\\tb\": { command: [/bin/true] }\n", "hooks.facts has an empty name or one with a control character"},
 	}
 	for _, c := range cases {
 		if _, err := load(t, c.text, nil); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+	}
+	for _, timeout := range []string{"28s", "0s"} {
+		c, err := load(t, base+"hooks:\n  checks:\n    a: { command: [/bin/true], timeout: "+timeout+" }\n", nil)
+		if err != nil {
+			t.Errorf("a timeout of %s: %v", timeout, err)
+		} else if got := c.Hooks.Checks["a"].Timeout.String(); got != timeout {
+			t.Errorf("a timeout of %s reads %s", timeout, got)
 		}
 	}
 	// The problems come in a fixed order, the names sorted.
@@ -255,6 +265,9 @@ func TestConfigRefusals(t *testing.T) {
 		{"empty agent name", strings.Replace(base, "[planner]", `["planner", " "]`, 1), "empty name", nil},
 		{"missing socket", strings.Replace(base, "control:\n  socket: "+e.socket+"\n", "", 1), "control.socket is required", nil},
 		{"negative turn cap", strings.Replace(base, "  agents: [planner]\n", "  agents: [planner]\n  turn_cap: -1m\n", 1), "turn_cap", nil},
+		{"turn cap without a unit", strings.Replace(base, "  agents: [planner]\n", "  agents: [planner]\n  turn_cap: 90\n", 1), "into time.Duration", nil},
+		{"notify timeout without a unit", base + "notify:\n  command: [" + e.notify + "]\n  timeout: 10\n", "into time.Duration", nil},
+		{"harness turn cap without a unit", base + "harnesses:\n  local:\n    command: [/bin/true]\n    agents: [checker]\n    turn_cap: 600\n", "into time.Duration", nil},
 		{"wip below 1", base + "scheduler:\n  wip: { builder: 0 }\n", `scheduler.wip for "builder"`, nil},
 		{"notify without command", base + "notify:\n  timeout: 5s\n", "notify.command must name a program", nil},
 		{"negative notify timeout", base + "notify:\n  command: [" + e.notify + "]\n  timeout: -5s\n", "notify.timeout", nil},
@@ -454,7 +467,7 @@ func TestConfigSchedules(t *testing.T) {
     pipeline: audit
     cron: "0 3 * * *"
     timezone: Europe/Athens
-    inputs: { repo: main, depth: 2, tags: [a, b], opts: { dry: true }, since: 2026-12-01, codes: { 404: retry }, ref: &r x, again: *r }
+    inputs: { repo: main, depth: 2, timeout: 30, tags: [a, b], opts: { dry: true }, since: 2026-12-01, codes: { 404: retry }, ref: &r x, again: *r }
     priority: 5
   hourly:
     pipeline: sweep
@@ -477,7 +490,7 @@ func TestConfigSchedules(t *testing.T) {
 	if got, _ := n.expr.next(utc("2026-12-23 00:00:00"), n.loc); !got.Equal(utc("2026-12-23 01:00:00")) {
 		t.Errorf("nightly next = %s", got.UTC())
 	}
-	if string(n.inputs) != `{"again":"x","codes":{"404":"retry"},"depth":2,"opts":{"dry":true},"ref":"x","repo":"main","since":"2026-12-01","tags":["a","b"]}` {
+	if string(n.inputs) != `{"again":"x","codes":{"404":"retry"},"depth":2,"opts":{"dry":true},"ref":"x","repo":"main","since":"2026-12-01","tags":["a","b"],"timeout":30}` {
 		t.Errorf("nightly inputs = %s", n.inputs)
 	}
 	h := c.Schedules["hourly"]
