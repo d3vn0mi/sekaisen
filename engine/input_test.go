@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
+	"github.com/d3vn0mi/sekaisen/adapter/route"
 	"github.com/d3vn0mi/sekaisen/internal/fakeharness"
 	"github.com/d3vn0mi/sekaisen/internal/token"
 	"github.com/d3vn0mi/sekaisen/store"
@@ -475,14 +476,16 @@ func TestAnswerTurnPastTheDeadline(t *testing.T) {
 // A harness that does not answer within the call timeout may have taken
 // the answer: the refusal says so, and nothing is recorded.
 func TestAnswerTurnRespondTimesOut(t *testing.T) {
-	r := newRig(t, loopSrc("loop", "", ""), nil, func(o *Options) { o.CallTimeout = 20 * time.Millisecond })
+	// Every call has this timeout, the ones that make the turn ask too: long
+	// enough for those under a loaded race run, short for the test.
+	r := newRig(t, loopSrc("loop", "", ""), nil, func(o *Options) { o.CallTimeout = 250 * time.Millisecond })
 	id, live := askedRun(t, r, "Which branch?")
 	r.h.OnRespond(func(ctx context.Context, _, _ string) error {
 		<-ctx.Done()
 		return ctx.Err()
 	})
 	err := r.e.AnswerTurn(context.Background(), TurnAnswer{StageRunID: live.ID, By: "ann", Text: "main", Question: ptr("Which branch?")})
-	if !errors.Is(err, ErrTurn) || err.Error() != "the harness did not answer within 20ms; it may have the answer" {
+	if !errors.Is(err, ErrTurn) || err.Error() != "the harness did not answer within 250ms; it may have the answer" {
 		t.Errorf("answer: %v", err)
 	}
 	if n := count(r.events(t, id), "turn_input_given"); n != 0 {
@@ -528,5 +531,30 @@ func TestAnswerTurnOneAtATime(t *testing.T) {
 	r.h.OnRespond(nil)
 	if err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "bob", Text: "yes", Question: ptr("Merge now?")}); err != nil {
 		t.Errorf("an answer to the next question: %v", err)
+	}
+}
+
+// answerless is a harness that is no adapter.Responder.
+type answerless struct{ adapter.Harness }
+
+// Behind a router, a harness that cannot take an answer still gets none:
+// the router is a Responder, so the engine reads the turn and calls
+// Respond, and the router refuses it. Nothing is written.
+func TestAnswerTurnThroughARouterToAHarnessWithoutAnswers(t *testing.T) {
+	ctx := context.Background()
+	h := fakeharness.New()
+	rt, err := route.New(route.Options{Default: answerless{h}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t, loopSrc("loop", "", ""), nil, func(o *Options) { o.Harness = rt })
+	r.h = h
+	id, live := askedRun(t, r, "Which branch?")
+	err = r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "ann", Text: "main", Question: ptr("Which branch?")})
+	if !errors.Is(err, ErrTurn) || err.Error() != "the harness refused the answer: route: the default harness cannot take an answer" {
+		t.Errorf("answer: %v", err)
+	}
+	if n := count(r.events(t, id), "turn_input_given"); n != 0 || r.live(t, id).State != store.StateInputRequired || len(h.Answers()) != 0 {
+		t.Errorf("an answer the harness cannot take was recorded or given")
 	}
 }
