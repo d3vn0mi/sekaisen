@@ -277,8 +277,8 @@ type RunOutcome struct {
   person and calls `Engine.AnswerTurn`, which reads the turn, refuses the answer unless the turn
   still asks the question the log holds, gives it to `Responder.Respond` and, once that returned
   without an error, moves the stage run back to `working`. An engine gives one answer to a turn
-  at a time: another `AnswerTurn` for it meanwhile is refused until the first `Respond` returns,
-  even one past the call timeout, so `Respond` is never called twice at once for one turn by one
+  at a time: another `AnswerTurn` for it meanwhile is refused until the first is recorded and its
+  `Respond` has returned, even past the call timeout, so `Respond` is never called twice at once for one turn by one
   engine. Keep `Question` stable while the turn
   waits on the same question. A turn read as running again
   moves back too, as answered outside sekaisen. The attempt's deadline keeps running while the turn

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/d3vn0mi/sekaisen/adapter"
@@ -84,11 +85,21 @@ func (e *Engine) AnswerTurn(ctx context.Context, a TurnAnswer) error {
 	}
 	// One answer at a time per stage run, within this engine: two operators
 	// answering at once would otherwise both pass the read below and both
-	// reach the harness. Two engines on one store are not held apart here.
-	if _, busy := e.answering.LoadOrStore(sr.ID, true); busy {
+	// reach the harness. The turn is held until both this call has recorded
+	// the answer and the harness's Respond has returned, past the call
+	// timeout too, as an abandoned call may still give it the answer. Two
+	// engines on one store are not held apart here.
+	hold := &answerHold{}
+	hold.n.Store(1)
+	if _, busy := e.answering.LoadOrStore(sr.ID, hold); busy {
 		return refuse(ErrTurn, "another answer to this turn is being sent; read its question again")
 	}
-	defer e.answering.Delete(sr.ID)
+	release := func() {
+		if hold.n.Add(-1) == 0 {
+			e.answering.CompareAndDelete(sr.ID, hold)
+		}
+	}
+	defer release()
 	if err := e.stillAsks(ctx, sr, asked); err != nil {
 		return err
 	}
@@ -96,7 +107,9 @@ func (e *Engine) AnswerTurn(ctx context.Context, a TurnAnswer) error {
 	// context, each within its own bound: a caller that goes away does not
 	// leave an answer the harness took without its record.
 	detached := context.WithoutCancel(ctx)
+	hold.n.Add(1) // the call's own share, released once Respond returns
 	if _, err := call(detached, e.callTimeout, "respond", func(ctx context.Context) (struct{}, error) {
+		defer release()
 		return struct{}{}, responder.Respond(ctx, sr.AdapterRunID, a.Text)
 	}, e.abandoned); err != nil {
 		var te *timeoutError
@@ -129,6 +142,11 @@ func (e *Engine) AnswerTurn(ctx context.Context, a TurnAnswer) error {
 	}
 	return nil
 }
+
+// answerHold is an answer being sent to a stage run: AnswerTurn and the
+// harness call it makes each hold a share, and the last to let go frees
+// the stage run for another answer.
+type answerHold struct{ n atomic.Int32 }
 
 // stillAsks reads the turn of the waiting attempt sr from the harness, and
 // refuses an answer unless the turn still waits on the question asked, the

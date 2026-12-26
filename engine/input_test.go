@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -556,5 +557,110 @@ func TestAnswerTurnThroughARouterToAHarnessWithoutAnswers(t *testing.T) {
 	}
 	if n := count(r.events(t, id), "turn_input_given"); n != 0 || r.live(t, id).State != store.StateInputRequired || len(h.Answers()) != 0 {
 		t.Errorf("an answer the harness cannot take was recorded or given")
+	}
+}
+
+// An answer the harness did not take within the call timeout may still be
+// on its way in: until that call returns, another answer to the turn is
+// refused. A refused read of the turn frees it at once.
+func TestAnswerTurnHeldUntilTheCallReturns(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, loopSrc("loop", "", ""), nil, func(o *Options) { o.CallTimeout = 250 * time.Millisecond })
+	_, live := askedRun(t, r, "Which branch?")
+	release, returned := make(chan struct{}), make(chan struct{})
+	r.h.OnRespond(func(context.Context, string, string) error {
+		<-release
+		return errors.New("too late")
+	})
+	err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "ann", Text: "main", Question: ptr("Which branch?")})
+	if !errors.Is(err, ErrTurn) || !strings.Contains(err.Error(), "did not answer within") {
+		t.Fatalf("the first answer: %v", err)
+	}
+	err = r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "bob", Text: "dev", Question: ptr("Which branch?")})
+	if !errors.Is(err, ErrTurn) || err.Error() != "another answer to this turn is being sent; read its question again" {
+		t.Errorf("an answer while the first call runs: %v", err)
+	}
+	r.h.OnRespond(func(context.Context, string, string) error { close(returned); return nil })
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err = r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "bob", Text: "dev", Question: ptr("Which branch?")})
+		if err == nil || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("an answer once the first call returned: %v", err)
+	}
+	<-returned
+
+	// A refusal before the call frees the turn too.
+	r2 := newRig(t, loopSrc("loop", "", ""), nil)
+	_, other := askedRun(t, r2, "Ship it?")
+	r2.h.SetOutcome(other.AdapterRunID, adapter.RunOutcome{State: adapter.StateRunning})
+	for range 2 {
+		err := r2.e.AnswerTurn(ctx, TurnAnswer{StageRunID: other.ID, By: "ann", Text: "yes", Question: ptr("Ship it?")})
+		if !errors.Is(err, ErrTurn) || err.Error() != "the turn is no longer waiting on an answer" {
+			t.Errorf("refused read: %v", err)
+		}
+	}
+}
+
+// beforeTx is a store that runs fn once before the next transaction after
+// arm is called.
+type beforeTx struct {
+	store.Store
+	mu sync.Mutex
+	fn func()
+}
+
+func (b *beforeTx) arm(fn func()) {
+	b.mu.Lock()
+	b.fn = fn
+	b.mu.Unlock()
+}
+
+func (b *beforeTx) InTx(ctx context.Context, fn func(ctx context.Context, tx store.Tx) error) error {
+	b.mu.Lock()
+	hook := b.fn
+	b.fn = nil
+	b.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return b.Store.InTx(ctx, fn)
+}
+
+// Between the harness taking an answer and the engine recording it, the
+// turn is still held: a harness that reports the question a while longer
+// is not given a second answer.
+func TestAnswerTurnHeldUntilRecorded(t *testing.T) {
+	ctx := context.Background()
+	var wrapped *beforeTx
+	r := newRig(t, loopSrc("loop", "", ""), nil, func(o *Options) {
+		wrapped = &beforeTx{Store: o.Store}
+		o.Store = wrapped
+	})
+	_, live := askedRun(t, r, "Which branch?")
+	var second error
+	var once sync.Once
+	r.h.OnRespond(func(context.Context, string, string) error {
+		// The turn still asks, as the harness reads it, until it gets going.
+		once.Do(func() {
+			wrapped.arm(func() {
+				second = r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "bob", Text: "dev", Question: ptr("Which branch?")})
+			})
+		})
+		return nil
+	})
+	if err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "ann", Text: "main", Question: ptr("Which branch?")}); err != nil {
+		t.Fatalf("the first answer: %v", err)
+	}
+	if !errors.Is(second, ErrTurn) || second.Error() != "another answer to this turn is being sent; read its question again" {
+		t.Errorf("an answer before the first is recorded: %v", second)
+	}
+	if got := r.h.Answers(); len(got) != 1 {
+		t.Errorf("the harness was given %+v", got)
 	}
 }
