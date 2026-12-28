@@ -48,6 +48,11 @@ type jobState struct {
 // ended reports whether the job is over: done with an outcome, or canceled.
 func (s jobState) ended() bool { return s.Outcome != "" || s.Canceled }
 
+// tombstone reports whether s is the mark a cancel leaves for a job that had
+// no handle yet: no key, canceled. A start that ends after it cancels the
+// job it started.
+func (s jobState) tombstone() bool { return s.Key == "" && s.Canceled }
+
 // jobStore keeps the jobs' state in a folder: one folder per run and one
 // file per job in it, both named from hashes so that no run id or job name
 // ever forms a path. Every read and write of a file happens under lock, which
@@ -63,20 +68,30 @@ type jobStore struct {
 // jobLockName is the lock file in the state folder.
 const jobLockName = ".lock"
 
-// openJobStore makes dir when it is missing, refuses one that others can
-// open, and opens its lock file, which also shows that it can be written.
+// openJobStore makes dir when it is missing, refuses a link, a folder of
+// another user's or one that others can open, and opens its lock file,
+// which also shows that it can be written.
 func openJobStore(dir string) (*jobStore, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("hooks.state_dir: %w", err)
 	}
-	fi, err := os.Stat(dir)
-	if err != nil {
+	// Lstat: a link is refused wherever it leads, since its owner can
+	// repoint it.
+	fi, err := os.Lstat(dir)
+	switch {
+	case err != nil:
 		return nil, fmt.Errorf("hooks.state_dir: %w", err)
+	case fi.Mode()&os.ModeSymlink != 0:
+		return nil, fmt.Errorf("hooks.state_dir %s is a link; name the folder itself", dir)
+	case !fi.IsDir():
+		return nil, fmt.Errorf("hooks.state_dir %s is not a folder", dir)
+	case fi.Mode().Perm()&0o077 != 0:
+		return nil, fmt.Errorf("hooks.state_dir %s has mode %04o: it must be closed to other users (0700)", dir, fi.Mode().Perm())
 	}
-	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
-		return nil, fmt.Errorf("hooks.state_dir %s has mode %04o: it must be closed to other users (0700)", dir, perm)
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
+		return nil, fmt.Errorf("hooks.state_dir %s belongs to another user", dir)
 	}
-	f, err := os.OpenFile(filepath.Join(dir, jobLockName), os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // the state folder's own lock file
+	f, err := os.OpenFile(filepath.Join(dir, jobLockName), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // the state folder's own lock file
 	if err != nil {
 		return nil, fmt.Errorf("hooks.state_dir cannot be written: %w", err)
 	}
@@ -137,14 +152,9 @@ func (s *jobStore) read(path string) (jobState, bool, error) {
 	return st, true, nil
 }
 
-// save writes st in place of the state of its job, all at once: to a
-// temporary file, synced, then renamed.
-func (s *jobStore) save(st jobState) error {
-	return s.locked(func() error { return s.write(st) })
-}
-
-// write is save with the lock held. The run's folder is synced after the
-// rename, so the new file survives a crash.
+// write writes st in place of the state of its job, all at once: to a
+// temporary file, synced, then renamed; the lock is held. The run's folder
+// is synced after the rename, so the new file survives a crash.
 func (s *jobStore) write(st jobState) error {
 	data, err := json.Marshal(st)
 	if err != nil {
@@ -397,7 +407,24 @@ func (j *job) startAction(ctx context.Context, sc host.StageCtx, key string) err
 		return err
 	}
 	st := jobState{Run: sc.RunID, Job: j.name, Key: key, Handle: handle, Started: sc.Now.UTC()}
-	if err := j.store.save(st); err != nil {
+	canceled := false
+	err = j.store.locked(func() error {
+		cur, ok, err := j.store.read(j.store.path(sc.RunID, j.name))
+		if err != nil {
+			return err
+		}
+		canceled = ok && cur.tombstone()
+		return j.store.write(st)
+	})
+	if err == nil && canceled {
+		// The run was canceled while start ran: the job it started is
+		// canceled now, as the cancel would have done.
+		if j.cancel == nil {
+			return nil
+		}
+		return j.runCancel(ctx, sc, st)
+	}
+	if err != nil {
 		err = j.fail(sc, fmt.Errorf("job %s: the handle cannot be kept: %w", j.name, err))
 		if j.cancel != nil {
 			// The retry starts another job: this one is canceled, if it
@@ -512,9 +539,19 @@ func (j *job) runCancel(ctx context.Context, sc host.StageCtx, st jobState) erro
 }
 
 // cancelAction is <job>.cancel: it cancels the job of sc's run unless it
-// has not started or has ended.
+// has ended. A job with no handle yet gets a tombstone instead, so that a
+// start still running cancels the job it starts.
 func (j *job) cancelAction(ctx context.Context, sc host.StageCtx, _ string) error {
-	st, ok, err := j.store.load(sc.RunID, j.name)
+	var st jobState
+	var ok bool
+	err := j.store.locked(func() error {
+		var err error
+		st, ok, err = j.store.read(j.store.path(sc.RunID, j.name))
+		if err != nil || ok {
+			return err
+		}
+		return j.store.write(jobState{Run: sc.RunID, Job: j.name, Started: sc.Now.UTC(), Canceled: true})
+	})
 	if err != nil {
 		return j.stateErr(sc, err)
 	}

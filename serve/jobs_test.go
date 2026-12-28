@@ -440,8 +440,11 @@ func TestJobResult(t *testing.T) {
 
 func TestJobCancel(t *testing.T) {
 	f := newJobFix(t, startH1, running, cancels)
-	if err := f.cancel(t, "deploy.cancel", "r1"); err != nil {
+	if err := f.cancel(t, "deploy.cancel", "r0"); err != nil {
 		t.Fatalf("nothing started: %v", err)
+	}
+	if n := f.count(t, "cancel"); n != 0 {
+		t.Fatalf("cancel ran %d times with nothing started", n)
 	}
 	if err := f.start(t, "r1", "r1:deploy:1"); err != nil {
 		t.Fatal(err)
@@ -485,6 +488,44 @@ func TestJobCancel(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 	if st := h.kept(t, "r1"); st.Canceled {
+		t.Fatalf("state %+v", st)
+	}
+}
+
+// TestJobCancelWhileStarting: a cancel that finds no handle, because start
+// is still running, leaves a mark; the start that ends after it cancels the
+// job it started.
+func TestJobCancelWhileStarting(t *testing.T) {
+	f := newJobFix(t, startH1, running, cancels)
+	if err := f.cancel(t, "jobs.cancel", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.start(t, "r1", "r1:deploy:1"); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count(t, "cancel"); n != 1 {
+		t.Fatalf("cancel ran %d times", n)
+	}
+	if in := readFile(t, filepath.Join(f.d, "cancel.in")); !strings.Contains(in, `"handle":"h1"`) {
+		t.Fatalf("cancel request %s", in)
+	}
+	if st := f.kept(t, "r1"); st.Key != "r1:deploy:1" || !st.Canceled {
+		t.Fatalf("state %+v", st)
+	}
+	if _, err := f.done(t, "r1"); err == nil || !strings.Contains(err.Error(), "job deploy was canceled") {
+		t.Fatalf("done: err %v", err)
+	}
+
+	// A cancel that fails then leaves the job live, kept, and fails the
+	// start.
+	g := newJobFix(t, startH1, running, `cat > /dev/null; echo refused >&2; exit 1`)
+	if err := g.cancel(t, "deploy.cancel", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.start(t, "r1", "r1:deploy:1"); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("start: err %v", err)
+	}
+	if st := g.kept(t, "r1"); st.Canceled || st.Handle != "h1" {
 		t.Fatalf("state %+v", st)
 	}
 }
@@ -625,6 +666,25 @@ func TestJobStateDir(t *testing.T) {
 	}
 	if _, err := os.Stat(none); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a folder without jobs: %v", err)
+	}
+	// A link, or a file, is refused.
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err = newHooks(&HooksConfig{StateDir: link, Jobs: map[string]JobConfig{"deploy": j}}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "is a link; name the folder itself") {
+		t.Fatalf("a link: err %v", err)
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	write(t, file, "x")
+	_, _, _, err = newHooks(&HooksConfig{StateDir: file, Jobs: map[string]JobConfig{"deploy": j}}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "hooks.state_dir") {
+		t.Fatalf("a file: err %v", err)
 	}
 	// A folder others can open is refused.
 	open := t.TempDir()

@@ -113,7 +113,7 @@ harnesses:
 | `hooks.jobs` | none | The [jobs](#jobs), a mapping from a job name, with the rule of a hook name, to its commands |
 | `hooks.jobs.<name>.start`, `.poll` | required | Each a hook, with `command` and `timeout` as above: the command that starts the job, and the one that reports whether it is done |
 | `hooks.jobs.<name>.cancel` | none | A hook that cancels the job |
-| `hooks.state_dir` | required with `jobs` | An absolute path: where `serve` keeps the jobs' handles. Made with mode 0700 when missing; `serve` refuses to start when it cannot write there or when other users can open it |
+| `hooks.state_dir` | required with `jobs` | An absolute path: where `serve` keeps the jobs' handles. Made with mode 0700 when missing; `serve` refuses to start when it cannot write there when it is a link, another user's, or open to other users |
 | `schedules` | none | The [schedules](#schedules), by name; a name matches `^[A-Za-z0-9_.-]{1,64}$` |
 | `schedules.<name>.pipeline` | required | The id of the pipeline the schedule starts |
 | `schedules.<name>.cron` | required | When: a [cron expression](#schedules) of five fields |
@@ -594,7 +594,8 @@ Anything else fails the call as it fails a hook's, logged as `hook failed` with 
   `poll`, so the check does not need the other system to still know the job. A `deploy.result`
   called while the job still runs fails with `job deploy is still running`.
 - **Canceling.** A job canceled by `deploy.cancel` or `jobs.cancel` is not canceled again, and
-  `deploy.done` then fails with `job deploy was canceled`. A pipeline has one `on_cancel`;
+  `deploy.done` then fails with `job deploy was canceled`. A cancel that finds no handle yet leaves
+  a mark, so a `start` still running cancels the job it starts as soon as it ends. A pipeline has one `on_cancel`;
   `jobs.cancel` lets it cancel every job of the run, all at once. A `cancel` that fails fails the
   action, and the job stays live; with `jobs.cancel`, the other jobs are canceled all the same.
 - **The state.** One file per run and job under `state_dir`, named from hashes, mode 0600, replaced
