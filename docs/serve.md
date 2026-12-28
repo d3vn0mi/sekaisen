@@ -594,8 +594,8 @@ Anything else fails the call as it fails a hook's, logged as `hook failed` with 
   `poll`, so the check does not need the other system to still know the job. A `deploy.result`
   called while the job still runs fails with `job deploy is still running`.
 - **Canceling.** A job canceled by `deploy.cancel` or `jobs.cancel` is not canceled again, and
-  `deploy.done` then fails with `job deploy was canceled`. A cancel that finds no handle yet leaves
-  a mark, so a `start` still running cancels the job it starts as soon as it ends. A pipeline has one `on_cancel`;
+  `deploy.done` then fails with `job deploy was canceled`. A cancel also marks the run's job, even
+  with no handle yet, so a `start` still running cancels the job it starts as soon as it ends. A pipeline has one `on_cancel`;
   `jobs.cancel` lets it cancel every job of the run, all at once. A `cancel` that fails fails the
   action, and the job stays live; with `jobs.cancel`, the other jobs are canceled all the same.
 - **The state.** One file per run and job under `state_dir`, named from hashes, mode 0600, replaced

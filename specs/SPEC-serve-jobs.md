@@ -58,10 +58,10 @@ hooks:
 - `jobs` maps a job name to its commands. A job name follows the rule of a hook name.
 - `start` and `poll` are required, `cancel` is optional. Each is a hook (`command`, `timeout`) with
   the rules of the other hooks: an absolute program, no shell, a `timeout` of at most 28s.
-- `state_dir` is required when `jobs` is not empty: an absolute path. `serve` creates it with mode
-  0700 when missing, and refuses to start when it cannot write there, when it is a link or not a
-  folder, when another user owns it, or when it is open to other users (any group or other
-  permission bit).
+- `state_dir` is required when `jobs` is not empty: an absolute path, cleaned before it is used.
+  `serve` creates it with mode 0700 when missing, and refuses to start when it cannot write there,
+  when it is a link or not a folder, when another user owns it, or when it is open to other users
+  (any group or other permission bit).
 - A job registers the action `<job>.start`, the fact `<job>.done`, the check `<job>.result` and, with
   a `cancel`, the action `<job>.cancel`. When any job has a `cancel`, `serve` also registers the
   action `jobs.cancel`. A name that is also a configured hook of the same kind, or a name two jobs
@@ -111,9 +111,11 @@ not of that shape is an error, logged with the head of stderr. `outcome` is give
   `check_invalid_outcome`, as for any check.
 - **`<job>.cancel` and `jobs.cancel`.** `<job>.cancel` runs `cancel` on the run's handle for the
   job, unless the job has ended (an outcome is kept, or it was canceled): then it succeeds and does
-  nothing. With no handle yet, it succeeds and leaves a mark: a `start` still running when the run
-  was canceled, as after a call timeout or in another `serve` on the same store, cancels the job it
-  started as soon as it ends, and fails when that cancel fails. `jobs.cancel` does the same for every job that has a `cancel`, all at
+  nothing. It also marks the run's job as to be canceled, with a state of its own when there is no
+  handle yet: a `start` still running when the run was canceled, as after a call timeout or in
+  another `serve` on the same store, cancels the job it started as soon as it ends, whatever state
+  an earlier job left, and fails when that cancel fails; a repeat of that `start` tries the cancel
+  again. `jobs.cancel` does the same for every job that has a `cancel`, all at
   once, so one `on_cancel` stage covers every job and each cancel has the whole call timeout; the
   errors of the jobs it could not cancel, a state that cannot be read among them, are returned
   together, and stop no other job's cancel.

@@ -516,17 +516,62 @@ func TestJobCancelWhileStarting(t *testing.T) {
 		t.Fatalf("done: err %v", err)
 	}
 
-	// A cancel that fails then leaves the job live, kept, and fails the
-	// start.
-	g := newJobFix(t, startH1, running, `cat > /dev/null; echo refused >&2; exit 1`)
+	// A cancel that fails leaves the job live, kept, and fails the start; a
+	// repeat of the start tries the cancel again.
+	g := newJobFix(t, startH1, running, `cat > /dev/null; echo x >> $D/cancel
+[ "$(wc -l < $D/cancel)" -ge 2 ] || { echo refused >&2; exit 1; }`)
 	if err := g.cancel(t, "deploy.cancel", "r1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.start(t, "r1", "r1:deploy:1"); err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("start: err %v", err)
 	}
-	if st := g.kept(t, "r1"); st.Canceled || st.Handle != "h1" {
+	if st := g.kept(t, "r1"); st.Canceled || !st.CancelRequested || st.Handle != "h1" {
 		t.Fatalf("state %+v", st)
+	}
+	if err := g.start(t, "r1", "r1:deploy:1"); err != nil {
+		t.Fatalf("repeat: %v", err)
+	}
+	if n, m := g.count(t, "start"), g.count(t, "cancel"); n != 1 || m != 2 {
+		t.Fatalf("start ran %d times, cancel %d", n, m)
+	}
+	if st := g.kept(t, "r1"); !st.Canceled {
+		t.Fatalf("state %+v", st)
+	}
+}
+
+// TestJobCancelDuringALaterStart: a run whose job already has a state, live
+// or ended, is canceled while a later start runs; that start cancels the
+// job it started too.
+func TestJobCancelDuringALaterStart(t *testing.T) {
+	const numbered = `cat > /dev/null; echo x >> $D/start; echo "{\"handle\": \"h$(wc -l < $D/start | tr -d ' ')\"}"`
+	for _, earlier := range []string{"live", "ended"} {
+		poll := running
+		if earlier == "ended" {
+			poll = finished
+		}
+		f := newJobFix(t, numbered, poll, cancels)
+		if err := f.start(t, "r1", "r1:deploy:1"); err != nil {
+			t.Fatal(err)
+		}
+		if earlier == "ended" {
+			if _, err := f.done(t, "r1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := f.cancel(t, "jobs.cancel", "r1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.start(t, "r1", "r1:deploy:2"); err != nil {
+			t.Fatal(err)
+		}
+		in := readFile(t, filepath.Join(f.d, "cancel.in"))
+		if !strings.Contains(in, `"handle":"h2"`) || strings.Contains(in, `"handle":"h1"`) != (earlier == "live") {
+			t.Errorf("%s: cancel requests %s", earlier, in)
+		}
+		if st := f.kept(t, "r1"); st.Key != "r1:deploy:2" || !st.Canceled {
+			t.Errorf("%s: state %+v", earlier, st)
+		}
 	}
 }
 
@@ -676,9 +721,11 @@ func TestJobStateDir(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, err = newHooks(&HooksConfig{StateDir: link, Jobs: map[string]JobConfig{"deploy": j}}, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "is a link; name the folder itself") {
-		t.Fatalf("a link: err %v", err)
+	for _, name := range []string{link, link + "/", link + "/."} {
+		_, _, _, err = newHooks(&HooksConfig{StateDir: name, Jobs: map[string]JobConfig{"deploy": j}}, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "is a link; name the folder itself") {
+			t.Fatalf("a link named %s: err %v", name, err)
+		}
 	}
 	file := filepath.Join(t.TempDir(), "file")
 	write(t, file, "x")
