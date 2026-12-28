@@ -21,7 +21,9 @@ func TestEachLimit(t *testing.T) {
 		mu   sync.Mutex
 		done []int
 	)
-	err := eachLimit(context.Background(), []int{1, 2, 3, 4, 5}, 2, func(n int) error {
+	// One call in flight, so the first error to happen is item 1's: with
+	// more, a slow scheduler may let item 3 fail first.
+	err := eachLimit(context.Background(), []int{1, 2, 3, 4, 5}, 1, func(n int) error {
 		time.Sleep(time.Millisecond)
 		switch n {
 		case 1:
