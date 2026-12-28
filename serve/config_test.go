@@ -177,6 +177,75 @@ func TestConfigHooksRefused(t *testing.T) {
 	}
 }
 
+func TestConfigJobs(t *testing.T) {
+	e := newCfgEnv(t)
+	dir := filepath.Join(t.TempDir(), "jobs")
+	c, err := load(t, e.minimal()+`hooks:
+  state_dir: `+dir+`
+  jobs:
+    deploy:
+      start: { command: [/usr/local/bin/deploy-start, --env, prod], timeout: 20s }
+      poll: { command: [/usr/local/bin/deploy-poll] }
+      cancel: { command: [/usr/local/bin/deploy-cancel], timeout: 5s }
+    backup:
+      start: { command: [/usr/local/bin/backup-start] }
+      poll: { command: [/usr/local/bin/backup-poll] }
+`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := c.Hooks
+	d, b := h.Jobs["deploy"], h.Jobs["backup"]
+	if h.StateDir != dir || len(h.Jobs) != 2 ||
+		strings.Join(d.Start.Command, " ") != "/usr/local/bin/deploy-start --env prod" || d.Start.Timeout != 20*time.Second ||
+		strings.Join(d.Poll.Command, " ") != "/usr/local/bin/deploy-poll" || d.Poll.Timeout != 0 ||
+		d.Cancel == nil || strings.Join(d.Cancel.Command, " ") != "/usr/local/bin/deploy-cancel" || d.Cancel.Timeout != 5*time.Second ||
+		strings.Join(b.Start.Command, " ") != "/usr/local/bin/backup-start" || b.Cancel != nil {
+		t.Errorf("hooks = %+v", h)
+	}
+}
+
+func TestConfigJobsRefused(t *testing.T) {
+	e := newCfgEnv(t)
+	base := e.minimal() + "hooks:\n  state_dir: /var/lib/sekaisen/jobs\n"
+	job := func(name, body string) string { return base + "  jobs:\n    " + name + ":\n" + body }
+	const ok = "      start: { command: [/bin/true] }\n      poll: { command: [/bin/true] }\n"
+	cases := []struct{ name, text, want string }{
+		{"no start", job("deploy", "      poll: { command: [/bin/true] }\n"), "hooks.jobs.deploy.start.command must name a program"},
+		{"no poll", job("deploy", "      start: { command: [/bin/true] }\n"), "hooks.jobs.deploy.poll.command must name a program"},
+		{"relative start", job("deploy", "      start: { command: [start.sh] }\n      poll: { command: [/bin/true] }\n"), "hooks.jobs.deploy.start.command[0] must be an absolute path"},
+		{"relative cancel", job("deploy", ok+"      cancel: { command: [cancel.sh] }\n"), "hooks.jobs.deploy.cancel.command[0] must be an absolute path"},
+		{"cancel without a command", job("deploy", ok+"      cancel: { timeout: 5s }\n"), "hooks.jobs.deploy.cancel.command must name a program"},
+		{"poll timeout too long", job("deploy", "      start: { command: [/bin/true] }\n      poll: { command: [/bin/true], timeout: 29s }\n"), "hooks.jobs.deploy.poll.timeout must not be negative and must be at most 28s"},
+		{"unknown step", job("deploy", ok+"      wait: { command: [/bin/true] }\n"), "field wait not found"},
+		{"empty name", job(`""`, ok), "hooks.jobs has an empty name or one with a control character"},
+		{"control character", job(`"a\tb"`, ok), "hooks.jobs has an empty name or one with a control character"},
+		{"no state_dir", e.minimal() + "hooks:\n  jobs:\n    deploy:\n" + ok, "hooks.state_dir must be set when hooks.jobs is"},
+		{"relative state_dir", e.minimal() + "hooks:\n  state_dir: jobs\n  jobs:\n    deploy:\n" + ok, "hooks.state_dir must be an absolute path"},
+		{"clash with an action", job("deploy", ok) + "  actions:\n    deploy.start: { command: [/bin/true] }\n", "the action deploy.start is both hooks.actions.deploy.start and a name of hooks.jobs.deploy"},
+		{"clash with a fact", job("deploy", ok) + "  facts:\n    deploy.done: { command: [/bin/true] }\n", "the fact deploy.done is both hooks.facts.deploy.done and a name of hooks.jobs.deploy"},
+		{"clash with a check", job("deploy", ok) + "  checks:\n    deploy.result: { command: [/bin/true] }\n", "the check deploy.result is both hooks.checks.deploy.result and a name of hooks.jobs.deploy"},
+		{"clash with jobs.cancel", job("deploy", ok+"      cancel: { command: [/bin/true] }\n") + "  actions:\n    jobs.cancel: { command: [/bin/true] }\n",
+			"the action jobs.cancel is both hooks.actions.jobs.cancel and the action that cancels every job of a run"},
+		// Two jobs derive the same name only through jobs.cancel.
+		{"a job named jobs", job("jobs", ok+"      cancel: { command: [/bin/true] }\n"),
+			"the action jobs.cancel is both a name of hooks.jobs.jobs and the action that cancels every job of a run"},
+	}
+	for _, c := range cases {
+		if _, err := load(t, c.text, nil); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.want)
+		}
+	}
+	// A job named jobs without a cancel takes no name of the run-wide action.
+	if _, err := load(t, job("jobs", ok), nil); err != nil {
+		t.Errorf("job jobs without a cancel: %v", err)
+	}
+	// State without jobs is allowed and unused.
+	if _, err := load(t, base, nil); err != nil {
+		t.Errorf("state_dir without jobs: %v", err)
+	}
+}
+
 func TestConfigDefaults(t *testing.T) {
 	e := newCfgEnv(t)
 	c, err := load(t, e.minimal(), nil)

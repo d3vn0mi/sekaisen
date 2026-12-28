@@ -122,12 +122,37 @@ type NotifyConfig struct {
 }
 
 // HooksConfig names the commands serve registers as the host's checks,
-// actions and facts, each kind by name.
+// actions and facts, each kind by name, and the jobs, each of which
+// registers several of them.
 type HooksConfig struct {
 	Checks  map[string]HookConfig `yaml:"checks"`
 	Actions map[string]HookConfig `yaml:"actions"`
 	Facts   map[string]HookConfig `yaml:"facts"`
+	// Jobs are long-running actions, by job name.
+	Jobs map[string]JobConfig `yaml:"jobs"`
+	// StateDir is where the jobs' handles are kept; required with Jobs.
+	StateDir string `yaml:"state_dir"`
 }
+
+// JobConfig is a job: the command that starts it, the one that reports
+// whether it is done, and, optionally, the one that cancels it.
+type JobConfig struct {
+	Start  HookConfig  `yaml:"start"`
+	Poll   HookConfig  `yaml:"poll"`
+	Cancel *HookConfig `yaml:"cancel"`
+}
+
+// The names a job registers, after its own name and a dot.
+const (
+	jobStartSuffix  = ".start"
+	jobDoneSuffix   = ".done"
+	jobResultSuffix = ".result"
+	jobCancelSuffix = ".cancel"
+)
+
+// jobsCancelAction is the action that cancels every job of a run, registered
+// when a job has a cancel command.
+const jobsCancelAction = "jobs.cancel"
 
 // HookConfig is one hook: its command, and how long it may run, at most
 // MaxHookTimeout; zero leaves the engine's call timeout alone.
@@ -402,27 +427,69 @@ func (c *Config) validate(env func(string) string) error {
 	}
 
 	if h := c.Hooks; h != nil {
+		checkHook := func(key string, hk HookConfig) {
+			switch {
+			case len(hk.Command) == 0 || hk.Command[0] == "":
+				bad("%s.command must name a program", key)
+			case !filepath.IsAbs(hk.Command[0]):
+				bad("%s.command[0] must be an absolute path", key)
+			}
+			if hk.Timeout < 0 || hk.Timeout > MaxHookTimeout {
+				bad("%s.timeout must not be negative and must be at most %s", key, MaxHookTimeout)
+			}
+		}
+		badName := func(name string) bool { return name == "" || strings.ContainsFunc(name, unicode.IsControl) }
+		// owners holds, by kind and name, what registers the name.
+		owners := map[string]map[string]string{"check": {}, "action": {}, "fact": {}}
+		own := func(kind, name, owner string) {
+			if prev, ok := owners[kind][name]; ok {
+				bad("the %s %s is both %s and %s", kind, name, prev, owner)
+				return
+			}
+			owners[kind][name] = owner
+		}
 		for _, kind := range []struct {
-			key   string
-			hooks map[string]HookConfig
-		}{{"checks", h.Checks}, {"actions", h.Actions}, {"facts", h.Facts}} {
+			key, kind string
+			hooks     map[string]HookConfig
+		}{{"checks", "check", h.Checks}, {"actions", "action", h.Actions}, {"facts", "fact", h.Facts}} {
 			for _, name := range slices.Sorted(maps.Keys(kind.hooks)) {
-				hk := kind.hooks[name]
-				if name == "" || strings.ContainsFunc(name, unicode.IsControl) {
+				if badName(name) {
 					bad("hooks.%s has an empty name or one with a control character", kind.key)
 					continue
 				}
 				key := "hooks." + kind.key + "." + name
-				switch {
-				case len(hk.Command) == 0 || hk.Command[0] == "":
-					bad("%s.command must name a program", key)
-				case !filepath.IsAbs(hk.Command[0]):
-					bad("%s.command[0] must be an absolute path", key)
-				}
-				if hk.Timeout < 0 || hk.Timeout > MaxHookTimeout {
-					bad("%s.timeout must not be negative and must be at most %s", key, MaxHookTimeout)
-				}
+				checkHook(key, kind.hooks[name])
+				own(kind.kind, name, key)
 			}
+		}
+		anyCancel := false
+		for _, name := range slices.Sorted(maps.Keys(h.Jobs)) {
+			if badName(name) {
+				bad("hooks.jobs has an empty name or one with a control character")
+				continue
+			}
+			key := "hooks.jobs." + name
+			j := h.Jobs[name]
+			checkHook(key+".start", j.Start)
+			checkHook(key+".poll", j.Poll)
+			owner := "a name of " + key
+			own("action", name+jobStartSuffix, owner)
+			own("fact", name+jobDoneSuffix, owner)
+			own("check", name+jobResultSuffix, owner)
+			if j.Cancel != nil {
+				checkHook(key+".cancel", *j.Cancel)
+				own("action", name+jobCancelSuffix, owner)
+				anyCancel = true
+			}
+		}
+		if anyCancel {
+			own("action", jobsCancelAction, "the action that cancels every job of a run")
+		}
+		switch {
+		case len(h.Jobs) > 0 && h.StateDir == "":
+			bad("hooks.state_dir must be set when hooks.jobs is")
+		case h.StateDir != "" && !filepath.IsAbs(h.StateDir):
+			bad("hooks.state_dir must be an absolute path")
 		}
 	}
 

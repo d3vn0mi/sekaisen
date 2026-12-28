@@ -164,6 +164,7 @@ retry inside `serve`; retries are the stage's.
 - Long-running hook processes (one process answering many calls over a pipe) for facts polled often.
   One process per call is the cost of the simple contract; a fact's `every` bounds it.
 - Reloading hooks without a restart.
+- Actions that outlast the call timeout. (Later: jobs, in [serve jobs](SPEC-serve-jobs.md).)
 
 ## Decisions
 

@@ -11,6 +11,11 @@ a new `format` number.
 
 ### Added
 
+- Jobs in `sekaisen serve`: `hooks.jobs` names a `start`, a `poll` and an optional `cancel` command
+  for work that outlasts one call. A job registers the action `<job>.start`, the fact `<job>.done`
+  for a poll gate and the check `<job>.result`, with `<job>.cancel` and `jobs.cancel` for
+  `on_cancel`; `serve` keeps each run's handle in `hooks.state_dir` and sweeps the state of runs
+  that ended a day ago.
 - Command harnesses in `sekaisen serve`: `harnesses:` in its configuration names commands and the
   agents whose turns each runs, so one run can mix agents on the gateway with a script or a CLI
   agent on the host. `serve` starts the command once per turn with the turn as JSON on stdin, in

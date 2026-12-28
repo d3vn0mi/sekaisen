@@ -6,8 +6,8 @@ store, loads every pipeline in a folder, drives the gateway through the OpenClaw
 local control socket. Operators start, inspect, cancel and answer runs through that socket, with the
 `sekaisen` operator commands or with the operator tools of `sekaisen-mcp`. A command of the host's
 choosing hears when a gate waits, when a run is handed to its supervisor and when a run ends.
-Commands of the host's choosing can also be its [checks, actions and facts](#hooks), and
-[schedules](#schedules) start pipelines at set times.
+Commands of the host's choosing can also be its [checks, actions and facts](#hooks), or
+[jobs](#jobs) that outlast one call, and [schedules](#schedules) start pipelines at set times.
 
 A host that registers its own checks, actions or facts in Go embeds the engine instead (see
 [embedding the engine](embedding.md)); `serve` runs the same engine with the wiring of
@@ -65,6 +65,12 @@ hooks:
     demo.publish: { command: [/srv/demo/hooks/publish], timeout: 10s }
   facts:
     pr.merged: { command: [/srv/demo/hooks/pr-merged] }
+  state_dir: /var/lib/sekaisen/jobs
+  jobs:
+    deploy:
+      start: { command: [/srv/demo/hooks/deploy-start], timeout: 20s }
+      poll: { command: [/srv/demo/hooks/deploy-poll] }
+      cancel: { command: [/srv/demo/hooks/deploy-cancel] }
 schedules:
   nightly-release:
     pipeline: release
@@ -104,6 +110,10 @@ harnesses:
 | `hooks.checks`, `hooks.actions`, `hooks.facts` | none | Each a mapping from a name, as a pipeline names it, to a hook; a name is not empty and holds no control character |
 | `hooks.<kind>.<name>.command` | required | The program and its arguments, as a list; the program is an absolute path |
 | `hooks.<kind>.<name>.timeout` | none | How long one call may take, at most `28s`: the hook's end, a timeout too, is then reported before the engine's call timeout (30s) ends the call; `0s` or none leaves the call timeout alone |
+| `hooks.jobs` | none | The [jobs](#jobs), a mapping from a job name, with the rule of a hook name, to its commands |
+| `hooks.jobs.<name>.start`, `.poll` | required | Each a hook, with `command` and `timeout` as above: the command that starts the job, and the one that reports whether it is done |
+| `hooks.jobs.<name>.cancel` | none | A hook that cancels the job |
+| `hooks.state_dir` | required with `jobs` | An absolute path: where `serve` keeps the jobs' handles. Made with mode 0700 when missing; `serve` refuses to start when it cannot write there or when other users can open it |
 | `schedules` | none | The [schedules](#schedules), by name; a name matches `^[A-Za-z0-9_.-]{1,64}$` |
 | `schedules.<name>.pipeline` | required | The id of the pipeline the schedule starts |
 | `schedules.<name>.cron` | required | When: a [cron expression](#schedules) of five fields |
@@ -484,13 +494,15 @@ nothing added to its command line:
 
 | Key | Value |
 |---|---|
-| `kind` | `check`, `action` or `fact` |
-| `name` | The hook's name |
+| `kind` | `check`, `action` or `fact`; `job` for a [job](#jobs)'s commands |
+| `name` | The hook's name, or the job's |
+| `step` | Jobs only: `start`, `poll` or `cancel` |
 | `run`, `stage` | The run, and the stage the call is for |
 | `now` | The engine's clock for the call, an RFC 3339 time in UTC |
 | `inputs` | The run's inputs, `null` when it has none |
 | `stages` | For each stage that has completed in the run, the fields of its latest completion, by stage id |
-| `idempotency_key` | Actions only: `<run>:<stage>:<attempt>`, or `<run>:cancel` for the pipeline's `on_cancel` action. It is the same when an attempt's call is made again (after a restart, say), so the hook can recognise a repeat. Each retry is a new attempt with its own key: an action killed at its timeout and retried must still be safe to run twice |
+| `handle` | Jobs only, for `poll` and `cancel`: what `start` printed |
+| `idempotency_key` | Actions and jobs only: `<run>:<stage>:<attempt>`, or `<run>:cancel` for the pipeline's `on_cancel` action. It is the same when an attempt's call is made again (after a restart, say), so the hook can recognise a repeat. Each retry is a new attempt with its own key: an action killed at its timeout and retried must still be safe to run twice |
 
 `inputs` and the fields keep the key order they were stored with. The hook answers with its exit
 status and, for a check or a fact, one JSON object on stdout:
@@ -524,6 +536,75 @@ starts one process per poll, every `every` of its gate.
 
 `serve` reads the hooks once, at start. `SIGHUP` and `sekaisen reload` read the pipelines folder
 again, not the configuration: adding or changing a hook takes a restart.
+
+### Jobs
+
+A job is work that takes longer than one call, such as a deploy or a CI run on another system: one
+command starts it and prints a handle, another reports, given the handle, whether it is done.
+`serve` keeps the handle in between. A job `deploy` registers:
+
+| Name | Kind | What it does |
+|---|---|---|
+| `deploy.start` | action | Runs `start` and keeps the handle it prints |
+| `deploy.done` | fact | Holds once `poll` reports the job done |
+| `deploy.result` | check | The outcome `poll` reported |
+| `deploy.cancel` | action | With a `cancel`: runs it on the job, unless it has ended |
+| `jobs.cancel` | action | When any job has a `cancel`: cancels every job of the run that has not ended |
+
+A pipeline uses them as three stages; the poll gate's `timeout` is the job's deadline and its
+`every` how often it is polled:
+
+```yaml
+on_cancel: cleanup
+stages:
+  deploy: { type: action, action: deploy.start, next: deployed }
+  deployed:
+    type: gate
+    poll: { fact: deploy.done, every: 30s }
+    timeout: 2h
+    on_timeout: { next: failed }
+    outcomes: { over: { next: result } }
+  result: { type: check, check: deploy.result, outcomes: { succeeded: done, failed: failed } }
+  cleanup: { type: action, action: jobs.cancel, next: failed }
+```
+
+The commands read a hook's request with `kind` `job`, `name` the job, and two more keys: `step`,
+which is `start`, `poll` or `cancel`, and, for `poll` and `cancel`, `handle`. Their
+`idempotency_key` is always that of the `deploy.start` call that started the job. They answer:
+
+| Step | Answer |
+|---|---|
+| start | `{"handle": "<1 to 4096 bytes>"}`, exit 0 |
+| poll | `{"done": false}`, or `{"done": true, "outcome": "<one of the check's outcomes>"}`, exit 0 |
+| cancel | exit 0; stdout is ignored |
+
+Anything else fails the call as it fails a hook's, logged as `hook failed` with the step.
+
+- **Starting.** A `deploy.start` called again with the key the run's handle was kept under, as
+  after a restart, succeeds without running `start`. One with a new key, a retry or a loop back,
+  runs `cancel` on the earlier job when it has not ended, at the same time as `start` so that each
+  has the whole call timeout (a failure of the cancel is logged, not returned), and keeps the new
+  handle. When the new handle cannot be kept, the call fails and the job it started is canceled.
+- **Exactly once is `start`'s work.** `serve` keeps the handle once `start` exits. When `serve`
+  stops between the two, the repeat runs `start` again with the same `idempotency_key`: `start`
+  must use it to recognise a job it has already started.
+- **Polling.** `deploy.done` before `deploy.start` fails with `job deploy has not started in run
+  …`, which the gate writes as `poll_error` and polls again. The poll that reports the job done
+  keeps its outcome: later calls of `deploy.done` and `deploy.result` read it without running
+  `poll`, so the check does not need the other system to still know the job. A `deploy.result`
+  called while the job still runs fails with `job deploy is still running`.
+- **Canceling.** A job canceled by `deploy.cancel` or `jobs.cancel` is not canceled again, and
+  `deploy.done` then fails with `job deploy was canceled`. A pipeline has one `on_cancel`;
+  `jobs.cancel` lets it cancel every job of the run, all at once. A `cancel` that fails fails the
+  action, and the job stays live; with `jobs.cancel`, the other jobs are canceled all the same.
+- **The state.** One file per run and job under `state_dir`, named from hashes, mode 0600, replaced
+  whole on each write under a lock on `state_dir/.lock`. A handle may be a credential for the other
+  system: it is passed on stdin only, never on a command line or in the log. An hour after start
+  and then daily, `serve` removes the state of the runs that ended more than 24 hours ago; a run its
+  store does not know is left alone.
+- **The state is local.** It lives on the host `serve` runs on: `copy-store` does not carry it and
+  `status` does not show it. Moving `serve` to another host means moving `state_dir` with it. Two
+  `serve` processes on one store need the same folder, on the same host: the lock is an `flock`.
 
 ## Command harnesses
 
@@ -783,6 +864,9 @@ control:
 
 - `RuntimeDirectoryMode=0700` matters: systemd makes `RuntimeDirectory` 0755 by default, and
   `serve` refuses a socket folder open to others.
+- With [jobs](#jobs), put `hooks.state_dir` under the `StateDirectory`, as
+  `/var/lib/sekaisen/jobs`: it is then owned by `sekaisen`, kept across restarts, and closed to
+  other users.
 - The token secret is any 32 bytes or more, made once before the first start, when
   `StateDirectory` has not yet made its folder; for instance:
   `sudo install -d -o sekaisen -g sekaisen -m 0700 /var/lib/sekaisen`, then

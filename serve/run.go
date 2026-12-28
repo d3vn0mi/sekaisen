@@ -198,7 +198,7 @@ func (s *Server) run(ctx context.Context) error {
 		return fmt.Errorf("serve: read the token secret: %w", err)
 	}
 
-	reg, hooks, err := newHooks(cfg.Hooks, s.logw)
+	reg, hooks, jobs, err := newHooks(cfg.Hooks, s.logw)
 	if err != nil {
 		return fmt.Errorf("serve: the hooks: %w", err)
 	}
@@ -316,6 +316,9 @@ func (s *Server) run(ctx context.Context) error {
 
 	s.step("serve")
 	wg.Go(func() { s.watchReconnects(ctx) })
+	if jobs != nil {
+		wg.Go(func() { s.sweepJobs(ctx, jobs) })
+	}
 	s.log.Info("serving", "control", cfg.Control.Socket)
 	engErr := make(chan error, 1)
 	go func() { engErr <- eng.Run(ctx) }()
@@ -597,6 +600,45 @@ func (s *Server) health() Health {
 		h.TickAgeMS = age.Milliseconds()
 	}
 	return h
+}
+
+// sweepJobs removes the jobs' state of the runs that ended more than a day
+// ago, an hour after start and then daily, until ctx ends.
+func (s *Server) sweepJobs(ctx context.Context, jobs *jobStore) {
+	t := time.NewTimer(jobSweepDelay)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		jobs.sweep(ctx, s.runEnded, time.Now().Add(-jobSweepAge), s.log)
+		t.Reset(jobSweepEvery)
+	}
+}
+
+// runEnded reports when the store's run ended; false while it has not, or
+// when the store does not know it.
+func (s *Server) runEnded(ctx context.Context, id string) (time.Time, bool, error) {
+	var r store.Run
+	var ok bool
+	err := s.st.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		r, ok, err = tx.Run(ctx, id)
+		return err
+	})
+	if err != nil {
+		return time.Time{}, false, errors.New(s.clean(err))
+	}
+	if !ok {
+		return time.Time{}, false, nil
+	}
+	switch r.Status {
+	case store.RunCompleted, store.RunFailed, store.RunCanceled:
+		return r.EndedAt, true, nil
+	}
+	return time.Time{}, false, nil
 }
 
 // quotedConn is the part of a driver error that quotes connection

@@ -336,7 +336,7 @@ func TestHookEnvironment(t *testing.T) {
 func TestHooksWaitForTheirProcesses(t *testing.T) {
 	work := t.TempDir()
 	h := &HooksConfig{Actions: map[string]HookConfig{"a": {Command: script(t, t.TempDir(), `cat > /dev/null; echo $$ > `+work+`/pid; sleep 60`)}}}
-	reg, hs, err := newHooks(h, io.Discard)
+	reg, hs, _, err := newHooks(h, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

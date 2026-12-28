@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1019,6 +1020,121 @@ echo '{"holds":true}'`)}},
 	// retry.max counts retries: three attempts.
 	if l := x.logs.lines("run=" + doomed); len(l) != 3 || !strings.Contains(l[0], "exit status 1: the registry refused it") {
 		t.Fatalf("doomed's hook log %q", l)
+	}
+}
+
+// deployPipeline starts a job, waits for it on a poll gate and reads its
+// result; a canceled run cancels its jobs.
+const deployPipeline = `format: 1
+id: deploy
+version: 1
+inputs: { type: object }
+start: deploy
+on_cancel: cleanup
+stages:
+  deploy: { type: action, action: deploy.start, next: deployed }
+  deployed:
+    type: gate
+    poll: { fact: deploy.done, every: 1s }
+    timeout: 1h
+    outcomes: { over: { next: result } }
+  result: { type: check, check: deploy.result, outcomes: { succeeded: done, failed: failed } }
+  cleanup: { type: action, action: jobs.cancel, next: failed }
+  done: { type: end, status: completed }
+  failed: { type: end, status: failed }
+`
+
+// TestServeEndToEndJobs: on PostgreSQL, a job started by an action runs
+// past one poll, passes the gate and gives the check its outcome; a run
+// canceled while its job runs cancels the job through on_cancel; and the
+// sweep keeps the state of a run that ended a moment ago.
+func TestServeEndToEndJobs(t *testing.T) {
+	x := newE2E(t)
+	d := t.TempDir()
+	write(t, filepath.Join(x.cfg.PipelinesDir, "deploy", "pipeline.yaml"), deployPipeline)
+	cmd := func(body string) HookConfig { return HookConfig{Command: script(t, t.TempDir(), "D="+d+"\n"+body)} }
+	cancel := cmd(`cat > $D/cancel.in`)
+	x.cfg.Hooks = &HooksConfig{
+		StateDir: filepath.Join(t.TempDir(), "jobs"),
+		Jobs: map[string]JobConfig{"deploy": {
+			// The handle is the topic.
+			Start: cmd(`sed -n 's/.*"topic":"\([a-z]*\)".*/{"handle":"\1"}/p'`),
+			// fine is running at the first poll and succeeded at the next;
+			// stuck runs until it is canceled.
+			Poll: cmd(`h=$(sed -n 's/.*"handle":"\([a-z]*\)".*/\1/p')
+echo x >> $D/$h.polls
+if [ "$h" = fine ] && [ "$(wc -l < $D/$h.polls)" -ge 2 ]; then echo '{"done":true,"outcome":"succeeded"}'; else echo '{"done":false}'; fi`),
+			Cancel: &cancel,
+		}},
+	}
+	x.start()
+	start := func(topic string) string {
+		id, err := x.c.Start(context.Background(), StartRequest{Pipeline: "deploy", Inputs: map[string]any{"topic": topic}, Actor: "operator"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	fine := start("fine")
+	if v := x.waitStatus(fine, "completed"); v.Run.Stage != "done" {
+		t.Fatalf("fine: %+v", v.Run)
+	}
+	if n := strings.Count(readFile(t, filepath.Join(d, "fine.polls")), "\n"); n != 2 {
+		t.Fatalf("fine was polled %d times", n)
+	}
+
+	stuck := start("stuck")
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(d, "stuck.polls")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stuck was never polled")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := x.c.Cancel(context.Background(), stuck, "operator", "no longer needed"); err != nil {
+		t.Fatal(err)
+	}
+	x.waitStatus(stuck, "canceled")
+	for !strings.Contains(strings.Join(x.events(stuck), " "), "cancel_action_completed") {
+		if time.Now().After(deadline) {
+			t.Fatalf("stuck's events: %q", x.events(stuck))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if in := readFile(t, filepath.Join(d, "cancel.in")); !strings.Contains(in, `"step":"cancel"`) || !strings.Contains(in, `"handle":"stuck"`) {
+		t.Fatalf("cancel request %s", in)
+	}
+
+	// The store answers the sweep: both runs ended a moment ago, so a sweep
+	// of what ended a day ago keeps their state and one of what ended by now
+	// removes it.
+	for _, id := range []string{fine, stuck} {
+		at, ended, err := x.srv.runEnded(context.Background(), id)
+		if err != nil || !ended || time.Since(at) > time.Minute {
+			t.Fatalf("%s: ended %v at %v, err %v", id, ended, at, err)
+		}
+	}
+	if _, ended, err := x.srv.runEnded(context.Background(), "run_unknown"); err != nil || ended {
+		t.Fatalf("an unknown run: ended %v, err %v", ended, err)
+	}
+	jobs, err := openJobStore(x.cfg.Hooks.StateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := newLogger(io.Discard)
+	jobs.sweep(context.Background(), x.srv.runEnded, time.Now().Add(-jobSweepAge), log)
+	if st, ok, err := jobs.load(fine, "deploy"); err != nil || !ok || st.Outcome != "succeeded" {
+		t.Fatalf("fine's state after a sweep: %+v, %v, %v", st, ok, err)
+	}
+	jobs.sweep(context.Background(), x.srv.runEnded, time.Now().Add(time.Minute), log)
+	for _, id := range []string{fine, stuck} {
+		if _, ok, err := jobs.load(id, "deploy"); err != nil || ok {
+			t.Fatalf("%s's state after a sweep of ended runs: %v, %v", id, ok, err)
+		}
 	}
 }
 
