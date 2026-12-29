@@ -9,6 +9,12 @@ a new `format` number.
 
 ## [Unreleased]
 
+## [0.1.0-rc.4] - 2026-12-29
+
+The fourth release candidate: `sekaisen serve` runs hooks, jobs, schedules and command harnesses
+beside the gateway, and an agent's turn can wait for a person's answer. The store's schema is
+unchanged, and a definition and a run from 0.1.0-rc.3 load and behave as before.
+
 ### Added
 
 - Jobs in `sekaisen serve`: `hooks.jobs` names a `start`, a `poll` and an optional `cancel` command
@@ -230,7 +236,8 @@ persistent store needs PostgreSQL 15 or later.
   buttons, the in-gateway plugin with its trusted caller id and tool guard, model pins on OpenClaw,
   and `loadDefinitionSync`.
 
-[Unreleased]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.3...HEAD
+[Unreleased]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.4...HEAD
+[0.1.0-rc.4]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.3...v0.1.0-rc.4
 [0.1.0-rc.3]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.2...v0.1.0-rc.3
 [0.1.0-rc.2]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.1...v0.1.0-rc.2
 [0.1.0-rc.1]: https://github.com/d3vn0mi/sekaisen/releases/tag/v0.1.0-rc.1
