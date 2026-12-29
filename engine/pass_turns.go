@@ -183,6 +183,12 @@ func (e *Engine) observe(ctx context.Context, sr store.StageRun, caps *adapter.C
 	}
 	switch {
 	case o.State == adapter.StateRunning && sr.State == store.StateInputRequired:
+		if _, answering := e.answering.Load(sr.ID); answering {
+			// An answer is being sent through this engine: the harness may
+			// have taken it and AnswerTurn records it with who gave it. A
+			// later tick reads the turn again.
+			return nil
+		}
 		// Answered outside sekaisen: the turn goes on without an answer.
 		return settle(func(c *txc) error {
 			c.actor = actor

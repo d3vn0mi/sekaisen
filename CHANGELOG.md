@@ -66,6 +66,13 @@ a new `format` number.
   shows the question. Simulator scripts gain `asks` and `answer`, and the conformance suite the case
   `input-required`. The OpenClaw adapter does not report the state yet.
 
+### Fixed
+
+- An answer given through sekaisen while a tick read the turn could be refused with "the turn moved
+  on while the answer was sent" though the harness took it, and the turn's resume recorded as the
+  engine's, without the answer. The engine no longer takes a turn the harness reports running as
+  answered outside sekaisen while an answer to it is being sent through the engine.
+
 ### Security
 
 - `sekaisen serve` no longer logs `store.dsn` when the engine reports a failed tick: the engine

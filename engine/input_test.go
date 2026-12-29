@@ -394,6 +394,34 @@ func TestAnswerTurnLosesToTheTurn(t *testing.T) {
 
 func ptr(s string) *string { return &s }
 
+// A tick reads the turn after the harness took the answer and before the
+// answer is recorded: the turn runs again, but it is not taken as answered
+// outside sekaisen. The answer is recorded, with who gave it, once.
+func TestAnswerTurnRecordedOverATick(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, loopSrc("loop", "", ""), nil)
+	id, live := askedRun(t, r, "Which branch?")
+	r.h.OnRespond(func(context.Context, string, string) error {
+		r.h.SetOutcome("fr_1", adapter.RunOutcome{State: adapter.StateRunning})
+		r.tick(t)
+		return nil
+	})
+	if err := r.e.AnswerTurn(ctx, TurnAnswer{StageRunID: live.ID, By: "ann", Text: "main", Question: ptr("Which branch?")}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(r.events(t, id), "turn_input_given"); n != 1 {
+		t.Errorf("%d turn_input_given; want 1", n)
+	}
+	if got := r.find(t, id, "turn_input_given"); got != `input_required>working ann  {"adapterRunId":"fr_1","answer":"main"}` {
+		t.Errorf("given: %s", got)
+	}
+	// Once the answer is recorded, the turn is read as before.
+	r.tick(t)
+	if live := r.live(t, id); live.State != store.StateWorking {
+		t.Errorf("live %s", live.State)
+	}
+}
+
 // A question that is not valid UTF-8 is kept as the log writes it: read
 // again it is the same question, and it can be answered.
 func TestQuestionNotUTF8(t *testing.T) {

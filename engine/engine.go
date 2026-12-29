@@ -128,7 +128,9 @@ type Engine struct {
 	aborting map[string]bool
 
 	// answering holds the stage runs an answer is being sent to now, by id:
-	// a second answer to one of them is refused, not sent.
+	// a second answer to one of them is refused, not sent, and the turn
+	// pass does not take one the harness reports running as answered
+	// outside sekaisen.
 	answering sync.Map
 
 	// capReported is whether the agent pass last went past its page cap,
