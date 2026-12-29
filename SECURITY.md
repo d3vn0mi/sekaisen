@@ -6,17 +6,14 @@ supported, how to report a vulnerability, how to verify a release, and what coun
 
 ## Supported versions
 
-sekaisen is 0.x. Its latest release candidate, 0.1.0-rc.4, is out; 0.1.0 is not. Until 0.1.0,
-report against the latest release candidate or the default branch.
+sekaisen is 0.x. Its latest release is 0.1.0. Report against it or the default branch.
 
 | Version | Supported |
 |---|---|
 | The default branch | Reports about a flaw in the design or in the code are welcome now |
-| 0.1.0-rc.4 | Reports are welcome; fixes go into the next release candidate or 0.1.0 |
-| 0.1.0-rc.3 | Superseded by 0.1.0-rc.4; report against it instead |
-| 0.1.0-rc.2 | Superseded by 0.1.0-rc.4; report against it instead |
-| 0.1.0-rc.1 | Superseded by 0.1.0-rc.4; report against it instead |
-| 0.x, once released | The latest minor release receives security fixes; earlier ones do not |
+| 0.1.0 | Receives security fixes |
+| 0.1.0-rc.1 to 0.1.0-rc.4 | Superseded by 0.1.0; report against it instead |
+| Later 0.x releases | The latest minor release receives security fixes; earlier ones do not |
 
 ## Reporting a vulnerability
 

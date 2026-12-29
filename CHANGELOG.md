@@ -9,6 +9,16 @@ a new `format` number.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-29
+
+The first release. Its code is that of 0.1.0-rc.4, released after a live run on a host. The store's
+schema is unchanged, and a definition and a run from 0.1.0-rc.4 load and behave as before.
+
+0.1 is the pipeline format (format 1) and its checks, the engine on PostgreSQL or SQLite, typed
+completion, the scheduler, simulation, the conformance suite, the `sekaisen` command, the MCP
+completion and operator server, the OpenClaw adapter, the pipeline-wide supervisor, `sekaisen serve`
+and the release workflow. The release candidates below record each change.
+
 ## [0.1.0-rc.4] - 2026-12-29
 
 The fourth release candidate: `sekaisen serve` runs hooks, jobs, schedules and command harnesses
@@ -236,7 +246,8 @@ persistent store needs PostgreSQL 15 or later.
   buttons, the in-gateway plugin with its trusted caller id and tool guard, model pins on OpenClaw,
   and `loadDefinitionSync`.
 
-[Unreleased]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.4...HEAD
+[Unreleased]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.4...v0.1.0
 [0.1.0-rc.4]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.3...v0.1.0-rc.4
 [0.1.0-rc.3]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.2...v0.1.0-rc.3
 [0.1.0-rc.2]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.1...v0.1.0-rc.2
