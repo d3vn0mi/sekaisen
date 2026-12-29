@@ -396,6 +396,7 @@ func (s *Server) gatewayOptions() openclaw.Options {
 		Agents:         g.Agents,
 		TurnCap:        g.TurnCap,
 		OnError: func(msg string, err error) {
+			msg = s.cleanText(msg)
 			if err != nil {
 				s.log.Warn("openclaw: "+msg, "err", s.clean(err))
 				return
@@ -501,6 +502,9 @@ func (s *Server) engineOptions(st store.Store, harness adapter.Harness, f *Folde
 		Registry:        s.reg,
 		CompletionTools: s.cfg.CompletionTools(),
 		OnError: func(msg string, err error) {
+			// The message can carry an error's text: a failed tick is
+			// reported with the error's own text as its message.
+			msg = s.cleanText(msg)
 			if err != nil {
 				s.log.Warn(msg, "err", s.clean(err))
 				return
@@ -652,7 +656,12 @@ func (s *Server) clean(err error) string {
 	if errors.As(err, &pe) {
 		return "store.dsn cannot be read as a connection string"
 	}
-	text := err.Error()
+	return s.cleanText(err.Error())
+}
+
+// cleanText is text without the connection string or any part of it the
+// driver quotes.
+func (s *Server) cleanText(text string) string {
 	if dsn := s.cfg.Store.DSN; dsn != "" {
 		text = strings.ReplaceAll(text, dsn, "the connection string")
 	}

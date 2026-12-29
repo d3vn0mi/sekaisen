@@ -66,6 +66,12 @@ a new `format` number.
   shows the question. Simulator scripts gain `asks` and `answer`, and the conformance suite the case
   `input-required`. The OpenClaw adapter does not report the state yet.
 
+### Security
+
+- `sekaisen serve` no longer logs `store.dsn` when the engine reports a failed tick: the engine
+  gives the error's text as the message too, and only the error was cleaned of the connection
+  string. Every message the engine and the gateway adapter report is now cleaned as well.
+
 ## [0.1.0-rc.3] - 2026-12-21
 
 The third release candidate: a SQLite store beside PostgreSQL, and release binaries built with a Go

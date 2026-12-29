@@ -656,16 +656,24 @@ func TestRunNotifies(t *testing.T) {
 }
 
 // TestRunEngineLogs: what the engine and the adapter report is logged,
-// without the connection string.
+// without the connection string, in the message as in the error: the
+// engine reports a failed tick with the error's own text as the message.
 func TestRunEngineLogs(t *testing.T) {
 	r := newServeRig(t, nil)
 	r.start()
-	r.engine.OnError("a tick failed", fmt.Errorf("the store at %s is gone", sentinelDSN))
+	gone := fmt.Errorf("the store at %s is gone", sentinelDSN)
+	r.engine.OnError("a tick failed", gone)
+	r.engine.OnError(gone.Error(), gone)
+	r.engine.OnError("reading turn t1: "+gone.Error(), nil)
 	r.engine.OnError("a listener panicked", nil)
 	r.gw.o.OnError("could not connect to the gateway", errors.New("dial refused"))
+	r.gw.o.OnError("lost "+gone.Error(), nil)
 	r.gw.o.OnError("the pairing waits for approval", nil)
 	for _, want := range []string{
 		`msg="a tick failed" err="the store at the connection string is gone"`,
+		`msg="the store at the connection string is gone" err="the store at the connection string is gone"`,
+		`msg="reading turn t1: the store at the connection string is gone"`,
+		`msg="openclaw: lost the store at the connection string is gone"`,
 		`msg="a listener panicked"`,
 		`msg="openclaw: could not connect to the gateway" err="dial refused"`,
 		`msg="openclaw: the pairing waits for approval"`,
