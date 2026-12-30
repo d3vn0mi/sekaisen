@@ -371,7 +371,8 @@ control:
 - `group` must exist, and `serve`'s user must be a member of it.
 - The socket's folder must be another folder than `control.socket`'s. It must exist, not be a link,
   belong to `serve`'s user, have the group `group` and mode exactly 0750; `serve` never makes or
-  changes it, and refuses to start otherwise, naming what is wrong. With systemd, make it with a
+  changes it, and refuses to start otherwise, naming what is wrong. The folders above it must not be
+  writable by other users either, as for the control socket. With systemd, make it with a
   `tmpfiles.d` line, such as `d /run/sekaisen-shared 0750 sekaisen agents -`.
 - The socket is mode 0660 with the group `group`. `serve` binds it in a fresh staging folder of its
   own, mode 0700, beside it, sets its group and mode there, and moves it into place, so it never
@@ -379,7 +380,9 @@ control:
   killed `serve` left, and removes the socket when it stops, as for the control socket.
 - On this socket a completion or a progress note must name its `agent`, and each call that changes
   something is logged at info level as `shared socket call`, with the call and, as it applies, the
-  run, the pipeline, the actor or agent, and the outcome. No token or inputs are logged.
+  run, the pipeline, the actor or agent, and the outcome. A completion or a progress note is logged
+  once the engine has answered, with the run and stage it applied to, or why it was refused. No
+  token or inputs are logged.
 
 **What it does not protect.** Every process of every member of the group can make every call the
 socket lists: with `gate` and `cancel` listed, it can answer any operator gate, including the gate a

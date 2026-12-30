@@ -600,7 +600,7 @@ completion is checked by `serve`'s engine, by its token, as with `--store`.
 A missing or blank `--agent`, an empty `--socket`, an excluded flag or an extra argument is a usage
 error, exit 2. A refusal reads as it does with `--store`: a wrong token, another agent's stage or an
 undeclared outcome is the engine's own words. A socket that does not answer is the tool error
-`the pipeline engine failed: serve did not answer on <path> (<error>); calling again with the same
-token is safe`: the engine takes a repeated completion or note with the same token as the first. The
+`the pipeline engine failed: serve gave no usable answer on <path> (<error>); calling again with the
+same token is safe`: the engine takes a repeated completion or note with the same token as the first. The
 socket is dialled for each call, so a restart of `serve` needs no restart of `sekaisen-mcp`.
 `PGPASSWORD` is not checked in this mode, which opens no database.

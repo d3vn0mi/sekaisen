@@ -182,11 +182,15 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 func (c *Client) call(ctx context.Context, method, path string, body, out any) error {
 	var rd io.Reader
 	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
+		// Without HTML escaping, a completion's fields take the bytes the
+		// engine counts, not six for each <, > or &.
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(body); err != nil {
 			return fmt.Errorf("serve: the request: %w", err)
 		}
-		rd = bytes.NewReader(b)
+		rd = &b
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://sekaisen"+path, rd)
 	if err != nil {

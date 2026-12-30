@@ -20,6 +20,7 @@ import (
 	"github.com/d3vn0mi/sekaisen/diag"
 	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/format"
+	"github.com/d3vn0mi/sekaisen/internal/fields"
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
@@ -221,6 +222,10 @@ type (
 const (
 	// maxBodyBytes is the most a request body may hold.
 	maxBodyBytes = 1 << 20
+	// maxStageBodyBytes is the most a completion's body holds: fields up
+	// to the engine's own bound, and room for the rest, so a completion the
+	// engine would take is never refused for its size.
+	maxStageBodyBytes = fields.MaxFieldsTextBytes + maxBodyBytes
 	// defaultRunsLimit is how many runs GET /v1/runs lists without a limit;
 	// maxRunsLimit is the most it lists.
 	defaultRunsLimit = 50
@@ -459,6 +464,25 @@ func (c *control) logCall(call string, attrs ...any) {
 	}
 }
 
+// logStage logs a completion or a progress note on a shared socket once
+// the engine has answered: the run and the stage it applied to, or why it
+// was refused. The run and stage are read by the token after the call; a
+// read that fails leaves them out, since the call itself is done.
+func (c *control) logStage(ctx context.Context, call, agent, tok string, res engine.Result, attrs ...any) {
+	if c.log == nil {
+		return
+	}
+	attrs = append([]any{"agent", agent}, attrs...)
+	if !res.OK {
+		c.logCall(call, append(attrs, "refused", res.Error)...)
+		return
+	}
+	if runID, stage, ok, err := c.e.StageOfToken(ctx, tok); err == nil && ok {
+		attrs = append(attrs, "run", runID, "stage", stage)
+	}
+	c.logCall(call, append(attrs, "applied", res.Applied)...)
+}
+
 // needAgent refuses, on a shared socket, a completion or a progress note
 // that does not name its agent. The name is the caller's word: it keeps a
 // mistake from finishing another agent's stage, not a caller who lies.
@@ -473,10 +497,9 @@ func (c *control) needAgent(w http.ResponseWriter, agent, call string) bool {
 // stageComplete records a stage's outcome, as the completion tools do.
 func (c *control) stageComplete(w http.ResponseWriter, r *http.Request) {
 	var b stageCompleteBody
-	if !decode(w, r, &b) || !c.needAgent(w, b.Agent, "complete") {
+	if !decodeUpTo(w, r, &b, maxStageBodyBytes) || !c.needAgent(w, b.Agent, "complete") {
 		return
 	}
-	c.logCall(CallComplete, "agent", b.Agent, "outcome", b.Outcome)
 	res, err := c.e.Complete(r.Context(), engine.CompleteParams{
 		Token: b.Token, Outcome: b.Outcome, CallerAgent: b.Agent, Fields: b.Fields, Artifacts: b.Artifacts,
 	})
@@ -484,6 +507,7 @@ func (c *control) stageComplete(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, "complete", err)
 		return
 	}
+	c.logStage(r.Context(), CallComplete, b.Agent, b.Token, res, "outcome", b.Outcome)
 	reply(w, http.StatusOK, stageReplyOf(res))
 }
 
@@ -493,12 +517,12 @@ func (c *control) stageProgress(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) || !c.needAgent(w, b.Agent, "progress") {
 		return
 	}
-	c.logCall(CallProgress, "agent", b.Agent)
 	res, err := c.e.Progress(r.Context(), engine.ProgressParams{Token: b.Token, Note: b.Note, CallerAgent: b.Agent})
 	if err != nil {
 		c.fail(w, "progress", err)
 		return
 	}
+	c.logStage(r.Context(), CallProgress, b.Agent, b.Token, res)
 	reply(w, http.StatusOK, stageReplyOf(res))
 }
 
@@ -731,7 +755,12 @@ func (c *control) healthz(w http.ResponseWriter, _ *http.Request) {
 // decode reads the JSON body into v; it answers the error itself and
 // returns false when the body is not one JSON object of v's fields.
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	return decodeUpTo(w, r, v, maxBodyBytes)
+}
+
+// decodeUpTo is decode with a body of at most limit bytes.
+func decodeUpTo(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
 	if err == nil {

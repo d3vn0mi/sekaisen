@@ -22,6 +22,8 @@ a new `format` number.
 - `sekaisen-mcp --socket <path> --agent <id>` serves the stage tools through `serve`'s socket, with
   no database credential. `completion.ToolsOver` builds them over any value that makes the two
   calls.
+- `Engine.StageOfToken` names the run and the stage a completion token belongs to, without
+  checking or changing anything.
 - `sekaisen runs` and `sekaisen status` take `--control <socket>` in place of the store flags and
   read through a running `serve`; `status` then shows the control API's view, with `--json` and
   `--follow`. `sekaisen start --inputs-file -` reads the inputs from standard input.

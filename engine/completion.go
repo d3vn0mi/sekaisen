@@ -357,3 +357,20 @@ func (c *txc) logRefusal(sr store.StageRun, event, reason, caller, agent string)
 	}
 	return c.appendTransition(stageTransition(sr, sr.State, sr.State, event, "agent:"+caller), object("reason", reason))
 }
+
+// StageOfToken names the run and the stage a completion token belongs to,
+// read in one transaction; ok is false when no stage run holds the token.
+// It changes nothing and is no check of the token: a host uses it to say
+// what a call it made applied to.
+func (e *Engine) StageOfToken(ctx context.Context, tok string) (runID, stage string, ok bool, err error) {
+	hash := token.Hash(tok)
+	err = e.store.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		sr, found, err := tx.StageRunByTokenHash(ctx, hash)
+		if err != nil || !found || sr.TokenHash == "" || !token.Equal(sr.TokenHash, hash) {
+			return err
+		}
+		runID, stage, ok = sr.RunID, sr.Stage, true
+		return nil
+	})
+	return runID, stage, ok, err
+}

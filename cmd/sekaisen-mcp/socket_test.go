@@ -197,7 +197,7 @@ func TestSocketUnreachable(t *testing.T) {
 		toolCall(3, "stage_progress", map[string]any{"token": "t", "note": "n"}))
 	for _, reply := range replies[1:] {
 		text, isErr := toolText(t, reply)
-		if !isErr || !strings.Contains(text, "did not answer on "+sock) || !strings.Contains(text, "same token") {
+		if !isErr || !strings.Contains(text, "gave no usable answer on "+sock) || !strings.Contains(text, "same token") {
 			t.Errorf("unreachable = %q (error %v)", text, isErr)
 		}
 	}

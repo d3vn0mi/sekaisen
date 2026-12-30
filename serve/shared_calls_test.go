@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/d3vn0mi/sekaisen/engine"
+	"github.com/d3vn0mi/sekaisen/internal/fields"
 )
 
 // tokenOf is the completion token of agent's last turn.
@@ -156,7 +157,9 @@ func TestSharedAllowed(t *testing.T) {
 
 	logs := r.logs.String()
 	for _, want := range []string{
-		`call=progress`, `agent=builder`, `call=complete`, `call=gate run=` + gated + ` actor=operator`,
+		`call=progress agent=builder run=` + id + ` stage=build applied=now`,
+		`call=complete agent=builder outcome=built run=` + id + ` stage=build applied=now`,
+		`call=gate run=` + gated + ` actor=operator`,
 		`call=cancel run=` + other + ` actor=operator`,
 	} {
 		if !strings.Contains(logs, want) {
@@ -267,5 +270,42 @@ func TestRunSharedSocketRefused(t *testing.T) {
 	}
 	if _, err := os.Lstat(r.cfg.Control.Socket); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the control socket outlived serve: %v", err)
+	}
+}
+
+// A completion as large as the engine takes, and its HTML characters,
+// reaches the engine through the socket: the answer is the engine's own,
+// as a direct call gets it, on both sides of the engine's bound.
+func TestStageCompleteLargeFields(t *testing.T) {
+	r := newRig(t, withShared(CallRead, CallComplete))
+	ctx := context.Background()
+	r.start("demo")
+	r.tick()
+	tok := r.tokenOf("builder")
+	for _, size := range []int{fields.MaxFieldsTextBytes - 64, fields.MaxFieldsTextBytes + 64} {
+		body := `{"html":"` + strings.Repeat("<&>", (size-12)/3) + `"}`
+		p := engine.CompleteParams{Token: tok, Outcome: "nope", CallerAgent: "builder", Fields: json.RawMessage(body)}
+		want, err := r.e.Complete(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := r.sc.Complete(ctx, p)
+		if err != nil || got != want || got.OK {
+			t.Errorf("%d bytes: socket %+v, %v; engine %+v", len(body), got, err, want)
+		}
+	}
+}
+
+// A refused completion is logged with why, and no run or stage.
+func TestSharedLogsRefusal(t *testing.T) {
+	r := newRig(t, withShared(CallRead, CallComplete))
+	r.start("demo")
+	r.tick()
+	if res, err := r.sc.Complete(context.Background(), engine.CompleteParams{Token: "x", Outcome: "built", CallerAgent: "builder"}); err != nil || res.OK {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	logs := r.logs.String()
+	if !strings.Contains(logs, "call=complete agent=builder outcome=built refused=") || strings.Contains(logs, "stage=") {
+		t.Errorf("logs:\n%s", logs)
 	}
 }

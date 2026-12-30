@@ -314,3 +314,18 @@ func TestStartInputsFromStdin(t *testing.T) {
 		t.Errorf("no stdin: exit %d, %q", code, errOut.String())
 	}
 }
+
+// Exactly a view's worth of new transitions is not a gap: the newest one
+// printed is still in the view.
+func TestStatusOverSocketFollowNoGap(t *testing.T) {
+	fastFollow(t)
+	ids := []int{2}
+	for i := 3; i < 22; i++ {
+		ids = append(ids, i)
+	}
+	sock := followServe(t, view("working", false, 1, 2), view("completed", true, ids...))
+	code, out, errs := runCmd("status", "r_1", "--control", sock, "--follow")
+	if code != 0 || errs != "" || !strings.HasSuffix(out, "e21 engine\n") {
+		t.Errorf("exit %d, err %q, out:\n%s", code, errs, out)
+	}
+}

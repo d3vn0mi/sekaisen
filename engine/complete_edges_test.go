@@ -363,3 +363,23 @@ func TestCompleteConflictRefusal(t *testing.T) {
 
 // errBoom is a store failure a test injects.
 var errBoom = errors.New("boom")
+
+func TestStageOfToken(t *testing.T) {
+	r := loopRig(t)
+	id, tok := r.started(t)
+	ctx := context.Background()
+	runID, stage, ok, err := r.e.StageOfToken(ctx, tok)
+	if err != nil || !ok || runID != id || stage != "draft" {
+		t.Errorf("live token: %q %q %v %v", runID, stage, ok, err)
+	}
+	// Completing keeps the token's stage run named; it reads the same.
+	if got := r.complete(t, CompleteParams{Token: tok, Outcome: "drafted", Fields: raw(`{"pr_url":"u"}`)}); !got.OK {
+		t.Fatal(got)
+	}
+	if runID, stage, ok, err = r.e.StageOfToken(ctx, tok); err != nil || !ok || runID != id || stage != "draft" {
+		t.Errorf("completed token: %q %q %v %v", runID, stage, ok, err)
+	}
+	if _, _, ok, err = r.e.StageOfToken(ctx, "not-a-token"); err != nil || ok {
+		t.Errorf("unknown token: %v %v", ok, err)
+	}
+}

@@ -259,7 +259,7 @@ func (s socketCalls) Progress(ctx context.Context, p engine.ProgressParams) (eng
 }
 
 // failed is the error a tool shows for err: a refusal of serve's in its
-// own words, anything else as a socket that did not answer. The engine
+// own words, anything else as a socket that gave no usable answer. The engine
 // takes a repeated completion or note with the same token as the first, so
 // the agent may call again.
 func (s socketCalls) failed(err error) error {
@@ -270,7 +270,7 @@ func (s socketCalls) failed(err error) error {
 	if errors.As(err, &ce) {
 		return errors.New(ce.Message)
 	}
-	return fmt.Errorf("serve did not answer on %s (%w); calling again with the same token is safe", s.path, err)
+	return fmt.Errorf("serve gave no usable answer on %s (%w); calling again with the same token is safe", s.path, err)
 }
 
 // say writes a diagnostic line.

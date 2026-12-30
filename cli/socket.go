@@ -102,7 +102,7 @@ func statusOverSocket(ctx context.Context, std IO, socket, runID string, asJSON,
 			return runFailure(std, runID, err)
 		}
 		learnStage(stages, next)
-		if ts := next.Transitions; len(ts) >= shownTransitions && !seen[ts[0].ID] {
+		if missedBetween(v.Transitions, next.Transitions) {
 			if code := emit(std.Err, "sekaisen: more transitions came between two reads than a view holds; some are not shown\n", 0); code != 0 {
 				return code
 			}
@@ -126,6 +126,22 @@ func statusOverSocket(ctx context.Context, std IO, socket, runID string, asJSON,
 		timer.Reset(interval)
 	}
 	return 0
+}
+
+// missedBetween reports whether transitions may have come between two
+// views that neither shows: the newer view is full and no longer holds the
+// newest transition of the older one.
+func missedBetween(older, newer []serve.Transition) bool {
+	if len(older) == 0 || len(newer) < shownTransitions {
+		return false
+	}
+	last := older[len(older)-1].ID
+	for _, t := range newer {
+		if t.ID == last {
+			return false
+		}
+	}
+	return true
 }
 
 // runFailure reports a failed read of runID: a run serve does not hold as
