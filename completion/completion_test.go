@@ -137,7 +137,7 @@ func TestGoldenCases(t *testing.T) {
 			if cl, ok := member(t, o, "caller").(*format.Object); ok {
 				caller.Agent = member(t, cl, "agent").(string)
 			}
-			got := toolNamed(t, toolsOver(s), tool).Handle(context.Background(),
+			got := toolNamed(t, ToolsOver(s), tool).Handle(context.Background(),
 				json.RawMessage(encoded(t, member(t, o, "args"))), caller)
 			if got.Text != wantText || got.IsError != wantErr {
 				t.Fatalf("answer = %+v, want %q error=%v", got, wantText, wantErr)
@@ -205,7 +205,7 @@ func TestArgumentsThatAreNotJSON(t *testing.T) {
 // A duplicate key keeps its last value, as JSON.parse reads it.
 func TestDuplicateKeyLastWins(t *testing.T) {
 	s := &stub{res: engine.Result{OK: true}}
-	toolNamed(t, toolsOver(s), "stage_progress").Handle(context.Background(),
+	toolNamed(t, ToolsOver(s), "stage_progress").Handle(context.Background(),
 		json.RawMessage(`{"token":"a","note":"x","token":"b"}`), Caller{})
 	if s.prog == nil || s.prog.Token != "b" {
 		t.Fatalf("call = %+v", s.prog)

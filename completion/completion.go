@@ -46,17 +46,21 @@ const (
 		`"required":["token","note"],"additionalProperties":false}`
 )
 
-// engineCalls is the part of the engine the tools use.
-type engineCalls interface {
+// Calls is the part of the engine the tools use: the engine itself, or a
+// client that makes the same two calls through serve's socket.
+type Calls interface {
 	Complete(ctx context.Context, p engine.CompleteParams) (engine.Result, error)
 	Progress(ctx context.Context, p engine.ProgressParams) (engine.Result, error)
 }
 
 // Tools returns stage_complete and stage_progress over e, a dispatching or a
 // completion-only engine.
-func Tools(e *engine.Engine) []Tool { return toolsOver(e) }
+func Tools(e *engine.Engine) []Tool { return ToolsOver(e) }
 
-func toolsOver(e engineCalls) []Tool {
+// ToolsOver returns stage_complete and stage_progress over any Calls. An
+// error from a call is the tool's error, after "the pipeline engine
+// failed: ".
+func ToolsOver(e Calls) []Tool {
 	return []Tool{
 		{
 			Name: "stage_complete",
@@ -100,7 +104,7 @@ func text(o *format.Object, key string) (string, bool) {
 	return s, ok
 }
 
-func complete(ctx context.Context, e engineCalls, args json.RawMessage, caller Caller) Result {
+func complete(ctx context.Context, e Calls, args json.RawMessage, caller Caller) Result {
 	a := asObject(args)
 	if a == nil {
 		return failure("arguments must be an object")
@@ -147,7 +151,7 @@ func complete(ctx context.Context, e engineCalls, args json.RawMessage, caller C
 	return Result{Text: lead + " Your part of this stage is done; you can end your turn."}
 }
 
-func progress(ctx context.Context, e engineCalls, args json.RawMessage, caller Caller) Result {
+func progress(ctx context.Context, e Calls, args json.RawMessage, caller Caller) Result {
 	a := asObject(args)
 	if a == nil {
 		return failure("arguments must be an object")

@@ -26,6 +26,15 @@
 // excludes --store, --schema, --harness, --owner and --agent, and they
 // exclude --control, --actor and --read-only.
 //
+//	sekaisen-mcp --socket <path> --agent <id>
+//
+// The third form serves the stage tools through a socket of a running serve,
+// its shared socket as a rule, which must answer the complete and progress
+// calls. It holds no database credential and no token secret: a completion
+// is checked by serve's engine as with --store. --agent is required: the
+// shared socket refuses a completion that names no agent. --socket excludes
+// --store, --schema, --harness, --owner and every flag of --operator.
+//
 // sekaisen-mcp --version prints the version and exits 0, whatever else
 // follows and without the flags above.
 //
@@ -63,6 +72,7 @@ import (
 const usage = "usage: sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]\n" +
 	"       sekaisen-mcp --store sqlite:<path> --harness <name> [--agent <id>]\n" +
 	"       sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]\n" +
+	"       sekaisen-mcp --socket <path> --agent <id>\n" +
 	"With sqlite:, the store file has no grants: an agent with a shell or file-write tool\n" +
 	"has full write access to all engine state, including gates and limits."
 
@@ -115,21 +125,27 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	actor := fs.String("actor", "", "with --operator: the name every change is recorded under")
 	readOnly := fs.Bool("read-only", false, "with --operator: serve only the tools that read")
 	agent := fs.String("agent", "", "the agent this connection belongs to; any agent with the token when absent")
+	socket := fs.String("socket", "", "serve the stage tools through this socket of a running serve instead of a store")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	schemaGiven, ownerGiven := false, false
+	schemaGiven, ownerGiven, socketGiven := false, false, false
 	fs.Visit(func(fl *flag.Flag) {
 		switch fl.Name {
 		case "schema":
 			schemaGiven = true
 		case "owner":
 			ownerGiven = true
+		case "socket":
+			socketGiven = true
 		}
 	})
+	if socketGiven {
+		return runSocket(ctx, fs, *socket, *agent, in, out, errw)
+	}
 	if *operatorMode {
 		return runOperator(ctx, fs, operatorFlags{control: *control, actor: *actor, readOnly: *readOnly}, in, out, errw)
 	}
@@ -193,6 +209,68 @@ func runOperator(ctx context.Context, fs *flag.FlagSet, f operatorFlags, in io.R
 		return 1
 	}
 	return 0
+}
+
+// runSocket serves the stage tools through serve's socket until the input
+// ends. Each call dials the socket, so a serve that restarts is reached
+// again without a restart of this process.
+func runSocket(ctx context.Context, fs *flag.FlagSet, socket, agent string,
+	in io.Reader, out, errw io.Writer,
+) int {
+	var excluded []string
+	fs.Visit(func(fl *flag.Flag) {
+		switch fl.Name {
+		case "store", "schema", "harness", "owner", "operator", "control", "actor", "read-only":
+			excluded = append(excluded, "--"+fl.Name)
+		}
+	})
+	if len(excluded) > 0 {
+		say(errw, "sekaisen-mcp: --socket cannot be combined with %s\n", strings.Join(excluded, ", "))
+		say(errw, "%s\n", usage)
+		return 2
+	}
+	if fs.NArg() > 0 || socket == "" || strings.TrimSpace(agent) == "" {
+		say(errw, "sekaisen-mcp: --socket needs a path and --agent\n")
+		say(errw, "%s\n", usage)
+		return 2
+	}
+	tools := completion.ToolsOver(socketCalls{c: serve.NewClient(socket), path: socket})
+	if err := mcpserver.Serve(ctx, tools, completion.Caller{Agent: agent}, in, out); err != nil && ctx.Err() == nil {
+		say(errw, "sekaisen-mcp: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// socketCalls makes the two stage calls through serve's socket.
+type socketCalls struct {
+	c    *serve.Client
+	path string
+}
+
+func (s socketCalls) Complete(ctx context.Context, p engine.CompleteParams) (engine.Result, error) {
+	res, err := s.c.Complete(ctx, p)
+	return res, s.failed(err)
+}
+
+func (s socketCalls) Progress(ctx context.Context, p engine.ProgressParams) (engine.Result, error) {
+	res, err := s.c.Progress(ctx, p)
+	return res, s.failed(err)
+}
+
+// failed is the error a tool shows for err: a refusal of serve's in its
+// own words, anything else as a socket that did not answer. The engine
+// takes a repeated completion or note with the same token as the first, so
+// the agent may call again.
+func (s socketCalls) failed(err error) error {
+	if err == nil {
+		return nil
+	}
+	var ce *serve.ControlError
+	if errors.As(err, &ce) {
+		return errors.New(ce.Message)
+	}
+	return fmt.Errorf("serve did not answer on %s (%w); calling again with the same token is safe", s.path, err)
 }
 
 // say writes a diagnostic line.
