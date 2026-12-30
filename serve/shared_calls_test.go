@@ -222,9 +222,9 @@ func TestRunSharedSocket(t *testing.T) {
 	if _, err := sc.Reload(context.Background(), "operator"); kindOfErr(err) != KindForbidden {
 		t.Errorf("reload on the shared socket: %v", err)
 	}
-	if l := r.logs.lines("shared=" + r.cfg.Control.Shared.Socket); len(l) != 1 {
-		t.Errorf("serving line:\n%s", r.logs)
-	}
+	// The serving line comes once both sockets answer; a client can be
+	// served before it is written.
+	waitFor(t, "the serving line", func() bool { return len(r.logs.lines("shared="+r.cfg.Control.Shared.Socket)) == 1 })
 	if err := r.stop(); err != nil {
 		t.Fatal(err)
 	}
