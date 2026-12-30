@@ -294,21 +294,26 @@ func (s *Server) run(ctx context.Context) error {
 	if err != nil {
 		return s.stopped(gwErr, err)
 	}
-	served, stopControl := s.serveSocket(ln, newControlHandler(eng, f, s.health, s.controlError, s.reload), "control socket")
-	defer stopControl()
-	var sharedServed chan error
+	// Both sockets are open before either answers, so a client that finds
+	// the control socket ready finds the shared one ready too.
+	var sln net.Listener
 	if sh := cfg.Control.Shared; sh != nil {
 		listenShared := s.deps.listenShared
 		if listenShared == nil {
 			listenShared = ListenShared
 		}
-		sln, err := listenShared(sh.Socket, sh.GID)
-		if err != nil {
+		if sln, err = listenShared(sh.Socket, sh.GID); err != nil {
+			_ = ln.Close() // the shared socket's error is the one to report
 			return s.stopped(gwErr, err)
 		}
+	}
+	served, stopControl := s.serveSocket(ln, newControlHandler(eng, f, s.health, s.controlError, s.reload), "control socket")
+	defer stopControl()
+	var sharedServed chan error
+	if sln != nil {
 		var stopShared func()
 		sharedServed, stopShared = s.serveSocket(sln,
-			newSharedHandler(eng, f, s.health, s.controlError, s.reload, sh.Calls, s.log), "shared socket")
+			newSharedHandler(eng, f, s.health, s.controlError, s.reload, cfg.Control.Shared.Calls, s.log), "shared socket")
 		defer stopShared()
 	}
 
