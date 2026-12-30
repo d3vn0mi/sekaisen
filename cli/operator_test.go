@@ -83,7 +83,7 @@ func TestOperatorUsage(t *testing.T) {
 	}{
 		{"pipelines without control", []string{"pipelines"}, "usage: sekaisen pipelines --control <socket> [--json]\n"},
 		{"pipelines with a positional", []string{"pipelines", "x", "--control", "s"}, "usage: sekaisen pipelines"},
-		{"start without pipeline", []string{"start", "--control", "s"}, "usage: sekaisen start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]\n"},
+		{"start without pipeline", []string{"start", "--control", "s"}, "usage: sekaisen start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>|-] [--actor <name>]\n"},
 		{"start with both inputs", []string{"start", "p", "--control", "s", "--input", "a=b", "--inputs-file", "f"}, "--input and --inputs-file exclude each other\nusage: sekaisen start"},
 		{"start with a bad pair", []string{"start", "p", "--control", "s", "--input", "ab"}, "--input takes key=value"},
 		{"cancel without run", []string{"cancel", "--control", "s"}, "usage: sekaisen cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]\n"},

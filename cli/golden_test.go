@@ -203,14 +203,18 @@ const (
 `
 	goStoreUsage = `  runs --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
                              list runs, most recently updated first
+  runs --control <socket> [--status <s>[,<s>…]]… [--limit N] [--json]
+                             the same, through a running serve
   status <run_id> --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow [--interval <duration>]]
                              show one run (read in a read-only transaction)
+  status <run_id> --control <socket> [--json] [--follow [--interval <duration>]]
+                             show one run through a running serve
   copy-store --from <dsn|sqlite:path> --to <dsn|sqlite:path> [--from-schema <name>] [--from-owner <role>] [--to-schema <name>]
                              copy every run of one store into an empty one
   serve --config <file>      run the engine as a service
   pipelines --control <socket> [--json]
                              list the pipelines of a running serve
-  start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]
+  start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>|-] [--actor <name>]
                              start a run
   cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]
                              cancel a run

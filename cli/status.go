@@ -14,7 +14,7 @@ import (
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
-const statusUsage = "sekaisen status <run_id> --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow [--interval <duration>]]"
+const statusUsage = "sekaisen status <run_id> (--store <dsn|sqlite:path> [--schema <name>] [--owner <role>] | --control <socket>) [--json] [--mermaid] [--follow [--interval <duration>]]"
 
 // shownTransitions is how many of the newest transitions status shows.
 const shownTransitions = 20
@@ -25,6 +25,7 @@ const hashShort = 12
 // statusOptions are the options of status.
 var statusOptions = withStoreOptions(optionSet{
 	"json": boolOption, "mermaid": boolOption, "follow": boolOption, "interval": stringOption, "help": boolOption,
+	"control": stringOption,
 })
 
 // snapshot is what status reads of one run, in one transaction.
@@ -68,18 +69,31 @@ type loggedTransition struct {
 // follow), with --json as JSON lines: the object on one line, then one
 // transition object per line. --interval sets how long it waits between
 // two reads, from 100ms to 1h; a second when absent.
+//
+// With --control instead of the store flags it reads the run through a
+// running serve's socket (see statusOverSocket); --mermaid then is a usage
+// error, since the control API serves no definitions.
 func Status(ctx context.Context, args []string, std IO, o Options) int {
 	c := command{usage: statusUsage, std: std}
 	p, code, done := c.parse(args, statusOptions)
 	if done {
 		return code
 	}
+	socket, viaSocket := p.lookup("control")
 	flags, pgOnly, given := storeFlags(p)
-	if !given || len(p.positionals) != 1 {
+	switch {
+	case viaSocket && storeFlagGiven(p):
+		return c.usageError(controlExcludes)
+	case viaSocket && (socket == "" || len(p.positionals) != 1):
+		return c.usageError("")
+	case !viaSocket && (!given || len(p.positionals) != 1):
 		return c.usageError("")
 	}
 	runID := p.positionals[0]
 	mermaid, following := p.flag("mermaid"), p.flag("follow")
+	if mermaid && viaSocket {
+		return c.usageError("sekaisen: --mermaid needs --store")
+	}
 	if mermaid && following {
 		return c.usageError("sekaisen: --follow cannot be used with --mermaid")
 	}
@@ -93,6 +107,9 @@ func Status(ctx context.Context, args []string, std IO, o Options) int {
 			return c.usageError("sekaisen: --interval must be a duration from 100ms to 1h, such as 5s")
 		}
 		interval = d
+	}
+	if viaSocket {
+		return statusOverSocket(ctx, std, socket, runID, p.flag("json"), following, interval)
 	}
 
 	st, closeStore, code, done := c.openStore(ctx, flags, pgOnly, o)

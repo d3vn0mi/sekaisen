@@ -33,7 +33,9 @@ func TestMainUsageNamesTheCommands(t *testing.T) {
 	for _, line := range []string{
 		"serve --config <file>",
 		"pipelines --control <socket> [--json]",
-		"start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]",
+		"start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>|-] [--actor <name>]",
+		"runs --control <socket> [--status <s>[,<s>…]]… [--limit N] [--json]",
+		"status <run_id> --control <socket> [--json] [--follow [--interval <duration>]]",
 		"cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]",
 		"resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]",
 		"reload --control <socket> [--actor <name>]",

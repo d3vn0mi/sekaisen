@@ -101,9 +101,14 @@ sekaisen-mcp --socket <path> --agent <id>
 - `sekaisen runs` and `sekaisen status` take `--control <socket>` as well as `--store`; they exclude
   each other. Over a socket:
   - `runs` takes `--status`, `--limit` (at most 200, the API's bound; more is a usage error) and
-    `--json`, and says on stderr when the list may be cut, as it does over a store.
+    `--json`, and prints what it prints over a store. It sends its own default limit, 20, so both
+    forms list as many runs.
   - `status` takes `--json` and `--follow [--interval]`. `--mermaid` needs `--store`: the API does
-    not serve definitions. The edge coverage line is left out for the same reason.
+    not serve definitions. The API's view holds less than a store, so the socket form shows less:
+    the last 20 transitions without their place in the whole log, a stage named only while its
+    stage run was live at a read (any other by the stage run's id), no providers, no retry index
+    and no edge coverage. `--json` prints the API's own object. `--follow` says on stderr when
+    more transitions came between two reads than one view holds, and stops when the run ends.
 - `sekaisen start --inputs-file -` reads the inputs from stdin, so an operator running the command
   as `serve`'s user need not make a file that user can read.
 

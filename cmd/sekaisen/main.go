@@ -90,7 +90,7 @@ func main() {
 	// SIGINT and SIGTERM end the command's context; the command shuts down.
 	ctx, stop := stopContext()
 	opts := cli.Options{Version: resolveVersion(version, debug.ReadBuildInfo), OnServe: reloadOnHangup}
-	code := cli.Main(ctx, os.Args[1:], cli.IO{Out: os.Stdout, Err: os.Stderr}, opts)
+	code := cli.Main(ctx, os.Args[1:], cli.IO{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}, opts)
 	stop()
 	os.Exit(code)
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/d3vn0mi/sekaisen/store"
 )
 
-const runsUsage = "sekaisen runs --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]"
+const runsUsage = "sekaisen runs (--store <dsn|sqlite:path> [--schema <name>] [--owner <role>] | --control <socket>) [--status <s>[,<s>…]]… [--limit N] [--json]"
 
 // defaultRunsLimit is how many runs runs lists when --limit is absent.
 const defaultRunsLimit = 20
@@ -27,7 +27,7 @@ var runStatuses = []store.RunStatus{
 
 // runsOptions are the options of runs.
 var runsOptions = withStoreOptions(optionSet{
-	"status": listOption, "limit": stringOption, "json": boolOption, "help": boolOption,
+	"status": listOption, "limit": stringOption, "json": boolOption, "help": boolOption, "control": stringOption,
 })
 
 // Runs lists the runs of a store, most recently updated first, one line each
@@ -41,14 +41,24 @@ var runsOptions = withStoreOptions(optionSet{
 // The arguments are checked in the reference implementation's order: the
 // store flag and positionals, the status words, the limit, then the
 // connection string, all before anything is opened.
+//
+// With --control instead of the store flags it lists the runs a running
+// serve reads, through its socket, printed the same way; --limit is then at
+// most 200, the control API's bound.
 func Runs(ctx context.Context, args []string, std IO, o Options) int {
 	c := command{usage: runsUsage, std: std}
 	p, code, done := c.parse(args, runsOptions)
 	if done {
 		return code
 	}
+	socket, viaSocket := p.lookup("control")
 	flags, pgOnly, given := storeFlags(p)
-	if !given || len(p.positionals) > 0 {
+	switch {
+	case viaSocket && storeFlagGiven(p):
+		return c.usageError(controlExcludes)
+	case viaSocket && (socket == "" || len(p.positionals) > 0):
+		return c.usageError("")
+	case !viaSocket && (!given || len(p.positionals) > 0):
 		return c.usageError("")
 	}
 	var statuses []store.RunStatus
@@ -66,6 +76,12 @@ func Runs(ctx context.Context, args []string, std IO, o Options) int {
 			return c.usageError("--limit must be a positive integer")
 		}
 	}
+	if viaSocket {
+		if limit > maxSocketRunsLimit {
+			return c.usageError("--limit must be at most " + strconv.Itoa(maxSocketRunsLimit) + " with --control")
+		}
+		return runsOverSocket(ctx, std, socket, statuses, limit, p.flag("json"))
+	}
 
 	st, closeStore, code, done := c.openStore(ctx, flags, pgOnly, o)
 	if done {
@@ -81,8 +97,12 @@ func Runs(ctx context.Context, args []string, std IO, o Options) int {
 	if err != nil {
 		return emit(std.Err, storePrefix(flags)+openError(err, flags.DSN)+"\n", 1)
 	}
+	return printRuns(std, runs, p.flag("json"))
+}
 
-	if p.flag("json") {
+// printRuns writes the runs one line each, or as a JSON array.
+func printRuns(std IO, runs []store.Run, asJSON bool) int {
+	if asJSON {
 		rows := make([]any, 0, len(runs))
 		for _, r := range runs {
 			row := format.NewObject()

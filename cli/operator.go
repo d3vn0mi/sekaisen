@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/user"
 	"strconv"
@@ -15,7 +16,7 @@ import (
 
 const (
 	pipelinesUsage = "sekaisen pipelines --control <socket> [--json]"
-	startUsage     = "sekaisen start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]"
+	startUsage     = "sekaisen start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>|-] [--actor <name>]"
 	cancelUsage    = "sekaisen cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]"
 	resolveUsage   = "sekaisen resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]"
 	reloadUsage    = "sekaisen reload --control <socket> [--actor <name>]"
@@ -122,7 +123,7 @@ func printPipelines(std IO, ps []serve.Pipeline, asJSON bool) int {
 
 // Start starts a run of a pipeline and prints its id. The inputs come from
 // --input key=value pairs (string values) or from --inputs-file (a JSON
-// file); both together are a usage error. Exit 1 when the call or the file
+// file, or "-" for standard input); both together are a usage error. Exit 1 when the call or the file
 // fails, 2 on a usage error.
 func Start(ctx context.Context, args []string, std IO, _ Options) int {
 	op, code, done := operatorSetup(startUsage, args, optionSet{
@@ -139,12 +140,12 @@ func Start(ctx context.Context, args []string, std IO, _ Options) int {
 	var inputs any
 	switch {
 	case haveFile:
-		data, err := os.ReadFile(file) //nolint:gosec // the operator names the file
-		if err != nil {
-			return emit(std.Err, "sekaisen: "+readError(file, err)+"\n", 1)
+		data, name, code, done := readInputs(file, std)
+		if done {
+			return code
 		}
 		if _, err := format.DecodeJSON(data); err != nil {
-			return emit(std.Err, "sekaisen: "+Printable(file)+": not JSON: "+Printable(err.Error())+"\n", 1)
+			return emit(std.Err, "sekaisen: "+name+": not JSON: "+Printable(err.Error())+"\n", 1)
 		}
 		inputs = json.RawMessage(data)
 	case len(pairs) > 0:
@@ -229,4 +230,25 @@ func Reload(ctx context.Context, args []string, std IO, _ Options) int {
 		return controlFailure(std, err)
 	}
 	return printPipelines(std, ps, false)
+}
+
+// readInputs reads --inputs-file: the file it names, or standard input for
+// "-". name is how an error names it; done is true when the read failed
+// and was reported with code.
+func readInputs(file string, std IO) (data []byte, name string, code int, done bool) {
+	if file != "-" {
+		data, err := os.ReadFile(file) //nolint:gosec // the operator names the file
+		if err != nil {
+			return nil, "", emit(std.Err, "sekaisen: "+readError(file, err)+"\n", 1), true
+		}
+		return data, Printable(file), 0, false
+	}
+	if std.In == nil {
+		return nil, "", emit(std.Err, "sekaisen: --inputs-file -: no standard input\n", 1), true
+	}
+	data, err := io.ReadAll(std.In)
+	if err != nil {
+		return nil, "", emit(std.Err, "sekaisen: standard input: "+Printable(err.Error())+"\n", 1), true
+	}
+	return data, "standard input", 0, false
 }
