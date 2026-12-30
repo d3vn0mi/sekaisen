@@ -9,6 +9,23 @@ a new `format` number.
 
 ## [Unreleased]
 
+### Added
+
+- The shared socket in `sekaisen serve`: `control.shared` names a second socket, its group and the
+  calls it answers (`read`, `complete`, `progress`, `gate`, `answer`, `cancel`, `start`, `reload`),
+  so the gateway's user can reach `serve` when `serve` runs as a user of its own. The socket is
+  0660 with that group, in a folder of mode 0750 that `serve` checks and never changes, and is
+  never left in it with the umask's mode. A call it does not list answers `forbidden`; a completion
+  there must name its agent, and each call that changes something is logged.
+- `POST /v1/stages/complete` and `POST /v1/stages/progress` on the control API: a stage's outcome
+  or progress note through a socket, checked by its token as `sekaisen-mcp` checks it.
+- `sekaisen-mcp --socket <path> --agent <id>` serves the stage tools through `serve`'s socket, with
+  no database credential. `completion.ToolsOver` builds them over any value that makes the two
+  calls.
+- `sekaisen runs` and `sekaisen status` take `--control <socket>` in place of the store flags and
+  read through a running `serve`; `status` then shows the control API's view, with `--json` and
+  `--follow`. `sekaisen start --inputs-file -` reads the inputs from standard input.
+
 ## [0.1.0] - 2026-12-29
 
 The first release. Its code is that of 0.1.0-rc.4, released after a live run on a host. The store's

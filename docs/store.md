@@ -101,7 +101,9 @@ GRANT SELECT ON ALL TABLES IN SCHEMA demo TO demo_reader;
   past a gate included. So keep the role's credential out of the agents'
   reach. Run `sekaisen-mcp`, like the engine, as an operating-system user the agents' own tools do
   not run as, and connect with peer authentication mapped to the role through `pg_ident.conf`, or
-  with a passfile only that user can read.
+  with a passfile only that user can read. A host whose `serve` runs as a user of its own needs no
+  agent role at all: `sekaisen-mcp --socket` completes stages through `serve`'s [shared
+  socket](serve.md#the-shared-socket), and the role serves only `sekaisen-mcp --store`.
 - **The reader role** (`Inspect`) needs `USAGE` on the schema and `SELECT` on its tables, nothing
   more. It is not a member of the owner role, so name the owner: `Inspect` with `Options.Owner`, or
   `sekaisen runs` and `sekaisen status` with `--owner demo_owner`. Without it, `Inspect` checks

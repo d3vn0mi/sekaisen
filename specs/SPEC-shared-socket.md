@@ -1,6 +1,6 @@
 # Spec: the shared socket — V1
 
-Solution status: proposed 2026-12-30 with the defaults the owner asked for
+Solution status: implemented (proposed 2026-12-30 with the defaults the owner asked for)
 
 Lets `sekaisen serve` run as a user of its own while the agents' user keeps the calls it needs, with
 no store credential and no way to start runs or reload pipelines. Follows

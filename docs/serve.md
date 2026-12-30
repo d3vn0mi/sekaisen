@@ -274,6 +274,8 @@ who asked, not who may ask. A reload writes no transition; its actor is in the l
 | `POST /v1/runs/{id}/answer` | `{text, question, actor}` | `{}`; answers the question the run's agent turn waits on ([turns that wait for a person](format.md#turns-that-wait-for-a-person)) |
 | `POST /v1/reload` | `{actor}` | The pipelines, as `GET /v1/pipelines` |
 | `GET /v1/health` | | `{store, gateway, tick_age_ms}` (below) |
+| `POST /v1/stages/complete` | `{token, agent?, outcome, fields?, artifacts?}` | `{ok, next?, applied?, error?, retry?}`: the engine's answer to a completion |
+| `POST /v1/stages/progress` | `{token, agent?, note}` | The same, for a progress note |
 
 - A start wakes the engine, so the first stage goes out at once rather than at the next tick; so
   does a gate's answer, for the stage it enters. The `inputs` must validate against the pipeline's
@@ -291,6 +293,11 @@ who asked, not who may ask. A reload writes no transition; its actor is in the l
   being given, another to the same turn is refused, so two operators answering at once never both
   reach the harness. A harness that cannot take an answer refuses it too: the OpenClaw adapter is
   one.
+- A completion or a progress note is checked by its token, as `sekaisen-mcp --store` checks it,
+  and with `agent` the stage must be that agent's. The engine's refusal, such as a wrong token, is
+  a 200 with `ok: false` and the reason in `error`; `retry` is true when the call lost a race and
+  may go through when made again. A repeat of the completion that was applied answers
+  `applied: "already"`.
 - A body is one JSON object of at most 1 MiB, with no field the call does not take.
 - Stage runs show no token hash and no harness session or turn key.
 - A turn that waits for an answer keeps its lane until it is answered, ends or reaches its stage's
@@ -308,6 +315,7 @@ A refusal is `{"error": {"kind", "message"}}`:
 | `gate` | 409 | The run has no open operator gate |
 | `turn` | 409 | The run has no turn waiting on an answer, the turn asks something else or no longer waits, or the harness refused or cannot take the answer |
 | `refused` | 503 | The pipeline is refused, or the store failed. A store failure answers `the store is unavailable`, and its error goes to the log as `control <call>: <error>` |
+| `forbidden` | 403 | The [shared socket](#the-shared-socket) does not answer this call |
 
 A fault of `serve` itself answers 500 with the kind `refused` and `the server could not answer;
 see serve's log`.
@@ -331,6 +339,55 @@ curl --unix-socket /run/user/1000/sekaisen/control.sock http://serve/v1/health
 - `tick_age_ms` is how long ago the engine's last pass ended, by the wall clock; -1 before the first.
   A value that keeps growing past a few tick intervals means the engine is stuck.
 
+## The shared socket
+
+The control socket admits only `serve`'s own user. A host that runs `serve` as a user of its own
+(see [a separate user](#a-separate-user-for-serve)) still needs the gateway's user to reach some
+calls: its agents complete their stages, and an operator answering through a chat channel answers
+gates. `control.shared` names a second socket for a group, with only the calls it lists:
+
+```yaml
+control:
+  socket: /run/sekaisen/control.sock
+  shared:
+    socket: /run/sekaisen-shared/shared.sock
+    group: agents
+    calls: [read, complete, progress, gate, answer, cancel]
+```
+
+| Call | What it answers |
+|---|---|
+| `read` | `GET /v1/pipelines`, `GET /v1/runs`, `GET /v1/runs/{id}`, `GET /v1/health` |
+| `complete` | `POST /v1/stages/complete` |
+| `progress` | `POST /v1/stages/progress` |
+| `gate` | `POST /v1/runs/{id}/gate` |
+| `answer` | `POST /v1/runs/{id}/answer` |
+| `cancel` | `POST /v1/runs/{id}/cancel` |
+| `start` | `POST /v1/runs` |
+| `reload` | `POST /v1/reload` |
+
+- `calls` names at least one call, each once. A call it does not list is refused with `forbidden`
+  (403) before the engine sees it.
+- `group` must exist, and `serve`'s user must be a member of it.
+- The socket's folder must be another folder than `control.socket`'s. It must exist, not be a link,
+  belong to `serve`'s user, have the group `group` and mode exactly 0750; `serve` never makes or
+  changes it, and refuses to start otherwise, naming what is wrong. With systemd, make it with a
+  `tmpfiles.d` line, such as `d /run/sekaisen-shared 0750 sekaisen agents -`.
+- The socket is mode 0660 with the group `group`. `serve` binds it in a fresh staging folder of its
+  own, mode 0700, beside it, sets its group and mode there, and moves it into place, so it never
+  sits in the folder with the mode the umask left. It holds `<socket>.lock`, removes a socket a
+  killed `serve` left, and removes the socket when it stops, as for the control socket.
+- On this socket a completion or a progress note must name its `agent`, and each call that changes
+  something is logged at info level as `shared socket call`, with the call and, as it applies, the
+  run, the pipeline, the actor or agent, and the outcome. No token or inputs are logged.
+
+**What it does not protect.** Every process of every member of the group can make every call the
+socket lists: with `gate` and `cancel` listed, it can answer any operator gate, including the gate a
+`deploys: true` policy counts on a person answering, and cancel any run. The `agent` and `actor` it
+sends are its own word: they keep a mistake from finishing another agent's stage and name who asked
+in the log, but a caller that lies is not caught. A completion still needs the stage's live token.
+List only the calls the group needs, and leave `start` and `reload` to the control socket.
+
 ## The operator commands
 
 The `sekaisen` command line calls the socket; it holds no database credential. Every flag and
@@ -338,7 +395,7 @@ output is in [the command line](cli.md#the-operator-commands).
 
 ```text
 sekaisen pipelines --control <socket> [--json]
-sekaisen start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]
+sekaisen start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>|-] [--actor <name>]
 sekaisen cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]
 sekaisen resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]
 sekaisen answer <run_id> --text <text> --question <text> --control <socket> [--actor <name>]
@@ -346,7 +403,8 @@ sekaisen reload --control <socket> [--actor <name>]
 ```
 
 `--actor` is the OS user's name when absent. `sekaisen runs` and `sekaisen status` read the store
-directly, as before, and need no `serve`.
+directly and need no `serve`; with `--control <socket>` in place of the store flags they read
+through a running `serve` instead (see [through a running serve](cli.md#through-a-running-serve)).
 
 ## MCP entries for an OpenClaw gateway
 
@@ -358,6 +416,10 @@ agents:
   [`sekaisen-mcp`](openclaw.md#completion-through-sekaisen-mcp)). Its `--schema` and `--harness`
   are `serve`'s `store.schema` and `store.harness`, and its `--owner` is the role `serve` connects
   as.
+- **The stage tools through a socket**, with `--socket <path> --agent <id>`: the same two tools,
+  through `serve`'s [shared socket](#the-shared-socket), with no database credential. Use it when
+  `serve` runs as a user of its own: the agent role's credential then need not be on the gateway's
+  side at all.
 - **The operator tools**, with `--operator`, for an agent that acts for an operator. This entry
   calls the control socket and holds no database credential: its power is the socket's, so it works
   only when it runs as a user that can connect (see [a separate user](#a-separate-user-for-serve)).
@@ -390,6 +452,18 @@ version you run.
   }
 }
 ```
+
+A stage tools entry through the shared socket reads:
+
+```json
+"sekaisen": {
+  "command": "/usr/local/bin/sekaisen-mcp",
+  "args": ["--socket", "/run/sekaisen-shared/shared.sock", "--agent", "builder"]
+}
+```
+
+and an operator entry points its `--control` at the shared socket the same way; a call the shared
+socket does not list is then the tool error `forbidden: …`.
 
 Which agent holds which entry is the gateway's own configuration. Add `--agent <id>` to a stage
 tools entry that serves one agent, so it cannot complete another agent's stage. An agent that holds
@@ -890,10 +964,33 @@ sudo -u sekaisen sekaisen resolve r_4QJ7WZ2K9M1X approved --control /run/sekaise
   --actor "$USER"
 ```
 
-**The stage tools entry** runs as the gateway's user, as before: it reaches the store as the agent
-role and never touches the socket.
+**With a shared socket**, the gateway's user reaches `serve` without a database credential or a
+sudo rule. Make the group (here the gateway's user's group, `agents`), add `sekaisen` to it, make the
+folder with `/etc/tmpfiles.d/sekaisen.conf`:
 
-**An operator tools entry** reaches the socket only when it runs as `sekaisen`. Starting it that
+```text
+d /run/sekaisen-shared 0750 sekaisen agents -
+```
+
+and add `control.shared` to `/etc/sekaisen/serve.yaml`, as in [the shared socket](#the-shared-socket).
+Then:
+
+- **The stage tools entry** is `sekaisen-mcp --socket /run/sekaisen-shared/shared.sock --agent <id>`,
+  one per agent. The agent role and its credential are no longer needed on the gateway's side.
+- **An operator tools entry** is `sekaisen-mcp --operator --control /run/sekaisen-shared/shared.sock
+  --actor <name>`, with the calls the shared socket lists; `pipeline_start` and `pipeline_reload`
+  answer `forbidden` while `start` and `reload` are left out.
+- **Operators** still run `start` and `reload`, and anything the shared socket does not list,
+  through the control socket with `sudo -u sekaisen`, as above. `sekaisen runs` and `sekaisen
+  status` with `--control` read through either socket.
+
+What the gateway's user can still do is what the shared socket lists: see [what it does not
+protect](#the-shared-socket).
+
+**Without a shared socket, the stage tools entry** runs as the gateway's user, as before: it reaches
+the store as the agent role and never touches the socket.
+
+**An operator tools entry** reaches the control socket only when it runs as `sekaisen`. Starting it that
 way is the host's configuration, for instance a sudo rule that lets the gateway's user run exactly
 `/usr/local/bin/sekaisen-mcp --operator --control /run/sekaisen/control.sock --actor operator
 --read-only` as `sekaisen`, and the entry's `command` running that through `sudo -n -u sekaisen`.

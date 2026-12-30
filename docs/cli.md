@@ -35,16 +35,20 @@ commands:
   simulate <file> --explore [--max-depth N] [--max-paths N] [--max-steps N] [--json]
                              explore every path up to a bound
                              (each path at most --max-steps ticks, 200 by default)
-  runs --store <dsn> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
+  runs --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
                              list runs, most recently updated first
-  status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow [--interval <duration>]]
+  runs --control <socket> [--status <s>[,<s>…]]… [--limit N] [--json]
+                             the same, through a running serve
+  status <run_id> --store <dsn|sqlite:path> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow [--interval <duration>]]
                              show one run (read in a read-only transaction)
+  status <run_id> --control <socket> [--json] [--follow [--interval <duration>]]
+                             show one run through a running serve
   copy-store --from <dsn|sqlite:path> --to <dsn|sqlite:path> [--from-schema <name>] [--from-owner <role>] [--to-schema <name>]
                              copy every run of one store into an empty one
   serve --config <file>      run the engine as a service
   pipelines --control <socket> [--json]
                              list the pipelines of a running serve
-  start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]
+  start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>|-] [--actor <name>]
                              start a run
   cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]
                              cancel a run
@@ -219,7 +223,8 @@ problem. `--json` prints the result as one indented JSON object (`paths`, `trunc
 
 ## The store flags
 
-`runs` and `status` read a PostgreSQL schema that an engine writes (see [the store](store.md)):
+`runs` and `status` read a PostgreSQL schema that an engine writes (see [the store](store.md)), or,
+with [`--control`](#through-a-running-serve), go through a running `serve` instead:
 
 - `--store <dsn>` is a PostgreSQL connection string, such as `host=/run/postgresql dbname=demo`. It
   is required and must not be empty: an empty one would connect through the libpq environment without
@@ -254,7 +259,7 @@ which can quote the string.
 ## `runs`
 
 ```text
-usage: sekaisen runs --store <dsn> [--schema <name>] [--owner <role>] [--status <s>[,<s>…]]… [--limit N] [--json]
+usage: sekaisen runs (--store <dsn|sqlite:path> [--schema <name>] [--owner <role>] | --control <socket>) [--status <s>[,<s>…]]… [--limit N] [--json]
 ```
 
 Lists runs, most recently updated first, one line each:
@@ -274,7 +279,7 @@ as repeated options or joined by commas (`--status working,input_required`); a w
 ## `status`
 
 ```text
-usage: sekaisen status <run_id> --store <dsn> [--schema <name>] [--owner <role>] [--json] [--mermaid] [--follow [--interval <duration>]]
+usage: sekaisen status <run_id> (--store <dsn|sqlite:path> [--schema <name>] [--owner <role>] | --control <socket>) [--json] [--mermaid] [--follow [--interval <duration>]]
 ```
 
 Shows one run: its header, the live stage run, the gate it waits at, the provider of each stage run
@@ -363,6 +368,37 @@ id, and prints the late one when it appears: lines are in the order the command 
 counts lines. On SQLite transactions commit in id order. It works the same on both stores and never
 waits on PostgreSQL's `NOTIFY` channel.
 
+### Through a running `serve`
+
+With `--control <socket>` in place of the store flags, `runs` and `status` read through a running
+`serve`'s [control socket or shared socket](serve.md#the-shared-socket), which must answer the
+`read` call; they hold no database credential then. `--control` with `--store`, `--schema` or
+`--owner` is `--control excludes --store, --schema and --owner`, exit 2.
+
+- `runs` prints what it prints over a store. `--limit` is at most 200, the control API's bound:
+  more is `--limit must be at most 200 with --control`, exit 2. The default, 20, is sent, so both
+  forms list as many runs.
+- `status` shows what the control API's view holds, which is less than a store: no `providers`
+  section, no `retry` on the `live` line, no `edges` line, and the transitions without their number:
+
+  ```text
+  transitions (last <shown>):
+    <stage, stage run id, or run>: <from, or -> → <to> <event>[ [<outcome>]] <actor>
+  ```
+
+  A transition's stage is named when its stage run was the live one at a read, and is otherwise the
+  stage run's id. `--json` prints the API's own object, `{run, live, gate, question, transitions}`
+  (see [the control socket](serve.md#the-control-socket)). `--mermaid` is
+  `sekaisen: --mermaid needs --store`, exit 2: the API serves no definitions.
+- `status --follow` reads the view again every `--interval` and prints each transition it has not
+  printed, as a text line or, with `--json`, the API's transition object on one line. It stops when
+  the run ends; work the engine logs after the end is not followed. When more transitions came
+  between two reads than one view holds (20), it says so on stderr:
+  `sekaisen: more transitions came between two reads than a view holds; some are not shown`.
+- A run `serve` does not hold is `run <run_id> not found`, exit 1. Any other refusal prints
+  `<kind>: <message>`, and a socket that cannot be reached `sekaisen: <error>`, exit 1, as the
+  [operator commands](#the-operator-commands) do.
+
 ## `copy-store`
 
 ```text
@@ -437,7 +473,7 @@ usage error.
 
 ```text
 usage: sekaisen pipelines --control <socket> [--json]
-usage: sekaisen start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>] [--actor <name>]
+usage: sekaisen start <pipeline> --control <socket> [--input key=value]... [--inputs-file <json>|-] [--actor <name>]
 usage: sekaisen cancel <run_id> --control <socket> [--reason <text>] [--actor <name>]
 usage: sekaisen resolve <run_id> <outcome> --control <socket> [--note <text>] [--actor <name>]
 usage: sekaisen answer <run_id> --text <text> --question <text> --control <socket> [--actor <name>]
@@ -462,12 +498,14 @@ A pipeline's `version` here counts the versions `serve` has made current since i
 [the pipelines folder](serve.md#the-pipelines-folder)); it is not the file's `version:` field.
 
 `start` takes its inputs from `--input key=value`, repeated, each value a string, split at the first
-`=`; or from `--inputs-file`, a JSON file sent as it is. Both together are a usage error, and so is
-an `--input` without `=` or with an empty key. A file that cannot be read or is not JSON is a
-`sekaisen: ` line naming the file, exit 1. The inputs must validate against the pipeline's input schema.
+`=`; or from `--inputs-file`, a JSON file sent as it is, or standard input with `--inputs-file -`, so
+an operator running the command as `serve`'s user need not make a file that user can read. Both
+together are a usage error, and so is an `--input` without `=` or with an empty key. A file that
+cannot be read or is not JSON is a `sekaisen: ` line naming the file (`standard input` for `-`),
+exit 1. The inputs must validate against the pipeline's input schema.
 
 A call the control API refuses prints `<kind>: <message>` to stderr, the kind being `invalid`,
-`unknown_run`, `run_ended`, `gate`, `turn` or `refused` (see [the control
+`unknown_run`, `run_ended`, `gate`, `turn`, `refused` or `forbidden` (see [the control
 socket](serve.md#the-control-socket)), and exits 1; a socket that cannot be reached is
 `sekaisen: <error>`, exit 1. In the text output every value from the socket is made printable, as
 `status` does. Each command exits 0 on success and 2 on a usage error, including a missing
@@ -477,10 +515,13 @@ socket](serve.md#the-control-socket)), and exits 1; a socket that cannot be reac
 
 ```text
 usage: sekaisen-mcp --store <dsn> --schema <name> --harness <name> --owner <role> [--agent <id>]
+       sekaisen-mcp --store sqlite:<path> --harness <name> [--agent <id>]
        sekaisen-mcp --operator --control <socket> --actor <name> [--read-only]
+       sekaisen-mcp --socket <path> --agent <id>
 ```
 
-The first form serves the stage tools, the second [the operator tools](#the-operator-mode).
+The first two forms serve the stage tools from a store, the third [the operator
+tools](#the-operator-mode), the fourth the stage tools [through a socket](#the-socket-mode).
 
 Serves `stage_complete` and `stage_progress` to an agent over MCP on stdin and stdout, from a
 completion-only engine on the schema a dispatching engine owns (see [the adapter
@@ -543,3 +584,23 @@ connect to the socket.
 `--operator` without `--control` or `--actor`, is a usage error, exit 2. `PGPASSWORD` is not checked
 in this mode, which opens no database. The socket is dialled for each call, so a restart of `serve`
 needs no restart of `sekaisen-mcp`.
+
+### The socket mode
+
+With `--socket <path>`, `sekaisen-mcp` serves `stage_complete` and `stage_progress` through a
+running `serve`'s socket, as a rule its [shared socket](serve.md#the-shared-socket), which must
+answer the `complete` and `progress` calls. It holds no database credential and no token secret: a
+completion is checked by `serve`'s engine, by its token, as with `--store`.
+
+| Flag | Meaning |
+|---|---|
+| `--socket <path>` | The socket of a running `serve`. It excludes `--store`, `--schema`, `--harness`, `--owner`, `--operator`, `--control`, `--actor` and `--read-only` |
+| `--agent <id>` | The agent this connection belongs to. Required and not blank: the shared socket refuses a completion that names no agent |
+
+A missing or blank `--agent`, an empty `--socket`, an excluded flag or an extra argument is a usage
+error, exit 2. A refusal reads as it does with `--store`: a wrong token, another agent's stage or an
+undeclared outcome is the engine's own words. A socket that does not answer is the tool error
+`the pipeline engine failed: serve did not answer on <path> (<error>); calling again with the same
+token is safe`: the engine takes a repeated completion or note with the same token as the first. The
+socket is dialled for each call, so a restart of `serve` needs no restart of `sekaisen-mcp`.
+`PGPASSWORD` is not checked in this mode, which opens no database.
