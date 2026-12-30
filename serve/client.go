@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/d3vn0mi/sekaisen/engine"
 	"github.com/d3vn0mi/sekaisen/format"
 )
 
@@ -144,6 +145,29 @@ func (c *Client) Reload(ctx context.Context, actor string) ([]Pipeline, error) {
 	var out pipelinesReply
 	err := c.call(ctx, http.MethodPost, "/v1/reload", reloadBody{Actor: actor}, &out)
 	return out.Pipelines, err
+}
+
+// Complete records a stage's outcome through the socket, as the engine's
+// Complete does: a refusal is a Result with OK false, an error is the
+// socket's or the store's.
+func (c *Client) Complete(ctx context.Context, p engine.CompleteParams) (engine.Result, error) {
+	var out stageReply
+	err := c.call(ctx, http.MethodPost, "/v1/stages/complete", stageCompleteBody{
+		Token: p.Token, Agent: p.CallerAgent, Outcome: p.Outcome, Fields: p.Fields, Artifacts: p.Artifacts,
+	}, &out)
+	return resultOf(out), err
+}
+
+// Progress records a progress note through the socket, as the engine's
+// Progress does.
+func (c *Client) Progress(ctx context.Context, p engine.ProgressParams) (engine.Result, error) {
+	var out stageReply
+	err := c.call(ctx, http.MethodPost, "/v1/stages/progress", stageProgressBody{Token: p.Token, Agent: p.CallerAgent, Note: p.Note}, &out)
+	return resultOf(out), err
+}
+
+func resultOf(r stageReply) engine.Result {
+	return engine.Result{OK: r.OK, Next: r.Next, Applied: r.Applied, Error: r.Error, Retry: r.Retry}
 }
 
 // Health reads what serve reports of itself.

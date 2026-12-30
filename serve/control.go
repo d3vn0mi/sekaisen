@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -32,6 +33,8 @@ const (
 	KindGate       = "gate"
 	KindTurn       = "turn"
 	KindRefused    = "refused"
+	// KindForbidden is a call the shared socket does not answer.
+	KindForbidden = "forbidden"
 )
 
 // ControlError is an error the control API answered with.
@@ -50,6 +53,7 @@ var controlStatus = map[string]int{
 	KindGate:       http.StatusConflict,
 	KindTurn:       http.StatusConflict,
 	KindRefused:    http.StatusServiceUnavailable,
+	KindForbidden:  http.StatusForbidden,
 }
 
 // Pipeline is one pipeline of the folder, as the control API lists it.
@@ -179,6 +183,26 @@ type (
 	}
 	reloadBody struct {
 		Actor string `json:"actor"`
+	}
+	stageCompleteBody struct {
+		Token     string          `json:"token"`
+		Agent     string          `json:"agent"`
+		Outcome   string          `json:"outcome"`
+		Fields    json.RawMessage `json:"fields,omitempty"`
+		Artifacts []string        `json:"artifacts,omitempty"`
+	}
+	stageProgressBody struct {
+		Token string `json:"token"`
+		Agent string `json:"agent"`
+		Note  string `json:"note"`
+	}
+	// StageReply is the engine's answer to a completion or a progress note.
+	stageReply struct {
+		OK      bool   `json:"ok"`
+		Next    string `json:"next,omitempty"`
+		Applied string `json:"applied,omitempty"`
+		Error   string `json:"error,omitempty"`
+		Retry   bool   `json:"retry,omitempty"`
 	}
 	startReply struct {
 		RunID string `json:"run_id"`
@@ -332,6 +356,12 @@ type control struct {
 	onError func(op string, err error)
 	// reloadFor reloads the folder for the actor and returns the states.
 	reloadFor func(actor string) []PipelineState
+	// allowed is what a shared socket answers, by call name; nil on the
+	// control socket, which answers every call.
+	allowed map[string]bool
+	// log gets a line for each call on a shared socket that changes
+	// something; nil on the control socket.
+	log *slog.Logger
 }
 
 // NewControlHandler is the control API over e and f; health reports
@@ -351,27 +381,129 @@ func NewControlHandler(e *engine.Engine, f *Folder, health func() Health, onErro
 func newControlHandler(e *engine.Engine, f *Folder, health func() Health, onError func(op string, err error),
 	reload func(actor string) []PipelineState,
 ) http.Handler {
+	return newControl(e, f, health, onError, reload).mux()
+}
+
+// NewSharedHandler is the control API as a shared socket serves it: only
+// the calls listed (CallRead and the others) are answered, any other is
+// refused forbidden before the engine sees it, a completion or a progress
+// note must name its agent, and log gets a line for each call that
+// changes something.
+func NewSharedHandler(e *engine.Engine, f *Folder, health func() Health, onError func(op string, err error),
+	calls []string, log *slog.Logger,
+) http.Handler {
+	return newSharedHandler(e, f, health, onError, nil, calls, log)
+}
+
+func newSharedHandler(e *engine.Engine, f *Folder, health func() Health, onError func(op string, err error),
+	reload func(actor string) []PipelineState, calls []string, log *slog.Logger,
+) http.Handler {
+	c := newControl(e, f, health, onError, reload)
+	c.allowed = map[string]bool{}
+	for _, call := range calls {
+		c.allowed[call] = true
+	}
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	c.log = log
+	return c.mux()
+}
+
+func newControl(e *engine.Engine, f *Folder, health func() Health, onError func(op string, err error),
+	reload func(actor string) []PipelineState,
+) *control {
 	if onError == nil {
 		onError = func(string, error) {}
 	}
 	if reload == nil {
 		reload = func(string) []PipelineState { return f.Reload() }
 	}
-	c := &control{e: e, f: f, health: health, onError: onError, reloadFor: reload}
+	return &control{e: e, f: f, health: health, onError: onError, reloadFor: reload}
+}
+
+// mux routes each call, behind the shared socket's list when there is one.
+func (c *control) mux() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/pipelines", c.pipelines)
-	mux.HandleFunc("POST /v1/runs", c.start)
-	mux.HandleFunc("GET /v1/runs", c.runs)
-	mux.HandleFunc("GET /v1/runs/{id}", c.run)
-	mux.HandleFunc("POST /v1/runs/{id}/cancel", c.cancel)
-	mux.HandleFunc("POST /v1/runs/{id}/gate", c.gate)
-	mux.HandleFunc("POST /v1/runs/{id}/answer", c.answer)
-	mux.HandleFunc("POST /v1/reload", c.reload)
-	mux.HandleFunc("GET /v1/health", c.healthz)
+	route := func(pattern, call string, h http.HandlerFunc) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			if c.allowed != nil && !c.allowed[call] {
+				fail(w, &ControlError{KindForbidden, fmt.Sprintf("this socket does not answer %s (%s %s)", call, r.Method, r.URL.Path)})
+				return
+			}
+			h(w, r)
+		})
+	}
+	route("GET /v1/pipelines", CallRead, c.pipelines)
+	route("POST /v1/runs", CallStart, c.start)
+	route("GET /v1/runs", CallRead, c.runs)
+	route("GET /v1/runs/{id}", CallRead, c.run)
+	route("POST /v1/runs/{id}/cancel", CallCancel, c.cancel)
+	route("POST /v1/runs/{id}/gate", CallGate, c.gate)
+	route("POST /v1/runs/{id}/answer", CallAnswer, c.answer)
+	route("POST /v1/reload", CallReload, c.reload)
+	route("GET /v1/health", CallRead, c.healthz)
+	route("POST /v1/stages/complete", CallComplete, c.stageComplete)
+	route("POST /v1/stages/progress", CallProgress, c.stageProgress)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fail(w, &ControlError{KindInvalid, fmt.Sprintf("no call %s %s", r.Method, r.URL.Path)})
 	})
 	return mux
+}
+
+// logCall logs a call on a shared socket that changes something. The
+// attributes never hold a token or an inputs object.
+func (c *control) logCall(call string, attrs ...any) {
+	if c.log != nil {
+		c.log.Info("shared socket call", append([]any{"call", call}, attrs...)...)
+	}
+}
+
+// needAgent refuses, on a shared socket, a completion or a progress note
+// that does not name its agent. The name is the caller's word: it keeps a
+// mistake from finishing another agent's stage, not a caller who lies.
+func (c *control) needAgent(w http.ResponseWriter, agent, call string) bool {
+	if c.allowed != nil && strings.TrimSpace(agent) == "" {
+		fail(w, &ControlError{KindInvalid, call + " needs the calling agent on this socket"})
+		return false
+	}
+	return true
+}
+
+// stageComplete records a stage's outcome, as the completion tools do.
+func (c *control) stageComplete(w http.ResponseWriter, r *http.Request) {
+	var b stageCompleteBody
+	if !decode(w, r, &b) || !c.needAgent(w, b.Agent, "complete") {
+		return
+	}
+	c.logCall(CallComplete, "agent", b.Agent, "outcome", b.Outcome)
+	res, err := c.e.Complete(r.Context(), engine.CompleteParams{
+		Token: b.Token, Outcome: b.Outcome, CallerAgent: b.Agent, Fields: b.Fields, Artifacts: b.Artifacts,
+	})
+	if err != nil {
+		c.fail(w, "complete", err)
+		return
+	}
+	reply(w, http.StatusOK, stageReplyOf(res))
+}
+
+// stageProgress records a progress note, as the completion tools do.
+func (c *control) stageProgress(w http.ResponseWriter, r *http.Request) {
+	var b stageProgressBody
+	if !decode(w, r, &b) || !c.needAgent(w, b.Agent, "progress") {
+		return
+	}
+	c.logCall(CallProgress, "agent", b.Agent)
+	res, err := c.e.Progress(r.Context(), engine.ProgressParams{Token: b.Token, Note: b.Note, CallerAgent: b.Agent})
+	if err != nil {
+		c.fail(w, "progress", err)
+		return
+	}
+	reply(w, http.StatusOK, stageReplyOf(res))
+}
+
+func stageReplyOf(r engine.Result) stageReply {
+	return stageReply{OK: r.OK, Next: r.Next, Applied: r.Applied, Error: r.Error, Retry: r.Retry}
 }
 
 func (c *control) pipelines(w http.ResponseWriter, _ *http.Request) {
@@ -395,6 +527,7 @@ func (c *control) start(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) || !needActor(w, b.Actor, "start") {
 		return
 	}
+	c.logCall(CallStart, "pipeline", b.Pipeline, "actor", b.Actor)
 	if b.Pipeline == "" {
 		fail(w, &ControlError{KindInvalid, "start needs a pipeline"})
 		return
@@ -508,6 +641,7 @@ func (c *control) cancel(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) || !needActor(w, b.Actor, "cancel") {
 		return
 	}
+	c.logCall(CallCancel, "run", r.PathValue("id"), "actor", b.Actor)
 	if err := c.e.CancelWith(r.Context(), r.PathValue("id"), b.Actor, engine.CancelOptions{Reason: b.Reason}); err != nil {
 		c.fail(w, "cancel", err)
 		return
@@ -521,6 +655,7 @@ func (c *control) gate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) || !needActor(w, b.Actor, "gate") {
 		return
 	}
+	c.logCall(CallGate, "run", r.PathValue("id"), "actor", b.Actor, "outcome", b.Outcome)
 	id := r.PathValue("id")
 	v, err := c.e.Status(r.Context(), id)
 	if err != nil {
@@ -550,6 +685,7 @@ func (c *control) answer(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) || !needActor(w, b.Actor, "answer") {
 		return
 	}
+	c.logCall(CallAnswer, "run", r.PathValue("id"), "actor", b.Actor)
 	if b.Question == nil {
 		fail(w, &ControlError{KindInvalid, "answer needs the question it answers, as the run's view shows it"})
 		return
@@ -580,6 +716,7 @@ func (c *control) reload(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) || !needActor(w, b.Actor, "reload") {
 		return
 	}
+	c.logCall(CallReload, "actor", b.Actor)
 	reply(w, http.StatusOK, pipelinesReply{pipelinesOf(c.reloadFor(b.Actor))})
 }
 

@@ -63,9 +63,9 @@ control:
 
 - `POST /v1/stages/complete` with `{"token", "agent", "outcome", "fields", "artifacts"}` and
   `POST /v1/stages/progress` with `{"token", "agent", "note"}` run the engine's completion and
-  progress, whose refusals are unchanged. The answer is `{"ok": true, "text": "…"}` or
-  `{"ok": false, "text": "…", "retry": bool}`, with the text the completion tools show today.
-  A refusal is a `200` with `ok: false`: the engine answered; it is not a socket error.
+  progress, whose refusals are unchanged. The answer is the engine's result,
+  `{"ok", "next", "applied", "error", "retry"}`, so a client words it as the completion tools do
+  today. A refusal is a `200` with `ok: false`: the engine answered; it is not a socket error.
 
 **On the shared socket only:**
 

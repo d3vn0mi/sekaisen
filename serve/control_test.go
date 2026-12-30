@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -53,11 +54,18 @@ type rig struct {
 	f      *Folder
 	socket string
 	errs   *hooked
+	// shared and sc are the shared socket and its client, when the rig
+	// has one; logs holds what the shared handler logged.
+	shared string
+	sc     *Client
+	logs   *bytes.Buffer
 }
 
 type rigOptions struct {
 	store  store.Store
 	health func() Health
+	// shared, when set, also serves a shared socket answering these calls.
+	shared []string
 }
 
 // hooked records what the handler's error hook got.
@@ -107,7 +115,21 @@ func newRig(t *testing.T, opts ...func(o *rigOptions)) *rig {
 	srv := &http.Server{Handler: NewControlHandler(e, f, o.health, errs.add), ReadHeaderTimeout: time.Second}
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	return &rig{t: t, c: NewClient(socket), e: e, h: h, f: f, socket: socket, errs: errs}
+	r := &rig{t: t, c: NewClient(socket), e: e, h: h, f: f, socket: socket, errs: errs}
+	if o.shared != nil {
+		r.shared = sharedSocketPath(t)
+		sl, err := ListenShared(r.shared, os.Getgid())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.logs = &bytes.Buffer{}
+		log := slog.New(slog.NewTextHandler(lockWriter(r.logs), nil))
+		ssrv := &http.Server{Handler: NewSharedHandler(e, f, o.health, errs.add, o.shared, log), ReadHeaderTimeout: time.Second}
+		go func() { _ = ssrv.Serve(sl) }()
+		t.Cleanup(func() { _ = ssrv.Close() })
+		r.sc = NewClient(r.shared)
+	}
+	return r
 }
 
 func (r *rig) start(pipeline string) string {
@@ -129,9 +151,15 @@ func (r *rig) tick() {
 // raw sends body to path and returns the status and the error kind.
 func (r *rig) raw(method, path, body string) (int, string, string) {
 	r.t.Helper()
+	return r.rawAt(r.socket, method, path, body)
+}
+
+// rawAt is raw on the socket at socket.
+func (r *rig) rawAt(socket, method, path, body string) (int, string, string) {
+	r.t.Helper()
 	hc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		var d net.Dialer
-		return d.DialContext(ctx, "unix", r.socket)
+		return d.DialContext(ctx, "unix", socket)
 	}}}
 	req, err := http.NewRequestWithContext(context.Background(), method, "http://x"+path, strings.NewReader(body))
 	if err != nil {

@@ -64,6 +64,8 @@ type deps struct {
 	openStore  func(ctx context.Context, cfg *Config) (store.Store, func(), error)
 	newGateway func(o openclaw.Options) (gateway, error)
 	listen     func(path string) (net.Listener, error)
+	// listenShared opens the shared socket: ListenShared when nil.
+	listenShared func(path string, gid int) (net.Listener, error)
 	// engine changes the engine's options before the engine is built.
 	engine func(o *engine.Options)
 	// step is told each step of the start-up as it begins.
@@ -292,38 +294,39 @@ func (s *Server) run(ctx context.Context) error {
 	if err != nil {
 		return s.stopped(gwErr, err)
 	}
-	srv := &http.Server{
-		Handler:           newControlHandler(eng, f, s.health, s.controlError, s.reload),
-		ReadHeaderTimeout: controlReadHeaderTimeout,
-		ReadTimeout:       controlReadTimeout,
-		WriteTimeout:      controlWriteTimeout,
-		IdleTimeout:       controlIdleTimeout,
-		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
+	served, stopControl := s.serveSocket(ln, newControlHandler(eng, f, s.health, s.controlError, s.reload), "control socket")
+	defer stopControl()
+	var sharedServed chan error
+	if sh := cfg.Control.Shared; sh != nil {
+		listenShared := s.deps.listenShared
+		if listenShared == nil {
+			listenShared = ListenShared
+		}
+		sln, err := listenShared(sh.Socket, sh.GID)
+		if err != nil {
+			return s.stopped(gwErr, err)
+		}
+		var stopShared func()
+		sharedServed, stopShared = s.serveSocket(sln,
+			newSharedHandler(eng, f, s.health, s.controlError, s.reload, sh.Calls, s.log), "shared socket")
+		defer stopShared()
 	}
-	served := make(chan error, 1)
-	go func() { served <- srv.Serve(ln) }()
-	defer func() {
-		sctx, scancel := context.WithTimeout(context.Background(), controlShutdown)
-		defer scancel()
-		if err := srv.Shutdown(sctx); err != nil {
-			s.log.Warn("the control socket did not close in time", "err", err.Error())
-			_ = srv.Close() // the calls still open are cut
-		}
-		if err := <-served; err != nil && !errors.Is(err, http.ErrServerClosed) {
-			s.log.Warn("the control socket stopped", "err", err.Error())
-		}
-	}()
 
 	s.step("serve")
 	wg.Go(func() { s.watchReconnects(ctx) })
 	if jobs != nil {
 		wg.Go(func() { s.sweepJobs(ctx, jobs) })
 	}
-	s.log.Info("serving", "control", cfg.Control.Socket)
+	if sh := cfg.Control.Shared; sh != nil {
+		s.log.Info("serving", "control", cfg.Control.Socket, "shared", sh.Socket, "calls", strings.Join(sh.Calls, ","))
+	} else {
+		s.log.Info("serving", "control", cfg.Control.Socket)
+	}
 	engErr := make(chan error, 1)
 	go func() { engErr <- eng.Run(ctx) }()
 	s.runSchedules(ctx, &wg)
 	var socketErr error
+	socketName := "control socket"
 	select {
 	case err = <-engErr:
 		cancel()
@@ -333,6 +336,11 @@ func (s *Server) run(ctx context.Context) error {
 		served <- socketErr
 		cancel()
 		err = <-engErr
+	case socketErr = <-sharedServed: // never ready when there is no shared socket
+		sharedServed <- socketErr
+		socketName = "shared socket"
+		cancel()
+		err = <-engErr
 	case <-ctx.Done():
 		err = <-engErr
 	}
@@ -340,7 +348,7 @@ func (s *Server) run(ctx context.Context) error {
 		return gerr
 	}
 	if socketErr != nil {
-		return fmt.Errorf("serve: the control socket: %w", socketErr)
+		return fmt.Errorf("serve: the %s: %w", socketName, socketErr)
 	}
 	if err != nil {
 		return fmt.Errorf("serve: the engine: %s", s.clean(err))
@@ -576,6 +584,33 @@ func (s *Server) logStates(prefix string, states []PipelineState) {
 	for _, st := range states {
 		if diag.HasErrors(st.Findings) {
 			s.log.Warn("pipeline "+st.ID+": "+errorsOf(st.Findings), "ready", st.Ready)
+		}
+	}
+}
+
+// serveSocket serves h on ln. The channel gets the server's end; the
+// function shuts it down, giving the calls in flight controlShutdown, and
+// logs how it stopped.
+func (s *Server) serveSocket(ln net.Listener, h http.Handler, name string) (chan error, func()) {
+	srv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: controlReadHeaderTimeout,
+		ReadTimeout:       controlReadTimeout,
+		WriteTimeout:      controlWriteTimeout,
+		IdleTimeout:       controlIdleTimeout,
+		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
+	}
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	return served, func() {
+		sctx, scancel := context.WithTimeout(context.Background(), controlShutdown)
+		defer scancel()
+		if err := srv.Shutdown(sctx); err != nil {
+			s.log.Warn("the "+name+" did not close in time", "err", err.Error())
+			_ = srv.Close() // the calls still open are cut
+		}
+		if err := <-served; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			s.log.Warn("the "+name+" stopped", "err", err.Error())
 		}
 	}
 }
