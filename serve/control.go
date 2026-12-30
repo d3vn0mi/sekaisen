@@ -227,7 +227,7 @@ func ListenControl(path string) (net.Listener, error) {
 	if msg := checkSocketDir(dir, os.Geteuid()); msg != "" {
 		return nil, fmt.Errorf("serve: control socket %s: %s", path, msg)
 	}
-	lock, err := lockSocket(path)
+	lock, err := lockSocket(path, "control socket")
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +241,7 @@ func ListenControl(path string) (net.Listener, error) {
 
 // bindSocket removes a stale socket at path and listens on it, mode 0600.
 func bindSocket(path string) (net.Listener, error) {
-	if err := clearStaleSocket(path); err != nil {
+	if err := clearStaleSocket(path, "control socket"); err != nil {
 		return nil, err
 	}
 	l, err := net.Listen("unix", path)
@@ -262,19 +262,19 @@ func bindSocket(path string) (net.Listener, error) {
 // two processes starting at once from each taking the socket from the
 // other; the kernel drops it when its holder dies, so a crash leaves
 // nothing to clear.
-func lockSocket(path string) (*os.File, error) {
+func lockSocket(path, what string) (*os.File, error) {
 	name := path + ".lock"
 	//nolint:gosec // the lock file beside the operator's socket, in a folder checked above
 	f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("serve: the control socket's lock: %w", err)
+		return nil, fmt.Errorf("serve: the %s's lock: %w", what, err)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close() // the lock's error is the one to report
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("serve: another process holds the control socket's lock %s; is serve already running?", name)
+			return nil, fmt.Errorf("serve: another process holds the %s's lock %s; is serve already running?", what, name)
 		}
-		return nil, fmt.Errorf("serve: lock the control socket: %w", err)
+		return nil, fmt.Errorf("serve: lock the %s: %w", what, err)
 	}
 	return f, nil
 }
@@ -298,28 +298,28 @@ func (l *controlListener) Close() error {
 
 // clearStaleSocket removes a socket file at path that nothing answers on,
 // and refuses one that answers, a link, or any other file.
-func clearStaleSocket(path string) error {
+func clearStaleSocket(path, what string) error {
 	info, err := os.Lstat(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return nil
 	case err != nil:
-		return fmt.Errorf("serve: the control socket: %w", err)
+		return fmt.Errorf("serve: the %s: %w", what, err)
 	case info.Mode()&os.ModeSymlink != 0:
-		return fmt.Errorf("serve: the control socket %s is a link; remove it or name another path", path)
+		return fmt.Errorf("serve: the %s %s is a link; remove it or name another path", what, path)
 	case info.Mode()&os.ModeSocket == 0:
 		return fmt.Errorf("serve: %s exists and is not a socket; remove it or name another path", path)
 	}
 	conn, err := net.DialTimeout("unix", path, liveDialTimeout)
 	if err == nil {
 		_ = conn.Close() // only the answer mattered
-		return fmt.Errorf("serve: another process answers on the control socket %s; is serve already running?", path)
+		return fmt.Errorf("serve: another process answers on the %s %s; is serve already running?", what, path)
 	}
 	if !errors.Is(err, syscall.ECONNREFUSED) {
-		return fmt.Errorf("serve: the control socket %s cannot be checked: %w", path, err)
+		return fmt.Errorf("serve: the %s %s cannot be checked: %w", what, path, err)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("serve: remove the stale control socket: %w", err)
+		return fmt.Errorf("serve: remove the stale %s: %w", what, err)
 	}
 	return nil
 }
