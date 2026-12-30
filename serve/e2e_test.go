@@ -17,8 +17,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1185,5 +1187,114 @@ func TestServeEndToEndSchedule(t *testing.T) {
 	}
 	if v := x.run(id); v.Run.Status != "working" {
 		t.Fatalf("run: %+v", v.Run)
+	}
+}
+
+// TestServeEndToEndShared: serve with a shared socket that answers every
+// call but start and reload. The agent's stage is completed by
+// sekaisen-mcp --socket over the shared socket, with no database role;
+// the gate is answered over the shared socket; start and reload there are
+// forbidden; the run completes.
+func TestServeEndToEndShared(t *testing.T) {
+	x := newE2E(t)
+	sharedDir := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(sharedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sharedDir, 0o750); err != nil { //nolint:gosec // the shared socket's folder must be 0750
+		t.Fatal(err)
+	}
+	g, err := user.LookupGroupId(strconv.Itoa(os.Getgid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedSock := filepath.Join(sharedDir, "shared.sock")
+	f, err := os.OpenFile(x.cfgPath, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = fmt.Fprintf(f, "  shared:\n    socket: %s\n    group: %s\n    calls: [read, complete, progress, gate, answer, cancel]\n", sharedSock, g.Name)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x.cfg, err = LoadConfig(x.cfgPath, os.Getenv); err != nil {
+		t.Fatal(err)
+	}
+	x.start()
+	shared := NewClient(sharedSock)
+	ctx := context.Background()
+
+	if _, err := shared.Start(ctx, StartRequest{Pipeline: "release", Actor: "agent"}); kindOfErr(err) != KindForbidden {
+		t.Fatalf("start on the shared socket: %v", err)
+	}
+	if _, err := shared.Reload(ctx, "agent"); kindOfErr(err) != KindForbidden {
+		t.Fatalf("reload on the shared socket: %v", err)
+	}
+	id := x.startRun("gamma")
+	tr := x.turn("builder")
+	x.waitFor("the turn to be recorded", func() bool {
+		v, err := shared.Run(ctx, id)
+		return err == nil && v.Live != nil && v.Live.State == string(store.StateWorking)
+	})
+	tok, ok := brief.TokenFromMessage(tr.p.Message)
+	if !ok {
+		t.Fatalf("the brief carries no token:\n%s", tr.p.Message)
+	}
+	var in bytes.Buffer
+	for _, m := range []any{
+		map[string]any{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": map[string]any{
+			"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "agent", "version": "1"},
+		}},
+		map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "stage_progress",
+			"arguments": map[string]any{"token": tok, "note": "half way"}}},
+		map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": map[string]any{"name": "stage_complete",
+			"arguments": map[string]any{"token": tok, "outcome": "done", "fields": map[string]any{"summary": "gamma 3.0"}}}},
+	} {
+		line, _ := json.Marshal(m) // plain maps always encode
+		in.Write(append(line, '\n'))
+	}
+	cctx, cancel := context.WithTimeout(ctx, e2eWait)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, x.bin, "--socket", sharedSock, "--agent", "builder") //nolint:gosec // the binary this test built, with the test's own arguments
+	cmd.Env = []string{}                                                                  // no database credential reaches it
+	cmd.Stdin = &in
+	var out, errw bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errw
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("sekaisen-mcp: %v: %s", err, errw.String())
+	}
+	if !strings.Contains(out.String(), "Checkpoint saved.") || !strings.Contains(out.String(), "Recorded outcome done.") {
+		t.Fatalf("sekaisen-mcp answered %s", out.String())
+	}
+	x.h.SetOutcome(tr.runID, adapter.RunOutcome{State: adapter.StateEnded, Ending: adapter.EndingOK})
+
+	x.waitFor("the gate", func() bool {
+		v, err := shared.Run(ctx, id)
+		return err == nil && v.Gate != nil && v.Gate.Prompt != nil && *v.Gate.Prompt == "Ship gamma 3.0?"
+	})
+	if err := shared.Gate(ctx, id, "approved", "operator", nil); err != nil {
+		t.Fatal(err)
+	}
+	x.waitStatus(id, "completed")
+	got := x.events(id)
+	for _, want := range []string{"work progress agent:builder", "work stage_completed agent:builder done", "approve gate_resolved operator approved"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("run %s's log %q lacks %q", id, got, want)
+		}
+	}
+	for _, want := range []string{"call=progress agent=builder", "call=complete agent=builder outcome=done", "call=gate run=" + id + " actor=operator outcome=approved"} {
+		if l := x.logs.lines(want); len(l) != 1 {
+			t.Errorf("serve logged %q %d times:\n%s", want, len(l), x.logs)
+		}
+	}
+	x.noTurn()
+	if err := x.stop(); err != nil {
+		t.Fatalf("Run returned %v", err)
+	}
+	if _, err := os.Lstat(sharedSock); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the shared socket outlived serve: %v", err)
 	}
 }
