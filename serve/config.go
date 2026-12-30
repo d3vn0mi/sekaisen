@@ -12,9 +12,11 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -110,10 +112,45 @@ type SchedulerConfig struct {
 	WIP map[string]int `yaml:"wip"`
 }
 
-// ControlConfig is where the control socket lives.
+// ControlConfig is where the control socket lives, and the shared socket
+// when there is one.
 type ControlConfig struct {
-	Socket string `yaml:"socket"`
+	Socket string        `yaml:"socket"`
+	Shared *SharedConfig `yaml:"shared"`
 }
+
+// SharedConfig is a second socket for a group of other users, answering
+// only the calls it lists.
+type SharedConfig struct {
+	Socket string   `yaml:"socket"`
+	Group  string   `yaml:"group"`
+	Calls  []string `yaml:"calls"`
+	// GID is Group's id, set when the configuration loads.
+	GID int `yaml:"-"`
+}
+
+// sharedCalls are the call names a shared socket may list.
+var sharedCalls = []string{CallRead, CallComplete, CallProgress, CallGate, CallAnswer, CallCancel, CallStart, CallReload}
+
+// The calls of the control API, by the names a shared socket lists them.
+const (
+	CallRead     = "read"
+	CallComplete = "complete"
+	CallProgress = "progress"
+	CallGate     = "gate"
+	CallAnswer   = "answer"
+	CallCancel   = "cancel"
+	CallStart    = "start"
+	CallReload   = "reload"
+)
+
+// lookupGroup, processGroups and processGid are the group lookups the
+// shared socket's check makes; tests replace them.
+var (
+	lookupGroup   = user.LookupGroup
+	processGroups = os.Getgroups
+	processGid    = os.Getgid
+)
 
 // NotifyConfig is the command run once per event, and how long it may run.
 type NotifyConfig struct {
@@ -412,6 +449,10 @@ func (c *Config) validate(env func(string) string) error {
 		}
 	}
 
+	if sh := c.Control.Shared; sh != nil {
+		c.checkShared(sh, absolute, required, bad)
+	}
+
 	if n := c.Notify; n != nil {
 		switch {
 		case len(n.Command) == 0 || n.Command[0] == "":
@@ -604,6 +645,103 @@ func checkCredential(path string, mustExist bool) string {
 		return fmt.Sprintf("open to group or others (mode %04o); it must be 0600", info.Mode().Perm())
 	case mustExist && info.Size() < minTokenSecret:
 		return fmt.Sprintf("holds fewer than %d bytes", minTokenSecret)
+	}
+	return ""
+}
+
+// checkShared checks control.shared and sets its GID.
+func (c *Config) checkShared(sh *SharedConfig, absolute func(key, v string) bool, required func(key, v string) bool,
+	bad func(format string, a ...any),
+) {
+	socketOK := absolute("control.shared.socket", sh.Socket)
+	if socketOK && c.Control.Socket != "" &&
+		filepath.Dir(filepath.Clean(sh.Socket)) == filepath.Dir(filepath.Clean(c.Control.Socket)) {
+		bad("control.shared.socket must be in another folder than control.socket")
+		socketOK = false
+	}
+	gid, groupOK := -1, false
+	if required("control.shared.group", sh.Group) {
+		g, err := lookupGroup(sh.Group)
+		switch {
+		case err != nil:
+			bad("control.shared.group %q does not exist", sh.Group)
+		default:
+			if id, perr := strconv.Atoi(g.Gid); perr != nil {
+				bad("control.shared.group %q has an id that is not a number", sh.Group)
+			} else {
+				gid, groupOK = id, true
+			}
+		}
+	}
+	if groupOK {
+		member, err := inGroup(gid)
+		switch {
+		case err != nil:
+			bad("control.shared.group: the groups of serve's user cannot be read")
+		case !member:
+			bad("control.shared.group: serve's user is not a member of the group %q; add it, or name a group it is in", sh.Group)
+		}
+		sh.GID = gid
+	}
+	if len(sh.Calls) == 0 {
+		bad("control.shared.calls must name at least one call, from %s", strings.Join(sharedCalls, ", "))
+	}
+	seen := map[string]bool{}
+	for _, call := range sh.Calls {
+		switch {
+		case !slices.Contains(sharedCalls, call):
+			bad("control.shared.calls: unknown call %q; the calls are %s", call, strings.Join(sharedCalls, ", "))
+		case seen[call]:
+			bad("control.shared.calls names %q twice", call)
+		}
+		seen[call] = true
+	}
+	if socketOK && groupOK {
+		if msg := checkSharedSocketDir(filepath.Dir(sh.Socket), os.Geteuid(), gid); msg != "" {
+			bad("control.shared.socket: %s", msg)
+		}
+	}
+}
+
+// inGroup reports whether this process is a member of the group gid.
+func inGroup(gid int) (bool, error) {
+	if processGid() == gid {
+		return true, nil
+	}
+	groups, err := processGroups()
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(groups, gid), nil
+}
+
+// checkSharedSocketDir returns why a folder may not hold the shared socket:
+// it must exist, be a folder and not a link, belong to uid, have the group
+// gid, and have mode 0750, so the group can reach the socket and never
+// replace it. It is never made or changed here or when the socket opens.
+func checkSharedSocketDir(dir string, uid, gid int) string {
+	info, err := os.Lstat(dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return "the socket's folder does not exist; make it, owned by serve's user and the group, mode 0750"
+	case err != nil:
+		return "the socket's folder cannot be read"
+	case info.Mode()&os.ModeSymlink != 0:
+		return "the socket's folder is a link; name the folder itself"
+	case !info.IsDir():
+		return "the socket's parent is not a folder"
+	case info.Mode().Perm() != 0o750:
+		return fmt.Sprintf("the socket's folder has mode %04o; it must be 0750", info.Mode().Perm())
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "the socket's folder's owner cannot be read"
+	}
+	if int(st.Uid) != uid {
+		return "the socket's folder belongs to another user"
+	}
+	if int(st.Gid) != gid {
+		return fmt.Sprintf("the socket's folder has another group (%d) than control.shared.group (%d)", st.Gid, gid)
 	}
 	return ""
 }
