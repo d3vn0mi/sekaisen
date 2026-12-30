@@ -438,10 +438,15 @@ store open.
 | Version | Scope | Status |
 |---|---|---|
 | **0.1** | The format, the checks, the engine on PostgreSQL, typed completion, the scheduler, simulation, the conformance suite, the CLI, the MCP completion server, the first adapter, the pipeline-wide supervisor, `sekaisen serve` and the release workflow | **Released: 0.1.0** |
-| **0.2** | Cost budgets per stage and per pipeline, with a transition when a budget runs out. An XState export | Planned |
-| **0.3** | Crystallization reports: decision points whose outcome never varies in the transition log, with the evidence, as candidates to turn into code | Planned |
-| **0.4** | Subpipelines: a pipeline as one stage of another. Each pipeline exposed as an A2A agent with its own agent card, and an A2A adapter for remote agents | Planned |
+| **0.2** | The shared socket: `serve` as an operating-system user of its own, with a second socket that gives a group only the calls it lists. `sekaisen-mcp --socket`, and `runs` and `status` through a running `serve` | **Released: 0.2.0** |
+| **0.3** | Cost budgets per stage and per pipeline, with a transition when a budget runs out. An XState export | Planned |
+| **0.4** | Crystallization reports: decision points whose outcome never varies in the transition log, with the evidence, as candidates to turn into code | Planned |
+| **0.5** | Subpipelines: a pipeline as one stage of another. Each pipeline exposed as an A2A agent with its own agent card, and an A2A adapter for remote agents | Planned |
 | Later | Parallel stages (format 2), more harness adapters | Ideas |
+
+0.2 was planned as cost budgets and an XState export. It became the shared socket instead, which a
+host running `serve` apart from its agents needed first; cost budgets and the XState export moved to
+0.3, and each later version moved one place.
 
 The road to 0.1:
 
@@ -482,6 +487,13 @@ The road to 0.1:
 - [x] **Release candidate 0.1.0-rc.3.**
 - [x] **Release candidate 0.1.0-rc.4.**
 - [x] **Release 0.1.0.**
+
+The road to 0.2:
+
+- [x] **The shared socket.** `control.shared` in `serve`'s configuration, stage completion through
+      a socket, `sekaisen-mcp --socket`, and `runs` and `status` with `--control`:
+      [`docs/serve.md`](docs/serve.md#the-shared-socket).
+- [x] **Release 0.2.0.**
 
 sekaisen stays at 0.x until the format and the adapter interface are settled. A change to the format
 is a new `format` number, never a silent change to an old one.

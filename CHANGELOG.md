@@ -9,6 +9,13 @@ a new `format` number.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
+`sekaisen serve` can run as an operating-system user of its own: a shared socket gives the agents'
+user the calls it needs, stage completion included, with no store credential. The store's schema
+is unchanged, and a definition and a run from 0.1.0 load and behave as before. The format and the
+conformance cases are unchanged.
+
 ### Added
 
 - The shared socket in `sekaisen serve`: `control.shared` names a second socket, its group and the
@@ -265,7 +272,8 @@ persistent store needs PostgreSQL 15 or later.
   buttons, the in-gateway plugin with its trusted caller id and tool guard, model pins on OpenClaw,
   and `loadDefinitionSync`.
 
-[Unreleased]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/d3vn0mi/sekaisen/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.4...v0.1.0
 [0.1.0-rc.4]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.3...v0.1.0-rc.4
 [0.1.0-rc.3]: https://github.com/d3vn0mi/sekaisen/compare/v0.1.0-rc.2...v0.1.0-rc.3
