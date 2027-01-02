@@ -9,7 +9,7 @@ a new `format` number.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-30
+## [0.2.0] - 2027-01-02
 
 `sekaisen serve` can run as an operating-system user of its own: a shared socket gives the agents'
 user the calls it needs, stage completion included, with no store credential. The store's schema
